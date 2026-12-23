@@ -1,21 +1,31 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type CSSProperties, type MouseEventHandler, type ReactNode, useLayoutEffect, useRef } from 'react'
 import { X, ChevronRight, Star, Footprints, LockKeyhole, ChevronLeft, Inbox } from 'lucide-react'
 import { useApp, dayName } from './store'
+import { bindEdgeSwipe } from './edgeSwipe'
 import type { Entry } from './types'
 export function Sheet({
   title,
   children,
   right,
   onClose,
+  detail = false,
 }: {
+  detail?: boolean
   title: string
   children: ReactNode
   right?: ReactNode
   onClose?: () => void
 }) {
-  const { pop, layers } = useApp()
+  const { pop, layers, vault, leaving, finishSwipe } = useApp()
   const ref = useRef<HTMLDivElement>(null)
   const close = onClose || pop
+  const back = detail || layers.length > 1
+  const layer = layers.at(-1)
+  useLayoutEffect(() => {
+    const sheet = ref.current
+    if (!detail || !layer || leaving || !sheet?.closest('[data-layer=active]')) return
+    return bindEdgeSwipe(sheet, layer, vault, () => finishSwipe(layer))
+  }, [detail, layer, leaving, vault, finishSwipe])
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -24,7 +34,12 @@ export function Sheet({
     target.focus({ preventScroll: true })
     return () => {
       queueMicrotask(() => {
-        if (prev instanceof HTMLElement && prev.isConnected && !prev.closest('[hidden], [inert]'))
+        if (
+          (document.activeElement === document.body || el.contains(document.activeElement)) &&
+          prev instanceof HTMLElement &&
+          prev.isConnected &&
+          !prev.closest('[hidden], [inert]')
+        )
           prev.focus({ preventScroll: true })
       })
     }
@@ -36,7 +51,8 @@ export function Sheet({
         event.key === 'Escape' &&
         !event.defaultPrevented &&
         event.target === document.body &&
-        ref.current && !ref.current.closest('[hidden]')
+        ref.current &&
+        !ref.current.closest('[hidden], [inert]')
       ) {
         event.preventDefault()
         close()
@@ -47,15 +63,15 @@ export function Sheet({
   }, [close])
   return (
     <div
-      className="shade"
+      className={detail ? 'shade detail-page' : 'shade'}
       onClick={(e) => {
-        if (e.currentTarget === e.target) close()
+        if (!detail && e.currentTarget === e.target) close()
       }}
     >
       <div
         className="sheet"
-        role="dialog"
-        aria-modal="true"
+        role={detail ? 'region' : 'dialog'}
+        aria-modal={detail ? undefined : true}
         aria-label={title}
         tabIndex={-1}
         ref={ref}
@@ -82,8 +98,8 @@ export function Sheet({
         }}
       >
         <div className="sheet-top">
-          <button className="icon" onClick={close} aria-label={layers.length > 1 ? '返回' : '关闭'}>
-            {layers.length > 1 ? <ChevronLeft /> : <X />}
+          <button className="icon" onClick={close} aria-label={back ? '返回' : '关闭'}>
+            {back ? <ChevronLeft /> : <X />}
           </button>
           <h2>{title}</h2>
           <div>{right}</div>
@@ -101,7 +117,7 @@ export function Row({
   danger = false,
 }: {
   children: ReactNode
-  onClick: () => void
+  onClick: MouseEventHandler<HTMLButtonElement>
   detail?: ReactNode
   icon?: ReactNode
   danger?: boolean
@@ -149,7 +165,10 @@ export function Segment({
   onChange: (v: string) => void
 }) {
   return (
-    <div className="segment">
+    <div
+      className="segment"
+      style={{ '--column': items.indexOf(value), '--columns': items.length } as CSSProperties}
+    >
       {items.map((i) => (
         <button key={i} aria-pressed={value === i} onClick={() => onChange(i)}>
           {i}
@@ -163,7 +182,12 @@ export function Feed({ items, short = false }: { items: Entry[]; short?: boolean
   return (
     <div className="feed">
       {items.map((e) => (
-        <button className="node" key={e.id} onClick={() => push({ page: 'entry', id: e.id })}>
+        <button
+          className="node"
+          data-entry={e.id}
+          key={e.id}
+          onClick={(event) => push({ page: 'entry', id: e.id, origin: event.currentTarget })}
+        >
           <span className="time">
             {!short && dayName(e.date) + '  '}
             {e.time}

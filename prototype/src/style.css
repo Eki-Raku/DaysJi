@@ -473,14 +473,7 @@ main {
   display: flex;
   flex-direction: column;
   outline: 0;
-  animation: rise 0.24s cubic-bezier(0.2, 0, 0, 1);
   color: var(--ink);
-}
-@keyframes rise {
-  from {
-    transform: translateY(25px);
-    opacity: 0.5;
-  }
 }
 .sheet-top {
   display: grid;
@@ -682,7 +675,7 @@ textarea {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
   }

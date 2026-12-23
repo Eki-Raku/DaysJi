@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, type CSSProperties, type MouseEvent } from 'react'
+import { useChangeMotion } from './motion'
 import {
   ChevronDown,
   ChevronLeft,
@@ -24,9 +25,12 @@ function Dates({ month }: { month?: string }) {
   const { date, setDate, pop, entries, plans } = useApp()
   const swipe = useRef([0, 0])
   const first = monday(month || date)
+  const strip = useChangeMotion<HTMLDivElement>(first, ':scope', 25)
   const n = month ? Math.ceil(diff(add(month, 1, '个月'), first) / 7) * 7 : 7
   return (
     <div
+      ref={strip}
+      style={{ '--column': diff(date, first) } as CSSProperties}
       className={'dates ' + (month ? 'month' : 'week')}
       onTouchStart={(e) => {
         swipe.current = [e.touches[0].clientX, e.touches[0].clientY]
@@ -111,7 +115,8 @@ export const planLabel = (p: Plan) => (p.mode === '一次' ? '单次提醒' : '�
 export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean }) {
   const { push } = useApp()
   const delta = diff(p.due, today)
-  const info = () => push({ page: 'plan', id: p.id })
+  const info = (event: MouseEvent<HTMLButtonElement>) =>
+    push({ page: 'plan', id: p.id, origin: event.currentTarget.closest('article')! })
   return (
     <article className="surface deadline">
       <div className="flex">
@@ -148,7 +153,12 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
   )
 }
 export function Today() {
-  const { date, entries, plans, push, jump, setTimelineDate, setDate } = useApp()
+  const { date, entries, plans, push, jump, setTimelineDate, setDate, toast } = useApp()
+  const home = useChangeMotion<HTMLDivElement>(
+    date,
+    '.date-info > button:first-child, .duo, .today-feed',
+    15,
+  )
   const records = entries.filter((e) => e.date === date)
   const memories = entries.filter(
     (e) => !e.hidden && !e.pending && e.date < date && e.date.slice(4) === date.slice(4),
@@ -165,7 +175,7 @@ export function Today() {
     jump('时间轴')
   }
   return (
-    <div className="home">
+    <div className="home" ref={home}>
       <section className="day-paper">
         <div className="date-info">
           <button onClick={() => push({ page: 'date' })} aria-label="选择日期">
@@ -197,7 +207,12 @@ export function Today() {
         <div className="duo">
           {p && (
             <article className="focus-card sky">
-              <button className="feature" onClick={() => push({ page: 'plan', id: p.id })}>
+              <button
+                className="feature"
+                onClick={(event) =>
+                  push({ page: 'plan', id: p.id, origin: event.currentTarget.parentElement! })
+                }
+              >
                 <span>
                   {date === today ? '今日到期' : '当日到期'}
                   {due.length > 1 ? ' · ' + due.length : ''}
@@ -219,7 +234,12 @@ export function Today() {
           )}
           {e && (
             <article className="focus-card peach">
-              <button className="feature" onClick={() => push({ page: 'entry', id: e.id })}>
+              <button
+                className="feature"
+                onClick={(event) =>
+                  push({ page: 'entry', id: e.id, origin: event.currentTarget.parentElement! })
+                }
+              >
                 <span>
                   往年今日{memories.length > 1 ? ' · ' + memories.length : ''}
                   <ArrowUpRight />
@@ -237,14 +257,24 @@ export function Today() {
         </div>
       )}
       {due.slice(1).map((a) => (
-        <button className="row" key={a.id} onClick={() => push({ page: 'plan', id: a.id })}>
-          {a.title}
+        <button
+          className="row"
+          key={a.id}
+          onClick={(event) => push({ page: 'plan', id: a.id, origin: event.currentTarget })}
+        >
+          <span>{a.title}</span>
           <ChevronRight size={16} />
         </button>
       ))}
       {memories.slice(1).map((a) => (
-        <button className="row" key={a.id} onClick={() => push({ page: 'entry', id: a.id })}>
-          {a.date} · {a.text}
+        <button
+          className="row"
+          key={a.id}
+          onClick={(event) => push({ page: 'entry', id: a.id, origin: event.currentTarget })}
+        >
+          <span>
+            {a.date} · {a.text}
+          </span>
           <ChevronRight size={16} />
         </button>
       ))}
@@ -259,7 +289,13 @@ export function Today() {
             )}
           </div>
           {(empty ? entries.slice(0, 1) : records).map((item) => (
-            <button className="rec" key={item.id} onClick={() => push({ page: 'entry', id: item.id })}>
+            <button
+              className="rec"
+              data-saved={item.id === toast?.entry || undefined}
+              data-entry={item.id}
+              key={item.id}
+              onClick={(event) => push({ page: 'entry', id: item.id, origin: event.currentTarget })}
+            >
               <Spot name={kind(item)} />
               <span className="rec-text">
                 <strong>{item.title || item.text.replace(/。$/, '')}</strong>

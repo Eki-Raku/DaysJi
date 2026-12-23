@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useState,
   useEffect,
@@ -7,6 +8,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react'
+import { isDetail, canMove, returnFromSheet } from './motion'
 import type { Entry, Data, Plan } from './types'
 import { today, seed, uid } from './model'
 
@@ -31,6 +33,7 @@ export type Layer = {
     | 'ai'
     | 'manage'
     | 'digest'
+  origin?: HTMLElement
   id?: string
   source?: string
   date?: string
@@ -80,15 +83,33 @@ function useStore() {
   const [tab, setTab] = useState<Tab>('今天')
   const [date, setDate] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
+  const [leaving, setLeaving] = useState<Layer>()
   const [toast, setToast] = useState<{ text: string; entry?: string }>()
   const [draft, setDraft] = useState<Entry>()
   const [timelineDate, setTimelineDate] = useState('')
   const push: OpenLayer = (layer) => {
+    setLeaving(undefined)
     setToast(undefined)
     setLayers((s) => [...s, layer])
   }
-  const pop = () => setLayers((s) => s.slice(0, -1))
-  const clear = () => setLayers([])
+  const pop = () => {
+    const top = layers.at(-1)
+    if (top && isDetail(top) && !vault && canMove()) {
+      setLeaving(top)
+    } else {
+      setLeaving(undefined)
+      returnFromSheet(top, vault)
+    }
+    setLayers((s) => s.slice(0, -1))
+  }
+  // The interactive return has already played. Only remove its own page.
+  const finishSwipe = useCallback((layer: Layer) => {
+    setLayers((current) => (current.at(-1) === layer ? current.slice(0, -1) : current))
+  }, [])
+  const clear = () => {
+    setLeaving(undefined)
+    setLayers([])
+  }
   const notify = (text: string, entry?: string) => setToast({ text, entry })
   const ask = (title: string, text: string, ok: string, run: () => void) =>
     push({ page: 'confirm', title, text, ok, run })
@@ -202,8 +223,11 @@ function useStore() {
     date,
     setDate,
     layers,
+    leaving,
+    setLeaving,
     push,
     pop,
+    finishSwipe,
     clear,
     notify,
     toast,

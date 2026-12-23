@@ -245,8 +245,9 @@ export function suggestion(e: Entry) {
   const unit = m[2] as Unit
   return { unit, n, due: add(e.date, n, unit) }
 }
-function Detail({ e }: { e: Entry }) {
-  const { chains, plans, push, save, notify, ask, clear, update, vault, pref, entries } = useApp()
+function Detail({ e, memory }: { e: Entry; memory: boolean }) {
+  const motif = memory ? 'camera' : kind(e)
+  const { chains, plans, push, save, notify, ask, clear, update, vault, pref, entries, date } = useApp()
   const [ignored, ignore] = useState(false)
   const [deleting, showDelete] = useState(false)
   const attached = plans.filter((p) => p.source === e.id || p.completed?.includes(e.id))
@@ -294,6 +295,7 @@ function Detail({ e }: { e: Entry }) {
   const suggest = pref.ai && !ignored && !attached.length && suggestion(e)
   return (
     <Sheet
+      detail
       title="记录详情"
       right={
         <button className="link" onClick={() => push({ page: 'write', id: e.id })}>
@@ -302,109 +304,124 @@ function Detail({ e }: { e: Entry }) {
       }
     >
       <div className="stack">
-        <div className={'receipt ' + kind(e)}>
-          <Spot name={kind(e)} />
+        <div className={memory ? 'receipt panorama' : 'receipt'}>
+          <div aria-hidden className={'hero-color ' + motif} />
+          {memory && <small className="hero-label">往年今日</small>}
+          <Spot name={motif} />
           <h2>{e.title || e.text.split(/[，。；]/)[0].slice(0, 22)}</h2>
-          {e.tags.length > 0 && <span>{e.tags.join(' · ')}</span>}
-        </div>
-        <div className="between">
-          <small>
-            {nice(e.date)}　{e.time} · {vault ? '私密' : '普通'}
-          </small>
-          <button
-            className="icon"
-            aria-label="标记重要"
-            aria-pressed={!!e.important}
-            onClick={() => save({ ...e, important: !e.important })}
-          >
-            <Star size={21} color="var(--gold)" fill={e.important ? 'var(--gold)' : 'none'} />
-          </button>
-        </div>
-        <p className="original">{e.text}</p>
-        <div className="tags">
-          <small>{[e.object, e.action].filter(Boolean).join(' · ')}</small>
-        </div>
-        <div className="actions">
-          <button className="primary" onClick={() => push({ page: 'write', source: e.id })}>
-            <PencilLine size={18} />
-            续记
-          </button>
-          <button className="soft" onClick={() => push({ page: 'rule', source: e.id })}>
-            <Bell size={18} />
-            设置提醒
-          </button>
-        </div>
-        {suggest && (
-          <div className="note">
-            <strong>AI 整理 · 提醒建议</strong>
-            <p>
-              {suggest.n} {suggest.unit}后 · {suggest.due}
-            </p>
-            <div className="between">
-              <button className="link" onClick={() => ignore(true)}>
-                忽略
-              </button>
-              <button className="link" onClick={() => push({ page: 'rule', source: e.id })}>
-                设置提醒
-              </button>
-            </div>
-          </div>
-        )}
-        <div>
-          {parent && (
-            <Row onClick={() => push({ page: 'entry', id: parent.id })} detail={parent.date}>
-              续记自
-            </Row>
+          {memory ? (
+            <span className="hero-tags">{+date.slice(0, 4) - +e.date.slice(0, 4)} 年前的今天</span>
+          ) : (
+            e.tags.length > 0 && <span className="hero-tags">{e.tags.join(' · ')}</span>
           )}
-          {associated.map((c) => (
-            <Row
-              key={c.id}
-              icon={<Layers />}
-              detail="事件链"
-              onClick={() => push({ page: 'chain', id: c.id })}
+        </div>
+        <div className="detail-body stack">
+          <div className="between">
+            <small>
+              {nice(e.date)}　{e.time} · {vault ? '私密' : '普通'}
+            </small>
+            <button
+              className="icon"
+              aria-label="标记重要"
+              aria-pressed={!!e.important}
+              onClick={() => save({ ...e, important: !e.important })}
             >
-              {c.name}
+              <Star size={21} color="var(--gold)" fill={e.important ? 'var(--gold)' : 'none'} />
+            </button>
+          </div>
+          <p className="original">{e.text}</p>
+          <div className="tags">
+            <small>{[e.object, e.action, ...(memory ? e.tags : [])].filter(Boolean).join(' · ')}</small>
+          </div>
+          <div className="actions">
+            <button className="primary" onClick={() => push({ page: 'write', source: e.id })}>
+              <PencilLine size={18} />
+              续记
+            </button>
+            <button className="soft" onClick={() => push({ page: 'rule', source: e.id })}>
+              <Bell size={18} />
+              设置提醒
+            </button>
+          </div>
+          {suggest && (
+            <div className="note">
+              <strong>AI 整理 · 提醒建议</strong>
+              <p>
+                {suggest.n} {suggest.unit}后 · {suggest.due}
+              </p>
+              <div className="between">
+                <button className="link" onClick={() => ignore(true)}>
+                  忽略
+                </button>
+                <button className="link" onClick={() => push({ page: 'rule', source: e.id })}>
+                  设置提醒
+                </button>
+              </div>
+            </div>
+          )}
+          <div>
+            {parent && (
+              <Row
+                onClick={(event) => push({ page: 'entry', id: parent.id, origin: event.currentTarget })}
+                detail={parent.date}
+              >
+                续记自
+              </Row>
+            )}
+            {associated.map((c) => (
+              <Row
+                key={c.id}
+                icon={<Layers />}
+                detail="事件链"
+                onClick={(event) => push({ page: 'chain', id: c.id, origin: event.currentTarget })}
+              >
+                {c.name}
+              </Row>
+            ))}
+            {attached.map((p) => (
+              <Row
+                key={p.id}
+                onClick={(event) => push({ page: 'plan', id: p.id, origin: event.currentTarget })}
+                detail="计划"
+              >
+                {p.title}
+              </Row>
+            ))}
+            <Row icon={<Plus />} onClick={() => push({ page: 'manage', source: e.id })}>
+              加入事件链
             </Row>
-          ))}
-          {attached.map((p) => (
-            <Row key={p.id} onClick={() => push({ page: 'plan', id: p.id })} detail="计划">
-              {p.title}
+            <Row
+              icon={e.hidden ? <Eye /> : <EyeOff />}
+              onClick={() => {
+                save({ ...e, hidden: !e.hidden })
+                notify(e.hidden ? '已恢复回顾' : '不再回顾，原文和提醒仍保留')
+              }}
+            >
+              {e.hidden ? '恢复回顾' : '不再回顾这条'}
             </Row>
-          ))}
-          <Row icon={<Plus />} onClick={() => push({ page: 'manage', source: e.id })}>
-            加入事件链
-          </Row>
-          <Row
-            icon={e.hidden ? <Eye /> : <EyeOff />}
-            onClick={() => {
-              save({ ...e, hidden: !e.hidden })
-              notify(e.hidden ? '已恢复回顾' : '不再回顾，原文和提醒仍保留')
-            }}
-          >
-            {e.hidden ? '恢复回顾' : '不再回顾这条'}
-          </Row>
-          <Row
-            icon={<LockKeyhole />}
-            onClick={() =>
-              ask(
-                vault ? '转为普通？' : '移入私密区？',
-                vault
-                  ? '这条记录将保存在浏览器普通区，原有私密关联不会带出。'
-                  : '私密演示区仅保存在内存中，刷新即清空。关联计划一同移动，原有事件链将解除。',
-                vault ? '转为普通' : '移入私密区',
-                () => {
-                  save({ ...e, private: !vault })
-                  clear()
-                  notify(vault ? '已转为普通' : '已移入私密区')
-                },
-              )
-            }
-          >
-            {vault ? '转为普通' : '移入私密区'}
-          </Row>
-          <Row danger icon={<Trash2 />} onClick={erase}>
-            删除记录
-          </Row>
+            <Row
+              icon={<LockKeyhole />}
+              onClick={() =>
+                ask(
+                  vault ? '转为普通？' : '移入私密区？',
+                  vault
+                    ? '这条记录将保存在浏览器普通区，原有私密关联不会带出。'
+                    : '私密演示区仅保存在内存中，刷新即清空。关联计划一同移动，原有事件链将解除。',
+                  vault ? '转为普通' : '移入私密区',
+                  () => {
+                    save({ ...e, private: !vault })
+                    clear()
+                    notify(vault ? '已转为普通' : '已移入私密区')
+                  },
+                )
+              }
+            >
+              {vault ? '转为普通' : '移入私密区'}
+            </Row>
+            <Row danger icon={<Trash2 />} onClick={erase}>
+              删除记录
+            </Row>
+          </div>
         </div>
       </div>
     </Sheet>
@@ -427,5 +444,9 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
     )
   if (l.page === 'write') return <Write l={l} />
   const e = entries.find((a) => a.id === l.id)
-  return e ? <Detail e={e} /> : <Sheet title="记录详情">内容已更新</Sheet>
+  return e ? (
+    <Detail e={e} memory={!!l.origin?.matches('.peach')} />
+  ) : (
+    <Sheet title="记录详情">内容已更新</Sheet>
+  )
 }

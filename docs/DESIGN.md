@@ -264,6 +264,8 @@ rounded:
 
 ## Motion & Micro-interaction
 
+See [大世记动效设计规范](./大世记动效设计规范.md) for the reference analysis, Web prototype timings, interruption rules and acceptance paths. The surface tokens below cover ordinary sheets. For records, plans, event chains and digests, expand the source card into a full page with a back arrow. Keep its title and illustration in view while the page grows around them. The Web prototype opens in 460 ms and returns in 350 ms. Selection and writing remain available throughout the transition.
+
 Motion is **calm, purposeful, and non-distracting**, respecting the host’s reduced-motion setting. For reduced motion skip spatial transitions and show the final state immediately.
 
 - **Immediate feedback (`100ms`):** Buttons and chips acknowledge input immediately. Show pending state until the operation succeeds.

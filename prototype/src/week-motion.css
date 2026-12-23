@@ -1,0 +1,278 @@
+/*
+ * WeekChart exclusive motion (Material 3: spatial vs effects separated)
+ * All selectors are scoped to .wm-rhythm so they override extras.css
+ * regardless of CSS bundle import order and never leak outside WeekChart.
+ */
+
+.wm-rhythm {
+  --wm-gap: 4px;
+  --wm-spatial-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --wm-effects-ease: cubic-bezier(0.2, 0, 0, 1);
+  --wm-pill-bg: #ffffff6b;
+  --wm-pill-shadow: 0 2px 8px rgba(25, 59, 97, 0.08), inset 0 0 0 1px rgba(255, 255, 255, 0.48);
+  --wm-bar: #508bc5;
+  --wm-bar-active: #1f5592;
+  --wm-day-active-bg: #193b61;
+  --wm-day-active-fg: #ffffff;
+}
+
+.app.dark .wm-rhythm {
+  --wm-pill-bg: rgba(255, 255, 255, 0.14);
+  --wm-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  --wm-bar: #6ea3d9;
+  --wm-bar-active: #b6d6fa;
+  --wm-day-active-bg: #b6d6fa;
+  --wm-day-active-fg: #12263c;
+}
+
+.wm-rhythm h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.18em;
+  font-variant-numeric: tabular-nums;
+}
+.rhythm .wm-count,
+.rhythm .wm-count span {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.wm-rhythm .bar i {
+  background: var(--wm-bar);
+  transform-origin: bottom;
+}
+.wm-caption {
+  display: inline-block;
+}
+.wm-count {
+  display: inline-grid;
+  position: relative;
+  overflow: hidden;
+}
+.wm-count-prev,
+.wm-spot-prev {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.wm-spot-stage {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+.wm-spot-stage > span {
+  display: grid;
+  place-items: center;
+}
+/* Bars viewport keeps focus rings visible while clipping horizontal shift */
+.wm-bars-viewport {
+  overflow: clip;
+  padding: 3px;
+  margin: -3px;
+}
+
+.wm-rhythm .wm-bars {
+  position: relative;
+  gap: var(--wm-gap);
+  isolation: isolate;
+}
+
+/* Suppress static pressed bg so the sliding selection pill is the only highlight */
+.wm-rhythm .wm-bars > button {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.wm-rhythm .wm-bars > button[aria-pressed='true'] {
+  background: transparent;
+}
+
+.wm-rhythm .wm-bars > button[aria-pressed='true'] .bar i {
+  background: var(--wm-bar-active);
+}
+
+.wm-rhythm .wm-bars > button[aria-pressed='true'] b {
+  background: var(--wm-day-active-bg);
+  color: var(--wm-day-active-fg);
+}
+
+/* Sliding selection pill: outer handles spatial X, inner handles effects opacity/scale */
+.wm-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc((100% - 6 * var(--wm-gap)) / 7);
+  transform: translateX(calc(var(--wm-sel, 0) * (100% + var(--wm-gap))));
+  pointer-events: none;
+  z-index: 0;
+}
+
+.wm-selection-bg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  background: var(--wm-pill-bg);
+  box-shadow: var(--wm-pill-shadow);
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+.wm-selection[data-active='true'] .wm-selection-bg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Controls date range clip for gentle directional swap */
+.wm-controls-center {
+  display: inline-grid;
+  place-items: center;
+  overflow: clip;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+}
+
+.wm-range-label {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Selection pill: spatial translate separated from effects opacity */
+  .wm-selection[data-move='slide'] {
+    transition: transform 320ms var(--wm-spatial-ease);
+  }
+
+  .wm-selection-bg {
+    transition:
+      opacity 180ms var(--wm-effects-ease),
+      transform 240ms var(--wm-spatial-ease);
+  }
+
+  .wm-selection[data-active='true'] .wm-selection-bg {
+    transition:
+      opacity 200ms var(--wm-effects-ease),
+      transform 260ms var(--wm-spatial-ease);
+  }
+
+  /* Bar color & day badge effects (non-overshooting) */
+  .wm-rhythm .bar i {
+    transition:
+      background-color 200ms var(--wm-effects-ease),
+      height 260ms var(--wm-spatial-ease);
+  }
+
+  .wm-rhythm .wm-bars > button b {
+    transition:
+      background-color 200ms var(--wm-effects-ease),
+      color 180ms var(--wm-effects-ease);
+  }
+
+  /* Grow from the baseline once on first entry. */
+  .wm-rhythm .wm-bars[data-intro='true'] .bar i {
+    animation: wm-bar-grow 380ms var(--wm-spatial-ease) both;
+    animation-delay: calc(var(--wm-i, 0) * 32ms);
+  }
+
+  @keyframes wm-bar-grow {
+    from {
+      transform: scaleY(0.12);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  .wm-bars[data-week-dir='prev'],
+  .wm-range-label[data-dir='prev'] {
+    --from: -18px;
+  }
+  .wm-bars[data-week-dir='next'],
+  .wm-range-label[data-dir='next'] {
+    --from: 18px;
+  }
+  .wm-bars[data-week-dir],
+  .wm-range-label[data-dir],
+  .wm-controls-action {
+    animation:
+      week-shift 280ms var(--wm-spatial-ease),
+      week-in 170ms var(--wm-effects-ease);
+  }
+  .wm-count[data-dir='up'] {
+    --roll: 95%;
+  }
+  .wm-count[data-dir='down'] {
+    --roll: -95%;
+  }
+  .wm-count[data-dir] .wm-count-curr {
+    animation:
+      amount-in 280ms var(--wm-spatial-ease),
+      week-in 180ms var(--wm-effects-ease);
+  }
+  .wm-count-prev {
+    animation:
+      amount-out 240ms var(--wm-spatial-ease),
+      week-out 140ms var(--wm-effects-ease);
+  }
+  .wm-caption {
+    animation: week-in 170ms var(--wm-effects-ease);
+  }
+  .wm-spot-curr[data-swap] {
+    animation:
+      motif-in 300ms var(--wm-spatial-ease),
+      week-in 200ms var(--wm-effects-ease);
+  }
+  .wm-spot-prev {
+    animation:
+      motif-out 200ms var(--wm-spatial-ease),
+      week-out 150ms var(--wm-effects-ease);
+  }
+  @keyframes week-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes week-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes week-shift {
+    from {
+      transform: translateX(var(--from, 0));
+    }
+  }
+  @keyframes amount-in {
+    from {
+      transform: translateY(var(--roll));
+    }
+  }
+  @keyframes amount-out {
+    to {
+      transform: translateY(calc(-1 * var(--roll)));
+    }
+  }
+  @keyframes motif-in {
+    from {
+      transform: translateY(5px) scale(0.88) rotate(3deg);
+    }
+  }
+  @keyframes motif-out {
+    to {
+      transform: translateY(-5px) scale(0.84) rotate(-5deg);
+    }
+  }
+  .wm-rhythm .controls button[data-nav='prev']:active:not(:disabled) {
+    transform: translateX(-2px);
+  }
+  .wm-rhythm .controls button[data-nav='next']:active:not(:disabled) {
+    transform: translateX(2px);
+  }
+}

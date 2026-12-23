@@ -1,0 +1,451 @@
+/* The only nodes above a dialog are decorative. The privacy veil stays on top. */
+.motion-art {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+}
+.motion-paper {
+  background: var(--paper);
+  border-radius: 26px 26px 0 0;
+}
+/* Full-page reading destinations. Forms and confirmations keep the sheet layout. */
+.detail-page {
+  background: transparent;
+}
+html:has([data-layer='active'] > .detail-page) {
+  overscroll-behavior-x: none;
+}
+.detail-page .sheet,
+.detail-page .sheet-scroll {
+  touch-action: pan-y pinch-zoom;
+}
+.detail-page[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.detail-page[data-dragging] .sheet {
+  pointer-events: none;
+}
+.detail-page[data-preview] {
+  filter: drop-shadow(0 4px 12px rgb(16 35 30 / 13%));
+}
+.detail-page .sheet {
+  height: 100%;
+  max-height: 100%;
+  box-shadow: none;
+  border-radius: 0;
+}
+.detail-page .sheet-top {
+  padding: calc(8px + env(safe-area-inset-top)) 14px 5px 10px;
+  border: 0;
+}
+.detail-page .sheet-top .icon {
+  border-radius: 50%;
+}
+.detail-page .sheet-scroll {
+  flex: 1;
+  padding: 10px var(--pad) calc(26px + env(safe-area-inset-bottom));
+}
+.detail-body {
+  min-width: 0;
+}
+.detail-page .sheet-top h2 {
+  font-size: 1.09rem;
+}
+[data-layer='leaving'] {
+  pointer-events: none;
+}
+.hero-color {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+}
+.receipt,
+.chain-lead {
+  isolation: isolate;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.receipt.panorama {
+  text-align: left;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 20px clamp(99px, 30%, 132px) 20px 19px;
+  border-radius: 23px;
+  min-height: 163px;
+  gap: 8px;
+}
+.panorama .hero-label {
+  font-size: 0.88rem;
+  font-weight: 550;
+  color: var(--secondary);
+}
+.panorama h2 {
+  font-size: clamp(1.22rem, 5.6vw, 1.44rem);
+  line-height: 1.32;
+  letter-spacing: -0.025em;
+}
+.panorama .hero-tags {
+  font-size: 0.85rem;
+  color: var(--secondary);
+  background: none;
+  padding: 0;
+}
+.panorama .spot {
+  position: absolute;
+  right: 2%;
+  width: 29%;
+  height: auto;
+  aspect-ratio: 1;
+  top: 50%;
+  translate: 0 -50%;
+}
+.panorama .spot i {
+  height: 97%;
+}
+.panorama .spot.camera i {
+  height: 104%;
+}
+@media (max-width: 354px) {
+  .receipt.panorama {
+    padding-left: 16px;
+    padding-right: 92px;
+  }
+}
+.receipt.list-plan {
+  padding-left: clamp(92px, 32%, 130px);
+  padding-right: 17px;
+}
+.list-plan .spot {
+  left: 2%;
+  right: auto;
+}
+.chain-lead {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 20px;
+  padding: 14px;
+}
+.chain-lead .hero-color {
+  background: var(--canvas);
+}
+.digest-lead .hero-color {
+  background: var(--cream);
+}
+.chain-lead.cover .hero-color {
+  background: var(--sky);
+}
+.chain-lead small {
+  display: block;
+  margin-top: 5px;
+  color: var(--secondary);
+}
+.chain-lead .spot {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+}
+.chain-lead.cover .spot {
+  background: #ffffff60;
+}
+.chain-lead h2 {
+  font-size: 1.18rem;
+}
+.success-mark {
+  flex: none;
+}
+.toast button {
+  flex: none;
+}
+.toast > span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 380px) {
+  .toast {
+    padding: 12px 14px;
+    gap: 5px;
+    font-size: 0.82rem;
+  }
+  .chain-lead small {
+    font-size: 0.75rem;
+  }
+}
+
+/* A single persistent pointer follows the current tab and the selected date. */
+.tabbar,
+.segment,
+.week {
+  isolation: isolate;
+}
+.segment,
+.week {
+  position: relative;
+}
+.tabbar::before,
+.segment::before,
+.week::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  transform: translateX(calc(var(--column) * 100%));
+}
+.tabbar::before {
+  inset: 6px auto 6px 7px;
+  width: calc((100% - 14px) / 5);
+  background: var(--soft);
+  border-radius: 36px;
+}
+.segment::before {
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / var(--columns));
+  background: var(--paper);
+  border-radius: 11px;
+  box-shadow: 0 1px 5px #0001;
+}
+.week::before {
+  inset: auto auto 6px 0;
+  width: calc(100% / 7);
+  height: 31px;
+  background: radial-gradient(circle closest-side, var(--ink) 95%, transparent 100%);
+}
+.tabbar button[aria-current='page'],
+.segment button[aria-pressed='true'],
+.week [aria-pressed='true'] span {
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app {
+    --move: cubic-bezier(0.2, 0, 0, 1);
+  }
+  .tabbar::before,
+  .segment::before,
+  .week::before {
+    transition: transform 300ms var(--move);
+  }
+  .tabbar button,
+  .segment button,
+  .week button span {
+    transition:
+      color 120ms 45ms ease-out,
+      opacity 100ms;
+  }
+  .switch {
+    transition: background-color 170ms;
+  }
+  .switch::before {
+    transition:
+      transform 230ms var(--move),
+      background-color 140ms;
+  }
+  .primary,
+  .soft,
+  .mini,
+  .icon,
+  .pill,
+  .tabbar svg,
+  .rec .spot,
+  .feature .spot,
+  .chain-card .spot {
+    transition:
+      scale 160ms var(--move),
+      background-color 145ms,
+      color 145ms,
+      opacity 100ms;
+  }
+  :is(.primary, .soft, .mini, .icon, .pill):active,
+  .tabbar button:active svg,
+  :is(.rec, .feature, .chain-card):active .spot {
+    scale: 0.94;
+    transition-duration: 90ms;
+  }
+  .icon[aria-pressed='true']:focus .lucide-star,
+  .tools [aria-pressed='true']:focus .lucide-star,
+  .pick[aria-pressed='true'] i svg {
+    animation: star-stamp 270ms ease-out;
+  }
+  .day-paper > .spot {
+    animation: bookmark 400ms var(--move);
+  }
+  .composer .tools + label,
+  .composer .tools ~ .fields,
+  .segment + .hint,
+  .ocr-ok-badge {
+    animation: unfold 195ms var(--move);
+  }
+  @keyframes unfold {
+    from {
+      opacity: 0;
+      translate: 0 -6px;
+    }
+  }
+  .chain-path .node::after {
+    transform-origin: top;
+    animation: draw-thread 295ms 175ms var(--move) backwards;
+  }
+  .chain-path .node:nth-child(2)::after {
+    animation-delay: 215ms;
+  }
+  .chain-path .node:nth-child(n + 3)::after {
+    animation-delay: 255ms;
+  }
+  .toast {
+    animation: notice 230ms var(--move);
+  }
+  .success-mark path {
+    stroke-dasharray: 1;
+    animation: check-off 260ms 70ms ease-out backwards;
+  }
+  .rec[data-saved] {
+    animation: settle-row 650ms ease-out;
+  }
+  .rec[data-saved] .spot {
+    animation: stamp 310ms var(--move);
+  }
+  @keyframes check-off {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  @keyframes notice {
+    from {
+      opacity: 0;
+      translate: 0 12px;
+      scale: 0.95;
+    }
+  }
+  @keyframes settle-row {
+    0% {
+      opacity: 0.45;
+      translate: 0 -9px;
+    }
+    32% {
+      opacity: 1;
+      translate: 0;
+      background-color: var(--tint);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+  @keyframes stamp {
+    from {
+      scale: 0.7;
+      rotate: -8deg;
+    }
+    74% {
+      scale: 1.06;
+    }
+  }
+  @keyframes bookmark {
+    from {
+      opacity: 0.35;
+      translate: 0 -8px;
+      rotate: -9deg;
+    }
+  }
+  @keyframes star-stamp {
+    from {
+      scale: 0.55;
+      rotate: -24deg;
+    }
+    55% {
+      scale: 1.18;
+      rotate: 6deg;
+    }
+  }
+  @keyframes draw-thread {
+    from {
+      transform: scaleY(0);
+    }
+  }
+  .receipt .spot {
+    overflow: visible;
+  }
+  .receipt .spot.cup::after,
+  .receipt .spot.camera::after,
+  .receipt .spot.camera::before,
+  .receipt .spot.plant::after {
+    content: '';
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .receipt .spot.cup::after {
+    top: 20%;
+    left: 39%;
+    width: 17px;
+    height: 16px;
+    background: #ec552c;
+    clip-path: path('M8.5 15C7 13 0 9 0 4.8C0 -.7 6 -.9 8.5 3C11 -.9 17 -.7 17 4.8C17 9 10 13 8.5 15Z');
+    animation: warmth 580ms 465ms ease-out;
+  }
+  .receipt .spot.camera::after,
+  .receipt .spot.camera::before,
+  .receipt .spot.plant::after {
+    width: 26px;
+    height: 30px;
+    right: 12%;
+    top: 0;
+    background: #fffbed;
+    clip-path: polygon(50% 0, 62% 37%, 100% 50%, 62% 61%, 50% 100%, 38% 61%, 0 50%, 38% 37%);
+    animation: glint 370ms 455ms ease-out;
+  }
+  .receipt .spot.camera::before {
+    width: 14px;
+    height: 16px;
+    right: 2%;
+    top: 15%;
+    animation-delay: 535ms;
+  }
+  @keyframes warmth {
+    0% {
+      translate: 0 3px;
+      scale: 0.25;
+    }
+    25% {
+      opacity: 1;
+    }
+    66% {
+      opacity: 1;
+      scale: 1.05;
+      rotate: 8deg;
+    }
+    100% {
+      opacity: 0;
+      translate: 7px -37px;
+      scale: 0.8;
+      rotate: -7deg;
+    }
+  }
+  @keyframes glint {
+    0% {
+      scale: 0.15;
+      rotate: -32deg;
+    }
+    38% {
+      opacity: 1;
+      scale: 1.12;
+    }
+    100% {
+      opacity: 0;
+      scale: 0.45;
+      rotate: 26deg;
+    }
+  }
+}
+main.leaving-tab[hidden] {
+  display: block !important;
+  position: absolute;
+  inset: var(--main-top) 0 0;
+  pointer-events: none;
+}

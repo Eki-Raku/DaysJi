@@ -1,5 +1,7 @@
+import { useChangeMotion } from './motion'
 import Spot, { kind } from './Spot'
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
+import './week-motion.css'
 import {
   Search,
   SlidersHorizontal,
@@ -30,6 +32,7 @@ export function Timeline({ search = false }: { search?: boolean }) {
   const [q, query] = useState('')
   const [offset, setOffset] = useState(0)
   const day = search ? '' : timelineDate
+  const results = useChangeMotion<HTMLDivElement>(day, '.month-list, .empty', 10)
   const [expanded, show] = useState(false)
   const [start, from] = useState('')
   const [end, to] = useState('')
@@ -65,7 +68,7 @@ export function Timeline({ search = false }: { search?: boolean }) {
     query('')
   }
   return (
-    <div className="stack page">
+    <div className="stack page" ref={results}>
       <div className="flex">
         <div className="search">
           <Search size={20} />
@@ -205,13 +208,28 @@ const span = (items: Entry[]) => {
     .sort()
   return unique([dates[0], dates.at(-1)!]).join(' — ')
 }
+function coverFor(c: Chain, entries: Entry[]) {
+  return !c.hidden && c.ids.includes('sea') && entries.some((e) => e.id === 'sea' && !e.hidden)
+}
+function chainMotif(c: Chain, cover: boolean) {
+  return cover
+    ? 'boat'
+    : c.id === 'home'
+      ? 'house'
+      : c.id === 'running'
+        ? 'shoe'
+        : c.id === 'filter'
+          ? 'alarm'
+          : 'journal'
+}
 export function Threads() {
   const { chains, entries, push, update } = useApp()
   const [tab, change] = useState('事件链')
   const [hidden, toggleHidden] = useState(false)
+  const panel = useChangeMotion<HTMLDivElement>(tab === '事件链' ? '0' : '1', ':scope > :not(.segment)')
   const visible = chains.filter((c) => !!c.hidden === hidden)
   return (
-    <div className="stack page">
+    <div className="stack page" ref={panel}>
       <Segment items={['事件链', '大事记']} value={tab} onChange={change} />
       {tab === '事件链' ? (
         <>
@@ -228,33 +246,21 @@ export function Threads() {
           {visible.map((c) => {
             const items = entries.filter((e) => c.ids.includes(e.id))
 
-            const cover = c.ids.includes('sea') && !hidden && items.some((e) => e.id === 'sea' && !e.hidden)
+            const cover = coverFor(c, items)
             return (
               <button
                 key={c.id}
                 className={'chain-card surface ' + (cover ? 'cover' : '')}
-                onClick={() => {
+                onClick={(event) => {
                   if (hidden)
                     update((d) => ({
                       ...d,
                       chains: d.chains.map((a) => (a.id === c.id ? { ...a, hidden: false } : a)),
                     }))
-                  else push({ page: 'chain', id: c.id })
+                  else push({ page: 'chain', id: c.id, origin: event.currentTarget })
                 }}
               >
-                <Spot
-                  name={
-                    cover
-                      ? 'boat'
-                      : c.id === 'home'
-                        ? 'house'
-                        : c.id === 'running'
-                          ? 'shoe'
-                          : c.id === 'filter'
-                            ? 'alarm'
-                            : 'journal'
-                  }
-                />
+                <Spot name={chainMotif(c, cover)} />
                 <span className="chain-content">
                   <strong>{c.name}</strong>
                   <small>{items.length} 条记录</small>
@@ -290,7 +296,11 @@ function Digests() {
       </div>
       {!periods.length && <Empty>暂无可回顾的记录</Empty>}
       {periods.map((p) => (
-        <button key={p} className="surface digest-card" onClick={() => push({ page: 'digest', date: p })}>
+        <button
+          key={p}
+          className="surface digest-card"
+          onClick={(event) => push({ page: 'digest', date: p, origin: event.currentTarget })}
+        >
           <BookOpen size={24} />
           <div>
             <h2>{p.length === 4 ? p + ' 年' : monthName(p)}大事记</h2>
@@ -313,7 +323,8 @@ function Digest({ period: p }: { period: string }) {
   const items = editing ? list : list.filter(chosen)
   return (
     <Sheet
-      title={(p.length === 4 ? p + ' 年' : monthName(p)) + '大事记'}
+      detail
+      title="大事记"
       right={
         <button className="link" onClick={() => edit(!editing)}>
           {editing ? '完成' : '调整'}
@@ -321,45 +332,62 @@ function Digest({ period: p }: { period: string }) {
       }
     >
       <div className="stack">
-        <p className="hint">
-          {editing
-            ? '选择本期要保留的记录。变更仅影响这一期。'
-            : pref.ai
-              ? 'AI 整理 · 原文摘录（演示）'
-              : '重要记录与近期片段 · 原文摘录'}
-        </p>
-        {items.map((e) => (
-          <article className="excerpt" key={e.id}>
-            <div className="between">
-              <strong>{nice(e.date)}</strong>
-              {editing ? (
-                <button
-                  className="link"
-                  onClick={() => field('omitted', toggle(pref.omitted, p + '-' + e.id))}
-                >
-                  {chosen(e) ? (
-                    <>
-                      <MinusCircle size={16} />
-                      从本期移除
-                    </>
-                  ) : (
-                    <>
-                      <Plus size={16} />
-                      补选
-                    </>
-                  )}
-                </button>
-              ) : (
-                <button className="link" onClick={() => push({ page: 'entry', id: e.id })}>
-                  原文
-                  <ChevronRight size={16} />
-                </button>
-              )}
-            </div>
-            <p>{e.text}</p>
-          </article>
-        ))}
-        {!items.length && <Empty>这段时间暂无入选内容</Empty>}
+        <div className="chain-lead digest-lead">
+          <div aria-hidden className="hero-color" />
+          <BookOpen size={29} />
+          <div>
+            <h2>{p.length === 4 ? p + ' 年' : monthName(p)}大事记</h2>
+            <small>
+              {list.filter(chosen).length} 条入选 · 共 {list.length} 条记录
+            </small>
+          </div>
+        </div>
+        <div className="detail-body stack">
+          <p className="hint">
+            {editing
+              ? '选择本期要保留的记录。变更仅影响这一期。'
+              : pref.ai
+                ? 'AI 整理 · 原文摘录（演示）'
+                : '重要记录与近期片段 · 原文摘录'}
+          </p>
+          {items.map((e) => (
+            <article className="excerpt" key={e.id}>
+              <div className="between">
+                <strong>{nice(e.date)}</strong>
+                {editing ? (
+                  <button
+                    className="link"
+                    onClick={() => field('omitted', toggle(pref.omitted, p + '-' + e.id))}
+                  >
+                    {chosen(e) ? (
+                      <>
+                        <MinusCircle size={16} />
+                        从本期移除
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={16} />
+                        补选
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    className="link"
+                    onClick={(event) =>
+                      push({ page: 'entry', id: e.id, origin: event.currentTarget.closest('article')! })
+                    }
+                  >
+                    原文
+                    <ChevronRight size={16} />
+                  </button>
+                )}
+              </div>
+              <p>{e.text}</p>
+            </article>
+          ))}
+          {!items.length && <Empty>这段时间暂无入选内容</Empty>}
+        </div>
       </div>
     </Sheet>
   )
@@ -514,6 +542,7 @@ export function ThreadLayers({ layer: l }: { layer: Layer }) {
   const objects = unique(items.map((e) => e.object)).join('、')
   return (
     <Sheet
+      detail
       title="事件链"
       right={
         <button className="link" onClick={() => push({ page: 'manage', id: c.id })}>
@@ -522,106 +551,212 @@ export function ThreadLayers({ layer: l }: { layer: Layer }) {
       }
     >
       <div className="stack">
-        <h2>{c.name}</h2>
-        <small>
-          {items.length} 条记录　{span(items)}
-        </small>
-        <div className="between">
-          <button className="link" onClick={() => explain(!why)}>
-            {why ? '收起依据' : '为什么在一起？'}
-          </button>
-          <button
-            className="soft"
-            onClick={() => push({ page: 'write', source: items.at(-1)?.id, chain: c.id })}
-          >
-            <PencilLine size={17} />
-            续记
-          </button>
-        </div>
-        {why && (
-          <div className="note">
-            {pref.ai ? 'AI 整理 · 演示' : '关联依据'}
-            <p>
-              {objects ? '相关对象有' + objects + '。' : '由手动选择的记录组成。'}
-              按发生时间排列，点节点可核对原文。
-            </p>
+        <div className={'chain-lead' + (coverFor(c, items) ? ' cover' : '')}>
+          <div aria-hidden className="hero-color" />
+          <Spot name={chainMotif(c, coverFor(c, items))} />
+          <div>
+            <h2>{c.name}</h2>
+            <small>
+              {items.length} 条记录　{span(items)}
+            </small>
           </div>
-        )}
-        <Feed items={items} />
-        <Row
-          icon={<EyeOff />}
-          onClick={() => {
-            update((d) => ({
-              ...d,
-              chains: d.chains.map((a) => (a.id === c.id ? { ...a, hidden: true } : a)),
-            }))
-            clear()
-            notify('已隐藏，可从脉络恢复')
-          }}
-        >
-          隐藏事件链
-        </Row>
+        </div>
+        <div className="detail-body stack">
+          <div className="between">
+            <button className="link" onClick={() => explain(!why)}>
+              {why ? '收起依据' : '为什么在一起？'}
+            </button>
+            <button
+              className="soft"
+              onClick={() => push({ page: 'write', source: items.at(-1)?.id, chain: c.id })}
+            >
+              <PencilLine size={17} />
+              续记
+            </button>
+          </div>
+          {why && (
+            <div className="note">
+              {pref.ai ? 'AI 整理 · 演示' : '关联依据'}
+              <p>
+                {objects ? '相关对象有' + objects + '。' : '由手动选择的记录组成。'}
+                按发生时间排列，点节点可核对原文。
+              </p>
+            </div>
+          )}
+          <div className="chain-path">
+            <Feed items={items} />
+          </div>
+          <Row
+            icon={<EyeOff />}
+            onClick={() => {
+              update((d) => ({
+                ...d,
+                chains: d.chains.map((a) => (a.id === c.id ? { ...a, hidden: true } : a)),
+              }))
+              clear()
+              notify('已隐藏，可从脉络恢复')
+            }}
+          >
+            隐藏事件链
+          </Row>
+        </div>
       </div>
     </Sheet>
   )
 }
 
 function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: number) => void }) {
-  const { entries, timelineDate: day, setTimelineDate: setDay } = useApp()
+  const { tab, entries, timelineDate: day, setTimelineDate: setDay } = useApp()
   const dates = Array.from({ length: 7 }, (_, i) => add(today, i + offset - 6))
   const counts = dates.map((d) => entries.filter((e) => e.date === d))
-  const n = day ? counts[dates.indexOf(day)]?.length || 0 : counts.flat().length
-  const name = counts[dates.indexOf(day)]?.[0]
+  const selectedIndex = dates.indexOf(day)
+  const n = day ? counts[selectedIndex]?.length || 0 : counts.flat().length
+  const name = counts[selectedIndex]?.[0]
+  const spotName: WeekMotif = name ? kind(name) : 'cup'
+  const label = day || (!offset ? '最近七天' : '这七天')
   const max = Math.max(1, ...counts.map((c) => c.length))
+
+  // One snapshot per selection couples the direction, number and motif. A new
+  // selection replaces the previous transition even during rapid tapping.
+  const [intro, setIntro] = useState(true)
+  const [frame, remember] = useState({
+    offset,
+    day,
+    n,
+    spotName,
+    column: selectedIndex,
+    amountFrom: n,
+    spotFrom: spotName,
+    direction: '',
+    slide: false,
+  })
+  if (offset !== frame.offset || day !== frame.day || n !== frame.n || spotName !== frame.spotName) {
+    const paging = offset !== frame.offset
+    remember({
+      offset,
+      day,
+      n,
+      spotName,
+      column: selectedIndex < 0 ? frame.column : selectedIndex,
+      slide: !paging && !!frame.day && !!day,
+      direction: paging ? (offset < frame.offset ? 'prev' : 'next') : '',
+      amountFrom: frame.n,
+      spotFrom: frame.spotName,
+    })
+    if (intro) setIntro(false)
+  }
+  if (tab !== '时间轴' && (frame.amountFrom !== n || frame.spotFrom !== spotName || frame.direction))
+    remember({ ...frame, amountFrom: n, spotFrom: spotName, direction: '' })
+  const amountChanged = frame.amountFrom !== n
+  const spotChanged = frame.spotFrom !== spotName
   const move = (d: number) => {
     setDay('')
     setOffset(offset + d)
   }
+
   return (
-    <section className="rhythm">
+    <section className="rhythm wm-rhythm">
       <div className="between">
         <div>
-          <span>{day || (!offset ? '最近七天' : '这七天')}</span>
-          <h2 key={n}>{n} 条记录</h2>
-        </div>
-        <Spot name={name ? kind(name) : 'cup'} />
-      </div>
-      <div className="bars">
-        {dates.map((d, i) => (
-          <button
-            aria-label={d + ' 共 ' + counts[i].length + ' 条'}
-            key={d}
-            aria-pressed={d === day}
-            onClick={() => setDay(day === d ? '' : d)}
-          >
+          <span key={label} className="wm-caption">
+            {label}
+          </span>
+          <h2 aria-live="polite" aria-atomic="true">
             <span
-              className="bar"
-              style={{ '--height': (counts[i].length / max) * 100 + '%' } as React.CSSProperties}
+              className="wm-count"
+              key={n}
+              data-dir={amountChanged ? (n > frame.amountFrom ? 'up' : 'down') : undefined}
             >
-              <i />
+              {amountChanged && (
+                <span className="wm-count-prev" aria-hidden>
+                  {frame.amountFrom}
+                </span>
+              )}
+              <span className="wm-count-curr">{n}</span>
             </span>
-            <small>{'日一二三四五六'[new Date(d + 'T12:00').getDay()]}</small>
-            <b>{+d.slice(-2)}</b>
-          </button>
-        ))}
+            条记录
+          </h2>
+        </div>
+        <div key={spotName} className="wm-spot-stage">
+          {spotChanged && (
+            <span className="wm-spot-prev">
+              <Spot name={frame.spotFrom} />
+            </span>
+          )}
+          <span className="wm-spot-curr" data-swap={spotChanged || undefined}>
+            <Spot name={spotName} />
+          </span>
+        </div>
+      </div>
+      <div className="wm-bars-viewport">
+        <div
+          key={offset}
+          className="bars wm-bars"
+          data-intro={intro || undefined}
+          data-week-dir={frame.direction || undefined}
+        >
+          <span
+            aria-hidden
+            className="wm-selection"
+            data-active={selectedIndex >= 0}
+            data-move={frame.slide ? 'slide' : undefined}
+            style={{ '--wm-sel': frame.column } as CSSProperties}
+          >
+            <span className="wm-selection-bg" />
+          </span>
+          {dates.map((d, i) => (
+            <button
+              aria-label={d + ' 共 ' + counts[i].length + ' 条'}
+              key={d}
+              aria-pressed={d === day}
+              onClick={() => setDay(day === d ? '' : d)}
+            >
+              <span
+                className="bar"
+                style={
+                  {
+                    '--height': (counts[i].length / max) * 100 + '%',
+                    '--wm-i': i,
+                  } as CSSProperties
+                }
+              >
+                <i
+                  onAnimationEnd={
+                    intro && i === dates.length - 1
+                      ? (e) => {
+                          if (e.animationName === 'wm-bar-grow') setIntro(false)
+                        }
+                      : undefined
+                  }
+                />
+              </span>
+              <small>{'日一二三四五六'[new Date(d + 'T12:00').getDay()]}</small>
+              <b>{+d.slice(-2)}</b>
+            </button>
+          ))}
+        </div>
       </div>
       <div className="between controls">
-        <button aria-label="前七天" onClick={() => move(-7)}>
+        <button aria-label="前七天" data-nav="prev" onClick={() => move(-7)}>
           <ChevronLeft size={17} />
         </button>
-        {day ? (
-          <button className="link" onClick={() => setDay('')}>
-            查看全部日期
-          </button>
-        ) : (
-          <span>
-            {nice(dates[0]).slice(5)} — {nice(dates[6]).slice(5)}
-          </span>
-        )}
-        <button aria-label="后七天" disabled={offset >= 0} onClick={() => move(7)}>
+        <div className="wm-controls-center">
+          {day ? (
+            <button className="link wm-controls-action" onClick={() => setDay('')}>
+              查看全部日期
+            </button>
+          ) : (
+            <span key={offset} className="wm-range-label" data-dir={frame.direction || 'fade'}>
+              {nice(dates[0]).slice(5)} — {nice(dates[6]).slice(5)}
+            </span>
+          )}
+        </div>
+        <button aria-label="后七天" data-nav="next" disabled={offset >= 0} onClick={() => move(7)}>
           <ChevronRight size={17} />
         </button>
       </div>
     </section>
   )
 }
+
+type WeekMotif = ReturnType<typeof kind>

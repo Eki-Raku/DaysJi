@@ -755,11 +755,11 @@ main {
   position: relative;
   color: var(--pastel-ink);
 }
-.receipt.plant,
-.receipt.journal {
+.hero-color.plant,
+.hero-color.journal {
   background: var(--leaf);
 }
-.receipt:after {
+.receipt:not(.panorama) .hero-color:after {
   content: '';
   position: absolute;
   bottom: 0;
@@ -777,7 +777,7 @@ main {
 .receipt .spot i {
   height: 96%;
 }
-.receipt > span:last-child {
+.receipt .hero-tags {
   background: #ffffff57;
   font-size: 0.81rem;
   padding: 5px 14px;
@@ -841,7 +841,7 @@ main {
     padding-right: 11px;
   }
   .feature strong {
-    font-size: 10.4cqw;
+    font-size: min(10.4cqw,1.23rem);
   }
   .mini {
     left: 9px;
@@ -858,25 +858,6 @@ main {
   .day-paper > .spot {
     height: 82px;
     width: 82px;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .spot i {
-    transition: transform 0.3s;
-  }
-  button:hover .spot i,
-  button:focus-visible .spot i {
-    transform: rotate(5deg) scale(1.08);
-  }
-  .day-paper .spot,
-  .receipt .spot {
-    animation: arrive 0.4s cubic-bezier(0.21, 0.9, 0.32, 1.3);
-  }
-  @keyframes arrive {
-    from {
-      opacity: 0;
-      transform: translateY(7px) rotate(-8deg) scale(0.9);
-    }
   }
 }
 .rhythm {
@@ -963,31 +944,6 @@ main {
 .controls {
   margin-top: 4px;
   min-height: 43px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .bar i {
-    animation: bar-grow 0.4s cubic-bezier(0.2, 0.8, 0.3, 1);
-    transform-origin: bottom;
-  }
-  @keyframes bar-grow {
-    from {
-      transform: scaleY(0.2);
-    }
-    to {
-      transform: scaleY(1);
-    }
-  }
-  .rhythm h2,
-  .rec:first-of-type,
-  .dates [aria-pressed='true'] span {
-    animation: appear 0.22s ease-out;
-  }
-  @keyframes appear {
-    from {
-      transform: translateY(3px);
-      opacity: 0.4;
-    }
-  }
 }
 .app:after {
   content: '';

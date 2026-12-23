@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { House, ChartNoAxesColumn, Plus, Layers, Bell, Search, UserRound, LockKeyhole } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type CSSProperties, type MouseEvent } from 'react'
+import { isDetail, useNavigationMotion } from './motion'
 import { Store, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
 import { Sheet } from './ui'
@@ -11,6 +12,7 @@ import { EntryLayers } from './Entries'
 import { Settings } from './Settings'
 import './style.css'
 import './extras.css'
+import './motion.css'
 
 const icons = [House, ChartNoAxesColumn, Layers, Bell]
 function Overlay({ layer: l }: { layer: Layer }) {
@@ -67,8 +69,11 @@ function App() {
   const store = useStore()
   const { tab, jump, layers, push, toast, setToast, pref, date, vault, zone, cover, draft } = store
   const [visit, setVisit] = useState(0)
-  const record = () =>
+  const { leaving, setLeaving } = store
+  const root = useNavigationMotion(tab, layers, vault, leaving, setLeaving)
+  const record = (event: MouseEvent<HTMLButtonElement>) =>
     push({
+      origin: event.currentTarget,
       page: 'write',
       date: tab === '今天' ? date : today,
       draft: !!draft?.private === vault ? draft : undefined,
@@ -95,7 +100,7 @@ function App() {
   })
   return (
     <Store.Provider value={store}>
-      <div className={'app' + (pref.dark ? ' dark' : '')}>
+      <div ref={root} className={'app' + (pref.dark ? ' dark' : '')}>
         <header className="top" inert={!!layers.length}>
           {tab === '今天' ? <TodayTitle /> : <h1>{tab}</h1>}
           <div className="flex icons">
@@ -117,25 +122,67 @@ function App() {
           </button>
         )}
         {tabs.map((name, i) => (
-          <main key={name + String(vault) + visit} hidden={tab !== name} inert={!!layers.length}>
+          <main
+            data-tab={name}
+            key={name + String(vault) + visit}
+            hidden={tab !== name}
+            inert={tab !== name || !!layers.length}
+          >
             {[<Today />, <Timeline />, <Threads />, <Plans />][i]}
           </main>
         ))}
-        <nav className="tabbar" aria-label="主导航" inert={!!layers.length}>
+        <nav
+          style={{ '--column': [0, 1, 3, 4][tabs.indexOf(tab)] } as CSSProperties}
+          className="tabbar"
+          aria-label="主导航"
+          inert={!!layers.length}
+        >
           {nav.slice(0, 2)}
           <button className="add" aria-label="记一条" onClick={record}>
             <Plus />
           </button>
           {nav.slice(2)}
         </nav>
-        {layers.map((l, i) => (
-          <div hidden={i !== layers.length - 1} key={i + '-' + l.page}>
-            <Overlay layer={l} />
-          </div>
-        ))}
+        {(leaving ? [...layers, leaving] : layers).map((l, i) => {
+          // Keep the real parent in place behind an expanding page, including nested details.
+          const active = l === layers.at(-1)
+          const under =
+            !vault &&
+            i === layers.length - 2 &&
+            (isDetail(l) || isDetail(layers[i + 1])) &&
+            l.page !== 'ocr' &&
+            l.page !== 'vault'
+          return (
+            <div
+              key={i + '-' + l.page}
+              hidden={!active && !under && l !== leaving}
+              data-layer={active ? 'active' : l === leaving ? 'leaving' : 'parent'}
+              inert={!active}
+              aria-hidden={!active || undefined}
+            >
+              <Overlay layer={l} />
+            </div>
+          )
+        })}
         {toast && (
           <div role="status" className="toast">
-            {toast.text}
+            {toast.entry && (
+              <svg
+                aria-hidden
+                className="success-mark"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path pathLength="1" d="m4 12 5 5 11-11" />
+              </svg>
+            )}
+            <span>{toast.text}</span>
             {toast.entry && (
               <button
                 onClick={() => {

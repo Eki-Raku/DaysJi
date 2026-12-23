@@ -1,3 +1,4 @@
+import { useChangeMotion } from './motion'
 import Spot from './Spot'
 import { useState } from 'react'
 import { CalendarClock, Check, Clock3, Plus, SkipForward, Trash2, BookOpen } from 'lucide-react'
@@ -12,6 +13,11 @@ export function Plans() {
   const { plans, push } = useApp()
   const [group, setGroup] = useState('全部')
   const categories = ['逾期', '今天', '以后', '已完成']
+  const list = useChangeMotion<HTMLDivElement>(
+    String(categories.indexOf(group) + 1),
+    ':scope > section, :scope > .empty',
+    11,
+  )
   const groups = categories
     .map((name, i) => ({
       name,
@@ -19,7 +25,7 @@ export function Plans() {
     }))
     .filter((g) => g.items.length && (group === g.name || group === '全部'))
   return (
-    <div className="stack page">
+    <div ref={list} className="stack page">
       <div className="between">
         <h2>到期清单</h2>
         <button className="link" onClick={() => push({ page: 'rule' })}>
@@ -42,7 +48,11 @@ export function Plans() {
             </h3>
             {g.items.map((p) =>
               p.done ? (
-                <Row key={p.id} onClick={() => push({ page: 'plan', id: p.id })} icon={<Check />}>
+                <Row
+                  key={p.id}
+                  onClick={(event) => push({ page: 'plan', id: p.id, origin: event.currentTarget })}
+                  icon={<Check />}
+                >
                   {p.title}
                 </Row>
               ) : (
@@ -289,85 +299,95 @@ function Complete({ plan: p }: { plan: Plan }) {
     </Sheet>
   )
 }
-function PlanDetail({ p }: { p: Plan }) {
+function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
   const { entries, push, update, clear, notify, savePlan, ask } = useApp()
   const done = entries.filter((e) => p.completed?.includes(e.id))
   const source = entries.find((e) => e.id === p.source)
   return (
-    <Sheet title="计划详情">
+    <Sheet detail title="计划详情">
       <div className="stack">
-        <div className="receipt alarm">
+        <div className={fromList ? 'receipt panorama list-plan' : 'receipt panorama'}>
+          <div aria-hidden className="hero-color alarm" />
+          <small className="hero-label">
+            {p.done ? '已完成' : p.due === today ? '今日到期' : '到期计划'}
+          </small>
           <Spot name="alarm" />
           <h2>{p.title}</h2>
-          <span>{p.mode}计划</span>
+          <span className="hero-tags">{planLabel(p)}</span>
         </div>
-        <p>
-          {p.done ? '已完成' : nice(p.due) + ' 到期'} · {p.mode === '一次' ? '单次' : p.mode + '周期'}
-        </p>
-        <div className="note">
-          {planLabel(p)}
-          {done.length >= 2 ? ' · 上次间隔 ' + diff(done[0].date, done[1].date) + ' 天' : ''}
-          {p.snooze && <p>已延至 {p.snooze} 提醒</p>}
-        </div>
-        {!p.done && (
-          <>
-            <div className="actions">
-              <button className="primary" onClick={() => push({ page: 'complete', id: p.id })}>
-                确认完成
-              </button>
-              <button className="soft" onClick={() => push({ page: 'snooze', id: p.id })}>
-                稍后提醒
-              </button>
-            </div>
-            <div>
-              <Row icon={<CalendarClock />} onClick={() => push({ page: 'rule', id: p.id })}>
-                改期与周期设置
-              </Row>
-              {p.mode === '固定' && (
+        <div className="detail-body stack">
+          <p>
+            {p.done ? '已完成' : nice(p.due) + ' 到期'} · {p.mode === '一次' ? '单次提醒' : p.mode + '周期'}
+          </p>
+          <div className="note">
+            {p.mode === '滚动'
+              ? '从实际完成日开始计算下一次到期日'
+              : p.mode === '固定'
+                ? '按原定日期计算下一次到期日'
+                : '完成后本计划结束'}
+            {done.length >= 2 ? ' · 上次间隔 ' + diff(done[0].date, done[1].date) + ' 天' : ''}
+            {p.snooze && <p>已延至 {p.snooze} 提醒</p>}
+          </div>
+          {!p.done && (
+            <>
+              <div className="actions">
+                <button className="primary" onClick={() => push({ page: 'complete', id: p.id })}>
+                  确认完成
+                </button>
+                <button className="soft" onClick={() => push({ page: 'snooze', id: p.id })}>
+                  稍后提醒
+                </button>
+              </div>
+              <div>
+                <Row icon={<CalendarClock />} onClick={() => push({ page: 'rule', id: p.id })}>
+                  改期与周期设置
+                </Row>
+                {p.mode === '固定' && (
+                  <Row
+                    icon={<SkipForward />}
+                    onClick={() =>
+                      ask('跳过本期？', '不新增完成记录，下次到期 ' + nextDue(p, today), '跳过本期', () => {
+                        savePlan({ ...p, due: nextDue(p, today), snooze: undefined })
+                        clear()
+                        notify('已跳过本期')
+                      })
+                    }
+                  >
+                    跳过本期
+                  </Row>
+                )}
                 <Row
-                  icon={<SkipForward />}
+                  danger
+                  icon={<Trash2 />}
                   onClick={() =>
-                    ask('跳过本期？', '不新增完成记录，下次到期 ' + nextDue(p, today), '跳过本期', () => {
-                      savePlan({ ...p, due: nextDue(p, today), snooze: undefined })
+                    ask('取消计划？', '原文和已完成的记录将保留。', '取消计划', () => {
+                      update((d) => ({ ...d, plans: d.plans.filter((a) => a.id !== p.id) }))
                       clear()
-                      notify('已跳过本期')
+                      notify('已取消计划')
                     })
                   }
                 >
-                  跳过本期
+                  取消计划
                 </Row>
-              )}
-              <Row
-                danger
-                icon={<Trash2 />}
-                onClick={() =>
-                  ask('取消计划？', '原文和已完成的记录将保留。', '取消计划', () => {
-                    update((d) => ({ ...d, plans: d.plans.filter((a) => a.id !== p.id) }))
-                    clear()
-                    notify('已取消计划')
-                  })
-                }
-              >
-                取消计划
-              </Row>
-            </div>
-          </>
-        )}
-        {source && (
-          <Row
-            icon={<BookOpen />}
-            detail={source.date}
-            onClick={() => push({ page: 'entry', id: p.source })}
-          >
-            依据原文
-          </Row>
-        )}
-        {done.length > 0 && (
-          <>
-            <h3>完成历史</h3>
-            <Feed items={done} />
-          </>
-        )}
+              </div>
+            </>
+          )}
+          {source && (
+            <Row
+              icon={<BookOpen />}
+              detail={source.date}
+              onClick={(event) => push({ page: 'entry', id: p.source, origin: event.currentTarget })}
+            >
+              依据原文
+            </Row>
+          )}
+          {done.length > 0 && (
+            <>
+              <h3>完成历史</h3>
+              <Feed items={done} />
+            </>
+          )}
+        </div>
       </div>
     </Sheet>
   )
@@ -406,5 +426,5 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
         ))}
       </Sheet>
     )
-  return <PlanDetail p={p} />
+  return <PlanDetail p={p} fromList={!!l.origin?.matches('.deadline')} />
 }
