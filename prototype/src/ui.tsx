@@ -54,6 +54,9 @@ export function Sheet({
   const depth = useContext(SheetDepth)
   const back = detail || depth > 0
   const layer = depth === layers.length - 1 ? layers[depth] : undefined
+  // Android WebView will hide the active dialog from TalkBack if its background
+  // sibling still claims modal focus during the push animation.
+  const modal = !detail && !!layer
   useLayoutEffect(() => {
     const sheet = ref.current
     if (!detail || !layer || leaving || !sheet?.closest('[data-layer=active]')) return
@@ -104,7 +107,7 @@ export function Sheet({
       <div
         className="sheet"
         role={detail ? 'region' : 'dialog'}
-        aria-modal={detail ? undefined : true}
+        aria-modal={modal || undefined}
         aria-label={title}
         tabIndex={-1}
         ref={ref}

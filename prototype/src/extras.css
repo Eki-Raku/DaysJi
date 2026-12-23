@@ -697,18 +697,6 @@ main {
 .digest-card h2 {
   font-size: 1.15rem;
 }
-.digest-card {
-  background: var(--cream);
-}
-.digest-card:nth-child(3n + 1) {
-  background: var(--leaf);
-}
-.digest-card:nth-child(3n + 2) {
-  background: var(--peach);
-}
-.digest-card svg:first-child {
-  color: var(--ink);
-}
 .deadline {
   background: var(--sky);
   box-shadow: none;

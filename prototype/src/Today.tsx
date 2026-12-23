@@ -1,6 +1,8 @@
+import { SectionArt } from './SectionArt'
 import { useState, useRef, type CSSProperties, type MouseEvent } from 'react'
 import { useChangeMotion } from './motion'
 import {
+  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -10,7 +12,6 @@ import {
   Ellipsis,
   ArrowUpRight,
   PencilLine,
-  BookOpen,
   Layers,
 } from 'lucide-react'
 import { useApp, nice } from './store'
@@ -193,7 +194,7 @@ export function Today() {
             </button>
           )}
         </div>
-        <Spot name="journal" />
+        <SectionArt name="calendar" seed={date} />
         <Dates />
       </section>
       {!!late.length && (
@@ -219,7 +220,7 @@ export function Today() {
                 </span>
                 <strong>{p.title}</strong>
                 <small>{p.snooze ? '已延后提醒' : planLabel(p)}</small>
-                <Spot name="alarm" />
+                <SectionArt name="bell" />
               </button>
               <div className="focus-actions">
                 <button
@@ -255,7 +256,7 @@ export function Today() {
                 </span>
                 <strong>{e.title || e.text}</strong>
                 <small>{+date.slice(0, 4) - +e.date.slice(0, 4)} 年前的今天</small>
-                <Spot name={isMotif(e.icon) ? e.icon : 'camera'} />
+                {isMotif(e.icon) ? <Spot name={e.icon} /> : <SectionArt name="memory" seed={e.date} />}
               </button>
               <div className="focus-actions">
                 <button className="mini" onClick={() => push({ page: 'write', source: e.id })}>

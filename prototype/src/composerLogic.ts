@@ -12,6 +12,15 @@ export const motifs = [
   'house',
   'boat',
   'plant',
+  'cake',
+  'gift',
+  'heart',
+  'case',
+  'car',
+  'mountain',
+  'music',
+  'flower',
+  'meal',
 ] as const
 
 export type Motif = (typeof motifs)[number]
@@ -26,6 +35,15 @@ export const motifLabels: Record<Motif, string> = {
   house: '房屋',
   boat: '纸船',
   plant: '盆栽',
+  cake: '蛋糕',
+  gift: '礼物',
+  heart: '爱心',
+  case: '行李箱',
+  car: '汽车',
+  mountain: '山峰',
+  music: '耳机',
+  flower: '鲜花',
+  meal: '米饭',
 }
 
 export type PlanMoveMode = 'move' | 'detach' | 'cancel'
@@ -96,6 +114,15 @@ export function isMotif(value: unknown): value is Motif {
 
 export function autoKind(input: Pick<Entry, 'text' | 'tags'>): Motif {
   const t = (input.tags || []).join('') + (input.text || '')
+  if (/生日|蛋糕/.test(t)) return 'cake'
+  if (/送礼|礼物|纪念品/.test(t)) return 'gift'
+  if (/结婚|恋爱|求婚/.test(t)) return 'heart'
+  if (/出差|登机|行李/.test(t)) return 'case'
+  if (/开车|驾照|自驾|提车/.test(t)) return 'car'
+  if (/登山|爬山|徒步/.test(t)) return 'mountain'
+  if (/音乐|演唱会|弹琴/.test(t)) return 'music'
+  if (/花束|鲜花|赏花/.test(t)) return 'flower'
+  if (/聚餐|晚餐|午餐/.test(t)) return 'meal'
   if (/跑步|慢跑|运动|骑行/.test(t)) return 'shoe'
   if (/读书|书|阅读/.test(t)) return 'books'
   if (/厨房|净水器|房|住房/.test(t)) return 'house'
@@ -461,10 +488,7 @@ export function buildOcrProgressSignature(input: {
   })
 }
 
-export function getOcrExitAction(params: {
-  isBusy: boolean
-  hasUnsavedProgress: boolean
-}): OcrExitAction {
+export function getOcrExitAction(params: { isBusy: boolean; hasUnsavedProgress: boolean }): OcrExitAction {
   if (params.isBusy) return 'blocked-busy'
   if (params.hasUnsavedProgress) return 'confirm'
   return 'close'
@@ -485,9 +509,7 @@ export function findDuplicateInScopedEntries(
   if (item.visibility === null) return undefined
   if (item.precision === 'pending' || item.date === '待定' || !item.date) return undefined
   const wantPrivate = item.visibility === 'private'
-  const scoped = entries.filter(
-    (entry) => Boolean(entry.private) === wantPrivate && entry.date === item.date,
-  )
+  const scoped = entries.filter((entry) => Boolean(entry.private) === wantPrivate && entry.date === item.date)
   const normItem = item.text.replace(/[\s\u3000]+/g, '')
   const exact = scoped.find((entry) => entry.text.replace(/[\s\u3000]+/g, '') === normItem)
   if (exact) return { kind: 'exact', entry: exact }

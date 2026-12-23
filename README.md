@@ -10,14 +10,20 @@ Android 和 iOS 共享 React 19、TypeScript 和 CSS，Android 用 Kotlin 和 We
 | --- | --- | --- |
 | 在本机记事 | 构建后直接打开，无需登录 | 未同步的资料会随卸载或清除数据丢失 |
 | 两端接着记 | 按[服务端说明](server/README.md)配置 Google 测试登录或邮箱验证码，构建两端时传入同一个服务的 `DAYSJI_API_URL`，从「我的 → 账号与同步」登录 | 首次登录可选择是否合入本机普通资料。私密同步需在账号页单独验证并保存恢复码 |
-| 使用自己的文字模型 | 在「我的 → AI 服务」添加 HTTPS 渠道和密钥，获取模型列表或手填模型名 | 配置留在当前设备。先核对服务商和费用，再到「云端 AI」授权。更换服务地址需要重填密钥 |
-| 让两端共享整理结果 | 服务端配置模型与留存说明，登录后在「云端 AI」开启账号服务 | 新授权只处理新增普通记录。历史记录由本人选取，私密内容始终在手机处理 |
+| 使用自己的文字模型 | 在「我的 → AI 服务」添加 HTTPS 渠道和密钥，获取模型列表或手填模型名 | 配置留在当前设备。先核对服务商和费用，在同一页单独授权。更换服务地址需要重填密钥 |
+| 让两端共享整理结果 | 服务端配置模型与留存说明，登录后在「我的 → AI 服务」开启账号云端整理 | 新授权只处理新增普通记录。历史记录由本人选取，私密内容始终在手机处理 |
 
 默认构建没有预设账号服务、邮件或推理密钥。仅调试包支持本机回环地址，例如 Android 模拟器用 `http://10.0.2.2:8000/v1`，iOS 模拟器用 `http://127.0.0.1:8000/v1`。真实环境使用 HTTPS。请勿将密钥放进构建参数或提交到仓库。
 
 使用 DaysJi 测试项目时，先在启动服务端的终端执行 `source server/google-test.env.example`。Android Debug 需匹配已登记的包名和签名证书，iOS 需匹配已登记的应用标识。测试账号由 Google Auth Platform 管理。密钥和用户令牌均无需填入客户端。
 
 iOS 开发签名到期后，请使用原团队和同一应用标识重新签名并覆盖安装。
+
+## 记录与更新
+
+- 在「记一条」中按住麦克风说普通话，松手后文字插入光标位置。上滑后松手取消。首次授权可能中断手势，授权后重新按住即可。Android 需要支持端侧识别的 Android 12 或更高版本和本机中文模型，iOS 需要本机中文听写能力。两端均不回退到联网转写。
+- 「识别纸质笔记」先取图，再逐条比对原文、日期和可见范围。离开前可以保留受保护的校对进度。原图不进入云端 AI。
+- 「我的 → 关于大世记」提供版本、更新记录、隐私政策、使用协议、第三方许可和反馈。Android 可手动[检查并安装 GitHub 正式版](docs/Android应用更新.md)，须在系统界面确认。仓库私有期间不会获取到公开安装包。iOS 沿用原签名覆盖安装。
 
 ## 构建
 
@@ -49,6 +55,7 @@ xcrun devicectl device install app --device "$DEVICE" ios/build/Build/Products/D
 ```sh
 python3 -m unittest discover -s server/tests -v
 python3 prototype/tests/mobile_ui.py chromium webkit
+python3 prototype/tests/mobile_experience.py chromium webkit
 PYTHONPATH=. python3 prototype/tests/mobile_integration.py
 ```
 

@@ -26,7 +26,8 @@ import {
 } from '../src/composerLogic.ts'
 
 test('U03: motifs 保持图集顺序且手选图标优先于自动匹配', () => {
-  assert.deepEqual(motifs, ['journal', 'alarm', 'camera', 'shoe', 'cup', 'books', 'house', 'boat', 'plant'])
+  assert.equal(new Set(motifs).size, 18)
+  assert.deepEqual(motifs.slice(0, 9), ['journal', 'alarm', 'camera', 'shoe', 'cup', 'books', 'house', 'boat', 'plant'])
   for (const m of motifs) assert.ok(motifLabels[m])
 
   assert.equal(autoKind({ text: '今天去跑步', tags: [] }), 'shoe')

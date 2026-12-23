@@ -41,9 +41,10 @@ final class BookScene: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
     }
 
-    func sceneWillResignActive(_ scene: UIScene) { book?.cover() }
+    func sceneWillResignActive(_ scene: UIScene) { book?.pauseVoice() }
     func sceneDidEnterBackground(_ scene: UIScene) { book?.suspend() }
     func sceneDidBecomeActive(_ scene: UIScene) { book?.resume() }
+    func sceneDidDisconnect(_ scene: UIScene) { book?.cancelVoice() }
 }
 
 @MainActor
@@ -78,6 +79,12 @@ private final class Channel: NSObject, WKScriptMessageHandler {
               owner.browser.url?.standardizedFileURL == owner.index.standardizedFileURL,
               let request = message.body as? [String: Any], let id = request["id"] as? String,
               let op = request["op"] as? String, let args = request["args"] as? [String: Any] else { return }
+        switch op {
+        case "voiceStart", "voiceStop", "voiceCancel":
+            owner.handleVoice(id, op, args)
+            return
+        default: break
+        }
         Task { await owner.handle(id, op, args) }
     }
 }
@@ -97,6 +104,11 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private let store = LocalStore()
     private let reminders = Reminders()
     private let googleAuth = GoogleAuth()
+    private lazy var voice = Voice { [weak self] in
+        guard let self else { return false }
+        return self.pageReady && !self.backgrounded && self.presentedViewController == nil &&
+            self.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+    }
     private var backgrounded = false
     private var pageReady = false
     private var pageGeneration = 0
@@ -150,6 +162,10 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let local = action.targetFrame?.isMainFrame == true && action.request.httpMethod == "GET" &&
             action.request.url?.absoluteURL == index.absoluteURL
+        if local && pageReady {
+            pageReady = false
+            voice.cancelAll()
+        }
         decisionHandler(local ? .allow : .cancel)
     }
 
@@ -162,6 +178,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         pageReady = false
         pageGeneration += 1
+        voice.cancelAll()
         googleAuth.cancelPresentation()
         lastAppearance = nil
         invalidateExportAuthorization()
@@ -170,11 +187,19 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         webView.loadFileURL(index, allowingReadAccessTo: index)
     }
 
-    func cover() { veil.isHidden = false }
+    private func cover() { veil.isHidden = false }
+
+    func pauseVoice() {
+        cover()
+        voice.pause()
+    }
+
+    func cancelVoice() { voice.cancelAll() }
 
     func suspend() {
         cover()
         backgrounded = true
+        voice.cancelAll()
         cancelScan()
         invalidateExportAuthorization()
         Task { await store.lock() }
@@ -240,6 +265,33 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         if let errorMessage { result["error"] = errorMessage }
         browser.callAsyncJavaScript("window.daysjiReply(reply)", arguments: ["reply": result],
                                      in: nil, in: .page, completionHandler: nil)
+    }
+
+    fileprivate func handleVoice(_ id: String, _ op: String, _ args: [String: Any]) {
+        guard pageReady else { return }
+        guard let session = args["session"] as? String,
+              !session.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            reply(id, errorMessage: "语音会话参数无效")
+            return
+        }
+        let generation = pageGeneration
+        let complete: Voice.Reply = { [weak self] outcome in
+            guard let self, self.pageReady, generation == self.pageGeneration else { return }
+            switch outcome {
+            case .success(let text):
+                if let text { self.reply(id, value: ["text": text]) }
+                else { self.reply(id) }
+            case .failure(let error): self.reply(id, errorMessage: error.message)
+            }
+        }
+        switch op {
+        case "voiceStart": voice.start(session, reply: complete)
+        case "voiceStop": voice.stop(session, reply: complete)
+        case "voiceCancel":
+            voice.cancel(session)
+            reply(id)
+        default: break
+        }
     }
 
     private func invalidateExportAuthorization() {
@@ -328,6 +380,16 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         let generation = pageGeneration
         do {
             switch op {
+            case "appInfo":
+                reply(id, value: ["platform": "ios",
+                                  "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+                                  "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""])
+            case "openProject":
+                let paths = ["repository": "", "issues": "/issues", "releases": "/releases"]
+                guard let key = args["page"] as? String, let path = paths[key],
+                      let url = URL(string: "https://github.com/Eki-Raku/DaysJi" + path) else { throw DeviceError.invalid }
+                let opened = await UIApplication.shared.open(url)
+                reply(id, errorMessage: opened ? nil : "无法打开浏览器")
             case "load":
                 let ordinary = try await store.load()
                 reply(id, value: ["ordinary": ordinary as Any? ?? NSNull()])

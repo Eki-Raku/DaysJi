@@ -34,7 +34,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION, EXPORT, GOOGLE_AUTH }
+    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION, EXPORT, GOOGLE_AUTH, VOICE_PERMISSION }
 
     private class Authentication(val id: String, val generation: Long) {
         val cancellation = CancellationSignal()
@@ -57,6 +57,8 @@ class MainActivity : Activity() {
     private lateinit var reminders: Reminders
     private val session = VaultSession()
     private val googleAuth = GoogleAuth()
+    private val updater by lazy { AppUpdate(this) }
+    private val voice by lazy { Voice(this, ::canStartVoice, ::requestVoicePermission) }
 
     private var pageClosed = false
     private var ready = false
@@ -162,15 +164,19 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (::page.isInitialized && hasFocus) returnToForeground()
+        if (::page.isInitialized) {
+            if (hasFocus) returnToForeground() else voice.pause()
+        }
         refreshCover()
     }
 
     override fun onPause() {
         resumed = false
+        voice.pause()
         refreshCover()
         if (systemFlow == null ||
-            ((systemFlow == SystemFlow.NOTIFICATION_PERMISSION || systemFlow == SystemFlow.GOOGLE_AUTH) && session.isOpen())
+            ((systemFlow == SystemFlow.NOTIFICATION_PERMISSION || systemFlow == SystemFlow.GOOGLE_AUTH ||
+                systemFlow == SystemFlow.VOICE_PERMISSION) && session.isOpen())
         ) {
             enterBackground()
         }
@@ -179,11 +185,13 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        voice.cancelAll()
         if (systemFlow == null) enterBackground()
         super.onStop()
     }
 
     override fun onDestroy() {
+        updater.close()
         session.lock()
         authentication?.cancellation?.cancel()
         authentication = null
@@ -197,6 +205,7 @@ class MainActivity : Activity() {
     }
 
     private fun enterBackground() {
+        voice.cancelAll()
         if (background && waitingForPaint == null) return
         background = true
         waitingForPaint = null
@@ -295,6 +304,7 @@ class MainActivity : Activity() {
         if (pageClosed) return
         pageClosed = true
         ready = false
+        voice.cancelAll()
         val attempt = googleAttempt
         googleAttempt = null
         attempt?.cancellation?.cancel()
@@ -322,7 +332,26 @@ class MainActivity : Activity() {
         if (!ready) return
         try {
             val args = packet.optJSONObject("args") ?: throw BridgeFailure("操作参数无效")
-            when (packet.string("op")) {
+            when (val op = packet.string("op")) {
+                "appInfo" -> reply(id, Outcome(JSONObject().put("version", BuildConfig.VERSION_NAME)
+                    .put("build", BuildConfig.VERSION_CODE.toString()).put("platform", "android"), null))
+                "updateCheck", "updateInstall", "updateSettings", "updateProgress" ->
+                    updater.handle(op, args) { value, error -> reply(id, Outcome(value, error)) }
+                "openProject" -> {
+                    val path = when (args.string("page")) {
+                        "repository" -> ""
+                        "issues" -> "/issues"
+                        "releases" -> "/releases"
+                        else -> throw BridgeFailure("无法打开此页面")
+                    }
+                    val link = Uri.parse("https://github.com/Eki-Raku/DaysJi$path")
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, link))
+                        reply(id, Outcome(null, null))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        throw BridgeFailure("没有可用的浏览器")
+                    }
+                }
                 "load" -> work(id, JournalStore.worker, "无法读取本机记录") {
                     nullable("ordinary", store.load())
                 }
@@ -334,6 +363,12 @@ class MainActivity : Activity() {
                 }
                 "scan" -> startScan(id, args.string("source"))
                 "scanImage" -> scanImage(id, args.string("image"))
+                "voiceStart" -> voice.start(voiceSession(args)) { result -> replyVoice(id, result) }
+                "voiceStop" -> voice.stop(voiceSession(args)) { result -> replyVoice(id, result) }
+                "voiceCancel" -> {
+                    voice.cancel(voiceSession(args))
+                    reply(id, Outcome(null, null))
+                }
                 "notifications" -> notifications(id, args)
                 "notificationTarget" -> {
                     reply(id, Outcome(nullable("id", notificationID), null))
@@ -652,6 +687,7 @@ class MainActivity : Activity() {
     @Deprecated("Legacy Android activity-result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (updater.onActivityResult(requestCode)) return
         if (requestCode == EXPORT_REQUEST) {
             finishExport(resultCode, data?.data)
             return
@@ -755,9 +791,36 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun canStartVoice(): Boolean = ready && interactive() && !background && systemFlow == null
+
+    private fun requestVoicePermission() {
+        systemFlow = SystemFlow.VOICE_PERMISSION
+        try {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), VOICE_REQUEST)
+        } catch (error: RuntimeException) {
+            systemFlow = null
+            throw error
+        }
+    }
+
+    private fun voiceSession(args: JSONObject): String = args.string("session").also {
+        if (it.isBlank()) throw BridgeFailure("语音会话参数无效")
+    }
+
+    private fun replyVoice(id: String, result: Result<String?>) {
+        reply(id, Outcome(result.getOrNull()?.let { JSONObject().put("text", it) }, result.exceptionOrNull()?.message))
+    }
+
     @Deprecated("Legacy Android permission callback")
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == VOICE_REQUEST) {
+            if (systemFlow == SystemFlow.VOICE_PERMISSION) systemFlow = null
+            val microphone = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            voice.permissionResult(results.getOrNull(microphone) == PackageManager.PERMISSION_GRANTED)
+            returnToForeground()
+            return
+        }
         if (requestCode != NOTIFICATION_REQUEST) return
         val id = permissionRequest ?: return
         systemFlow = null
@@ -808,6 +871,7 @@ class MainActivity : Activity() {
         private const val IMAGE_REQUEST = 1
         private const val NOTIFICATION_REQUEST = 2
         private const val EXPORT_REQUEST = 3
+        private const val VOICE_REQUEST = 4
         private const val NOTIFICATION_TARGET = "notificationTarget"
         private val exportWorker = Executors.newSingleThreadExecutor()
     }

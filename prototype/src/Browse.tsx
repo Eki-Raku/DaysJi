@@ -1,5 +1,6 @@
 import { useChangeMotion } from './motion'
-import Spot, { kind } from './Spot'
+import Spot from './Spot'
+import { SectionArt } from './SectionArt'
 import { useId, useRef, useState, type CSSProperties } from 'react'
 import './week-motion.css'
 import './browse.css'
@@ -20,7 +21,6 @@ import {
   Star,
   Check,
   MinusCircle,
-  BookOpen,
   Tags,
   Undo2,
 } from 'lucide-react'
@@ -432,17 +432,6 @@ const span = (items: Entry[]) => {
 function coverFor(c: Chain, entries: Entry[]) {
   return !c.hidden && c.ids.includes('sea') && entries.some((e) => e.id === 'sea' && !e.hidden)
 }
-function chainMotif(c: Chain, cover: boolean) {
-  return cover
-    ? 'boat'
-    : c.id === 'home'
-      ? 'house'
-      : c.id === 'running'
-        ? 'shoe'
-        : c.id === 'filter'
-          ? 'alarm'
-          : 'journal'
-}
 export function Threads() {
   const { chains, entries, push, pref, field } = useApp()
   const tab = ['年度', '事件链'].includes(pref.section) ? pref.section : '月度'
@@ -479,7 +468,7 @@ export function Threads() {
                   push({ page: hidden ? 'manage' : 'chain', id: chain.id, origin: event.currentTarget })
                 }
               >
-                <Spot name={chainMotif(chain, cover)} />
+                <SectionArt name="archive" seed={chain.id} />
                 <span className="chain-content">
                   <strong>{chain.name}</strong>
                   <small>{items.length} 条记录</small>
@@ -512,31 +501,47 @@ function Digests({ annual }: { annual: boolean }) {
     if (group) group.push(entry)
     else periods.set(period, [entry])
   }
+  const issues = [...periods.keys()].sort().reverse().map((period) => {
+    const chosen = digestRows(periods.get(period)!, period, today, pref.omitted, vault)
+      .filter(row => row.selected)
+    const first = chosen[0]?.entry
+    const preview = first?.periods?.[period]?.title || first?.title || first?.text
+    return { period, count: chosen.length, preview: preview?.trim().slice(0, 92) }
+  })
+  const feature = issues.find(issue => issue.count) ?? issues[0]
+  const rest = issues.filter(issue => issue !== feature)
+  function issueRow(issue: typeof feature) {
+    const { period, count, preview } = issue
+    const cover = issue === feature
+    return (
+      <button
+        key={period}
+        className={'digest-card ' + (cover ? 'issue-cover' : 'issue-row')}
+        onClick={(event) => push({ page: 'digest', date: period, origin: event.currentTarget })}
+      >
+        <SectionArt name="issue" seed={period} />
+        <div>
+          <h2>{periodName(period)}</h2>
+          {preview && <span className="issue-preview">{preview}</span>}
+          <small>{count ? count + ' 条入选' : '暂无入选内容'}</small>
+        </div>
+        <ChevronRight size={18} />
+      </button>
+    )
+  }
   return (
-    <>
-      {[...periods.keys()]
-        .sort()
-        .reverse()
-        .map((period) => {
-          const count = digestRows(periods.get(period)!, period, today, pref.omitted, vault).filter(
-            (row) => row.selected,
-          ).length
-          return (
-            <button
-              key={period}
-              className="digest-card surface"
-              onClick={(event) => push({ page: 'digest', date: period, origin: event.currentTarget })}
-            >
-              <BookOpen size={24} />
-              <div>
-                <h2>{periodName(period)}</h2>
-                <small>{count ? count + ' 条入选' : '暂无入选内容'}</small>
-              </div>
-              <ChevronRight size={19} />
-            </button>
-          )
-        })}
-    </>
+    <div className="issue-index">
+      {issueRow(feature)}
+      {rest.map((issue, index) => {
+        const year = issue.period.slice(0, 4)
+        const startsYear = year !== rest[index - 1]?.period.slice(0, 4)
+        return <div key={issue.period}>
+          {(!annual && startsYear || annual && index === 0) &&
+            <h3 className="issue-year">{annual ? '其他年份' : year + ' 年'}</h3>}
+          {issueRow(issue)}
+        </div>
+      })}
+    </div>
   )
 }
 
@@ -720,7 +725,7 @@ function Digest({ period }: { period: string }) {
       <div className="stack">
         <div className="chain-lead digest-lead">
           <div aria-hidden className="hero-color" />
-          <BookOpen size={29} />
+          <SectionArt name="issue" seed={p} />
           <div>
             <h2>{title}</h2>
             <small>
@@ -1237,7 +1242,7 @@ export function ThreadLayers({ layer }: { layer: Layer }) {
       <div className="stack">
         <div className={'chain-lead' + (cover ? ' cover' : '')}>
           <div aria-hidden className="hero-color" />
-          <Spot name={chainMotif(chain, cover)} />
+          <SectionArt name="archive" seed={chain.id} />
           <div>
             <h2>{chain.name}</h2>
             <small>
@@ -1283,8 +1288,7 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
   const counts = dates.map((d) => entries.filter((e) => e.date === d))
   const selectedIndex = dates.indexOf(day)
   const n = day ? counts[selectedIndex]?.length || 0 : counts.flat().length
-  const name = counts[selectedIndex]?.[0]
-  const spotName: WeekMotif = name ? kind(name) : 'cup'
+  const spotName = day || dates[0]
   const label = day || (!offset ? '最近七天' : '这七天')
   const max = Math.max(1, ...counts.map((c) => c.length))
 
@@ -1352,11 +1356,11 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
         <div key={spotName} className="wm-spot-stage">
           {spotChanged && (
             <span className="wm-spot-prev">
-              <Spot name={frame.spotFrom} />
+              <SectionArt name="film" seed={frame.spotFrom} />
             </span>
           )}
           <span className="wm-spot-curr" data-swap={spotChanged || undefined}>
-            <Spot name={spotName} />
+            <SectionArt name="film" seed={spotName} />
           </span>
         </div>
       </div>
@@ -1430,5 +1434,3 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
     </section>
   )
 }
-
-type WeekMotif = ReturnType<typeof kind>

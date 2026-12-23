@@ -247,7 +247,7 @@ def run(browser, client, store, width, login):
             pg.wait_for_timeout(250)
             assert read()["providers"]["items"][0]["model"] == "test-only-model"
             assert not fragments
-            click("整理授权与历史记录")
+            assert not pg.get_by_text("整理授权与历史记录", exact=True).count()
             click("允许使用本机所选渠道")
             click("允许")
             click("选择历史记录或重试")

@@ -1,6 +1,6 @@
 import { isNative } from './native'
 import { useChangeMotion } from './motion'
-import Spot from './Spot'
+import { SectionArt } from './SectionArt'
 import { useRef, useState } from 'react'
 import { CalendarClock, Check, Clock3, Plus, RotateCcw, SkipForward, Trash2, BookOpen } from 'lucide-react'
 import { Sheet, Row, Empty, Segment, Feed } from './ui'
@@ -464,7 +464,7 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
           <small className="hero-label">
             {p.done ? '已完成' : p.due === today ? '今日到期' : '到期计划'}
           </small>
-          <Spot name="alarm" />
+          <SectionArt name="bell" />
           <h2>{p.title}</h2>
           <span className="hero-tags">{planLabel(p)}</span>
         </div>

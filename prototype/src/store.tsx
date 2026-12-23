@@ -25,7 +25,6 @@ export type Layer = {
     | 'profile'
     | 'about'
     | 'account'
-    | 'cloud'
     | 'recovery'
     | 'appearance'
     | 'notifications'

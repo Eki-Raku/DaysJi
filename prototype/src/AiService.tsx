@@ -1,16 +1,16 @@
 import { useState, useEffect } from 'react'
 import { Sheet, Row, Toggle } from './ui'
 import { useApp } from './store'
-import { type Provider, type ProviderState, validate, endpoint } from './provider'
+import { type Provider, type ProviderState, validate } from './provider'
 import { useOperation } from './operation'
 import { native } from './native'
 import { request } from './sync'
 import { type Profile, type Digest, fresh } from './replica'
 import { uid } from './model'
-import { CheckCircle, CloudCog, Plus, ShieldCheck } from 'lucide-react'
+import { CheckCircle, Plus, ShieldCheck } from 'lucide-react'
 
 export function Providers({ editId }: { editId?: string }) {
-  const { journal, push, notify, ask, pop, layers } = useApp()
+  const { journal, push, notify, ask, pop } = useApp()
   const config = journal.providers || { items: [] }
   const [edit, open] = useState<Provider | undefined>(() =>
     editId
@@ -165,7 +165,14 @@ export function Providers({ editId }: { editId?: string }) {
           </>
         ) : (
           <>
-            <p className="hint">请选择你信任的服务。照片只在本机识别。</p>
+            <div className="ai-intro">
+              <ShieldCheck size={23} />
+              <div>
+                <strong>仅整理已授权的普通文字</strong>
+                <p>配置好服务后，可在下方开启。私密记录、照片和草稿不发送给 AI。</p>
+              </div>
+            </div>
+            <h3>自选渠道</h3>
             {config.items.map((p) => (
               <section className="surface stack provider-card" key={p.id}>
                 <div className="between">
@@ -193,12 +200,7 @@ export function Providers({ editId }: { editId?: string }) {
               <Plus size={18} />
               添加渠道
             </button>
-            <Row
-              icon={<CloudCog />}
-              onClick={() => (layers.at(-2)?.page === 'cloud' ? pop() : push({ page: 'cloud' }))}
-            >
-              整理授权与历史记录
-            </Row>
+            <Consent key={JSON.stringify([config.active, journal.session?.deviceId])} />
           </>
         )}
         {status}
@@ -207,8 +209,8 @@ export function Providers({ editId }: { editId?: string }) {
   )
 }
 
-export function CloudConsent() {
-  const { journal, network, entries, ask, push, pop, layers } = useApp()
+function Consent() {
+  const { journal, network, entries, ask, push } = useApp()
   const [profile, set] = useState<Profile>()
   const [selection, pick] = useState<string[]>([])
   const [history, show] = useState(false)
@@ -223,11 +225,20 @@ export function CloudConsent() {
   const message =
     '开启后会把新增普通记录的文字片段发给所选服务，用于整理标签和时间。历史记录需手动选择。原图、草稿和私密记录不会发送。已发送的内容由服务方按其规则处理。'
   async function authorize(enabled: boolean, personal: boolean) {
-    if (enabled && (personal ? meta.cloud || meta.optOut : cfg?.allowed))
+    const now = journal.get()
+    if (now.session !== user || now.providers?.active !== direct?.id)
+      throw Error('账号或渠道已更改，请重新确认')
+    if (enabled && (personal ? now.meta?.cloud || now.meta?.optOut : now.providers?.allowed))
       throw Error('请先关闭另一渠道的整理授权，避免重复发送')
     if (personal) {
       if (!cfg) return
-      await journal.change((s) => ({ ...s, providers: { ...cfg, allowed: enabled, queue: [] } }))
+      if (
+        !(await journal.change((s) => ({
+          ...s,
+          providers: { ...(s.providers || cfg), allowed: enabled, queue: [] },
+        })))
+      )
+        throw Error('设置未保存，请重试')
     } else if (user) {
       if (enabled) await request('ai/consent', { enabled: true }, user)
       await journal.change((s) => ({
@@ -260,51 +271,40 @@ export function CloudConsent() {
   }
   const results = [...(cfg?.results || []), ...(meta.results || [])]
   return (
-    <Sheet title="云端 AI">
-      <div className="stack account">
-        <ShieldCheck size={30} />
-        <p>{message}</p>
-        <Row
-          icon={<CloudCog />}
-          onClick={() => (layers.at(-2)?.page === 'providers' ? pop() : push({ page: 'providers' }))}
-          detail={direct?.name || '添加渠道'}
-        >
-          本机 AI 服务
-        </Row>
-        {direct && (
-          <>
-            <small>
-              {endpoint(direct.base)} · {direct.model}
-            </small>
-            <Toggle
-              label="允许使用本机所选渠道"
-              checked={!!cfg?.allowed}
-              onClick={() => {
-                if (cfg?.allowed) void run(() => authorize(false, true))
-                else
-                  ask(
-                    '允许发送普通文字？',
-                    direct.name +
-                      ' · ' +
-                      direct.base +
-                      '。使用此服务可能产生费用，请先了解服务方的隐私与保留规则。' +
-                      message,
-                    '允许',
-                    () => void run(() => authorize(true, true)),
-                  )
-              }}
-            />
-          </>
-        )}
-        {user ? (
-          <>
-            <h3>账号云端整理</h3>
-            <small>
-              {profile?.configured ? profile.provider + ' · ' + profile.retention : '暂未配置可用服务'}
-            </small>
-            {meta.optOut ? (
-              <p>已停止发送，设置将在联网后同步。</p>
-            ) : (
+    <div className="stack ai-consent">
+      {direct && (
+        <>
+          <p className="hint">开启后，仅将新增普通记录的必要片段发送给「{direct.name}」。历史记录需另选。</p>
+          <Toggle
+            label="允许使用本机所选渠道"
+            checked={!!cfg?.allowed}
+            onClick={() => {
+              if (cfg?.allowed) void run(() => authorize(false, true))
+              else
+                ask(
+                  '允许发送普通文字？',
+                  direct.name +
+                    ' · ' +
+                    direct.base +
+                    '。使用此服务可能产生费用，请先了解服务方的隐私与保留规则。' +
+                    message,
+                  '允许',
+                  () => void run(() => authorize(true, true)),
+                )
+            }}
+          />
+        </>
+      )}
+      {user ? (
+        <>
+          <h3>账号云端整理</h3>
+          <small>
+            {profile?.configured ? profile.provider + ' · ' + profile.retention : '暂未配置可用服务'}
+          </small>
+          {meta.optOut ? (
+            <p>已停止发送，设置将在联网后同步。</p>
+          ) : (
+            (profile?.configured || meta.cloud) && (
               <Toggle
                 label="允许账号服务整理"
                 checked={!!meta.cloud}
@@ -319,50 +319,52 @@ export function CloudConsent() {
                     )
                 }}
               />
-            )}
-          </>
-        ) : (
-          <Row onClick={() => push({ page: 'account' })}>登录后可使用账号云端整理</Row>
-        )}
-        {(cfg?.allowed || meta.cloud) && (
-          <button className="soft" onClick={() => show(!history)}>
-            选择历史记录或重试
-          </button>
-        )}
-        {history && (
-          <>
-            {entries
-              .filter((e) => !e.private)
-              .map((e) => (
-                <Toggle
-                  key={e.id}
-                  label={e.date + ' · ' + e.text.slice(0, 30)}
-                  checked={selection.includes(e.id)}
-                  onClick={() =>
-                    pick(
-                      selection.includes(e.id) ? selection.filter((id) => id !== e.id) : [...selection, e.id],
-                    )
-                  }
-                />
-              ))}
-            {cfg?.allowed && (
-              <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(true)}>
-                通过 {direct?.name} 整理所选 {selection.length} 条
-              </button>
-            )}
-            {meta.cloud && !cfg?.allowed && (
-              <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(false)}>
-                通过账号整理所选 {selection.length} 条
-              </button>
-            )}
-          </>
-        )}
-        {results.length > 0 && (
-          <p>
-            已整理 {results.filter((r) => r.status === 'ready').length} 条 · 失败{' '}
-            {results.filter((r) => r.status === 'failed').length} 条
-          </p>
-        )}
+            )
+          )}
+        </>
+      ) : (
+        <Row onClick={() => push({ page: 'account' })}>登录后可使用账号云端整理</Row>
+      )}
+      {(cfg?.allowed || meta.cloud) && (
+        <button className="soft" onClick={() => show(!history)}>
+          选择历史记录或重试
+        </button>
+      )}
+      {history && (cfg?.allowed || meta.cloud) && (
+        <>
+          {entries
+            .filter((e) => !e.private)
+            .map((e) => (
+              <Toggle
+                key={e.id}
+                label={e.date + ' · ' + e.text.slice(0, 30)}
+                checked={selection.includes(e.id)}
+                onClick={() =>
+                  pick(
+                    selection.includes(e.id) ? selection.filter((id) => id !== e.id) : [...selection, e.id],
+                  )
+                }
+              />
+            ))}
+          {cfg?.allowed && (
+            <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(true)}>
+              通过 {direct?.name} 整理所选 {selection.length} 条
+            </button>
+          )}
+          {meta.cloud && !cfg?.allowed && (
+            <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(false)}>
+              通过账号整理所选 {selection.length} 条
+            </button>
+          )}
+        </>
+      )}
+      {results.length > 0 && (
+        <p>
+          已整理 {results.filter((r) => r.status === 'ready').length} 条 · 失败{' '}
+          {results.filter((r) => r.status === 'failed').length} 条
+        </p>
+      )}
+      {(results.length > 0 || !!cfg?.queue?.length || !!meta.queue?.length || !!user) && (
         <button
           className="link danger"
           onClick={() =>
@@ -384,9 +386,9 @@ export function CloudConsent() {
         >
           清除 AI 整理结果
         </button>
-        {status}
-      </div>
-    </Sheet>
+      )}
+      {status}
+    </div>
   )
 }
 
@@ -413,7 +415,7 @@ export function Suggestion({ item }: { item: Digest }) {
   if (item.status !== 'ready')
     return (
       <p className="hint">
-        {item.status === 'failed' ? '原文已保存，暂时无法整理。可从云端 AI 重试。' : 'AI 整理中…'}
+        {item.status === 'failed' ? '原文已保存，暂时无法整理。可从 AI 服务重试。' : 'AI 整理中…'}
       </p>
     )
   return (

@@ -13,7 +13,7 @@ const bundle = await build({
   platform: 'node',
   format: 'esm',
   jsx: 'automatic',
-  loader: { '.css': 'empty' },
+  loader: { '.css': 'empty', '.svg': 'text' },
 })
 globalThis.window = { matchMedia: () => ({ matches: true }) }
 const { timelineMatches, digestRows, foldDigestRows, applyChainChanges, objectChanges, applyObjectChanges } =

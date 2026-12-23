@@ -1,0 +1,129 @@
+package cn.daysji.android
+
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.OutputStream
+import java.net.HttpURLConnection.HTTP_NOT_FOUND
+import java.net.HttpURLConnection.HTTP_OK
+import java.net.URI
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
+
+internal object AppUpdateNetwork {
+    private const val maxMetadataBytes = 512 * 1024
+    private const val timeoutMillis = 15_000
+    private val maxDownloadNanos = TimeUnit.MINUTES.toNanos(10)
+
+    fun latest(): JSONObject? = request(URI(AppUpdateRelease.latest), metadata = true) { response ->
+        when (response.responseCode) {
+            HTTP_NOT_FOUND -> null
+            HTTP_OK -> {
+                if (response.contentLengthLong > maxMetadataBytes) throw AppUpdateFailure("GitHub 发布信息过大")
+                val bytes = ByteArrayOutputStream()
+                response.inputStream.use { input ->
+                    copy(input, bytes, maxMetadataBytes.toLong(), "GitHub 发布信息过大",
+                        TimeUnit.SECONDS.toNanos(30)) { _, _, _ -> }
+                }
+                try {
+                    JSONObject(bytes.toString(Charsets.UTF_8.name()))
+                } catch (_: JSONException) {
+                    throw AppUpdateFailure("GitHub 发布信息无效")
+                }
+            }
+            else -> throw AppUpdateFailure("GitHub 发布信息暂不可用，请稍后重试")
+        }
+    }
+
+    fun download(asset: AppUpdateRelease.Asset, output: OutputStream, progress: (Long) -> Unit) {
+        val redirect = request(asset.url) { response ->
+            when (response.responseCode) {
+                HTTP_OK -> {
+                    receive(response, asset, output, progress)
+                    null
+                }
+                302 -> AppUpdateRelease.redirect(response.getHeaderField("Location"))
+                else -> throw AppUpdateFailure("GitHub 安装包下载失败，请稍后重试")
+            }
+        }
+        if (redirect != null) {
+            request(redirect) { response ->
+                if (response.responseCode != HTTP_OK) throw AppUpdateFailure("GitHub 安装包下载失败，请稍后重试")
+                receive(response, asset, output, progress)
+            }
+        }
+    }
+
+    private fun receive(
+        response: HttpsURLConnection,
+        asset: AppUpdateRelease.Asset,
+        output: OutputStream,
+        progress: (Long) -> Unit,
+    ) {
+        val length = response.contentLengthLong
+        if (length >= 0 && length != asset.size) throw AppUpdateFailure("安装包大小与发布信息不符")
+        response.inputStream.use { verifyDownload(it, output, asset, progress) }
+    }
+
+    fun verifyDownload(
+        input: InputStream,
+        output: OutputStream,
+        asset: AppUpdateRelease.Asset,
+        progress: (Long) -> Unit,
+    ) {
+        if (asset.size !in 1..AppUpdateRelease.maxApkBytes) throw AppUpdateFailure("安装包大小超出限制")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val size = copy(input, output, asset.size, "安装包大小与发布信息不符", maxDownloadNanos) { data, count, total ->
+            digest.update(data, 0, count)
+            progress(total)
+        }
+        if (size != asset.size) throw AppUpdateFailure("安装包大小与发布信息不符")
+        if (digest.digest().toHexString() != asset.sha256) throw AppUpdateFailure("安装包 SHA-256 校验失败")
+    }
+
+    private fun copy(
+        input: InputStream,
+        output: OutputStream,
+        limit: Long,
+        overLimit: String,
+        durationNanos: Long,
+        onRead: (ByteArray, Int, Long) -> Unit,
+    ): Long {
+        val started = System.nanoTime()
+        val buffer = ByteArray(32 * 1024)
+        var total = 0L
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+            if (System.nanoTime() - started >= durationNanos) throw AppUpdateFailure("GitHub 请求超时，请重试")
+            val count = input.read(buffer)
+            if (count < 0) return total
+            if (count > limit - total) throw AppUpdateFailure(overLimit)
+            output.write(buffer, 0, count)
+            total += count
+            onRead(buffer, count, total)
+        }
+    }
+
+    private fun <T> request(uri: URI, metadata: Boolean = false, read: (HttpsURLConnection) -> T): T {
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+        val connection = uri.toURL().openConnection() as HttpsURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = timeoutMillis
+            connection.readTimeout = timeoutMillis
+            connection.setRequestProperty("User-Agent", "DaysJi-Android-Updater")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            if (metadata) {
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("X-GitHub-Api-Version", "2026-03-10")
+            }
+            return read(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

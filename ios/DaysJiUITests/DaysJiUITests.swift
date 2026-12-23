@@ -41,7 +41,13 @@ final class DaysJiUITests: XCTestCase {
         let web = app.webViews.firstMatch
         let entry = "Recorded" + UUID().uuidString.prefix(7)
         func tap(_ title: String) {
-            let button = (["仅年月", "年份待定"].contains(title) ? web.switches : web.buttons)[title].firstMatch
+            let isPrecision = ["仅年月", "年份待定"].contains(title)
+            if isPrecision {
+                let chooser = web.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "日期精度")).firstMatch
+                XCTAssertTrue(chooser.waitForExistence(timeout: 5), "日期精度")
+                chooser.tap()
+            }
+            let button = (isPrecision ? web.switches : web.buttons)[title].firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 9), title)
             button.tap()
         }

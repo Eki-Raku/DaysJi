@@ -1,9 +1,11 @@
+import { SectionArt } from './SectionArt'
 import { History } from './Account'
 import { Suggestion } from './AiService'
 import { isNative } from './native'
 import { inferFields } from './offlineRules'
 import { fingerprint } from './replica'
 import Spot, { autoKind, isMotif, motifLabels, motifs, type Motif } from './Spot'
+import { VoiceInput } from './VoiceInput'
 import { useState, useEffect, useRef, useLayoutEffect, type KeyboardEvent } from 'react'
 import {
   Bell,
@@ -11,6 +13,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronRight,
   Hash,
   Layers,
   LockKeyhole,
@@ -175,7 +178,7 @@ function IconPickerDialog({
             role="radiogroup"
             aria-label="记录图标"
             onKeyDown={handleGroupKey}
-            className="stack"
+            className="motif-picker-stack"
           >
             <button
               type="button"
@@ -187,7 +190,7 @@ function IconPickerDialog({
               <Spot name={autoPreview} />
               <span className="motif-auto-copy">
                 <strong>自动</strong>
-                <small>当前匹配「{motifLabels[autoPreview]}」</small>
+                <small>随内容匹配「{motifLabels[autoPreview]}」</small>
               </span>
               {!selected && (
                 <span className="motif-check" aria-hidden>
@@ -209,7 +212,7 @@ function IconPickerDialog({
                     onClick={() => onSelect(m)}
                   >
                     <Spot name={m} />
-                    <span>{motifLabels[m]}</span>
+                    <span className="motif-tile-label">{motifLabels[m]}</span>
                     {active && (
                       <span className="motif-check" aria-hidden>
                         <Check size={13} strokeWidth={2.6} />
@@ -298,6 +301,7 @@ function Write({ l }: { l: Layer }) {
   const [precision, setPrecision] = useState<EntryDatePrecision>(
     getDatePrecision(initRef.current.entry.date),
   )
+  const [precisionOpen, setPrecisionOpen] = useState(false)
   const [extra, expand] = useState(initRef.current.extra)
   const [tags, setTags] = useState(initRef.current.tags)
   const [chain, join] = useState(initRef.current.chain)
@@ -309,6 +313,7 @@ function Write({ l }: { l: Layer }) {
   const [editPlanConfirm, setEditPlanConfirm] = useState(false)
 
   const composerRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
   const iconBtnRef = useRef<HTMLButtonElement>(null)
   const leaveDialogRef = useRef<HTMLDivElement>(null)
   const planDialogRef = useRef<HTMLDivElement>(null)
@@ -377,6 +382,7 @@ function Write({ l }: { l: Layer }) {
 
   const handlePrecisionChange = (nextPrecision: EntryDatePrecision) => {
     setPrecision(nextPrecision)
+    setPrecisionOpen(false)
     patch({ date: switchDatePrecision(e.date, nextPrecision) })
   }
 
@@ -595,6 +601,24 @@ function Write({ l }: { l: Layer }) {
   const title = editing ? '编辑记录' : src || chain ? '续记' : hasRestoredDraft ? '继续草稿' : '记一条'
   const bottomLabel = saving ? '保存中…' : editing ? '保存修改' : '保存记录'
   const showDraftButton = mode === 'draft' || (mode === 'new' && dirty)
+  const precisionLabels: Record<EntryDatePrecision, string> = {
+    day: '具体日',
+    month: '仅年月',
+    pending: '年份待定',
+  }
+  const hasExtraValues = Boolean(parsedTags.length || e.object.trim() || e.action.trim())
+  const dateNote =
+    e.date === today
+      ? ''
+      : precision === 'pending'
+        ? e.date === '待定'
+          ? '不计入具体日、间隔或自动提醒'
+          : `将记录在 ${formatEntryDateLabel(e.date, today)}`
+        : precision === 'month'
+          ? e.date
+            ? `将记录在 ${e.date} · 不计入具体日或提醒`
+            : '请选择年月'
+          : `将记录在 ${e.date || '所选具体日期'}`
 
   return (
     <Sheet
@@ -614,18 +638,29 @@ function Write({ l }: { l: Layer }) {
     >
       <div className="composer" ref={composerRef} data-private-draft={e.private || undefined}>
         <div className="composer-scroll">
-          <div className="composer-meta">
-            <div className="composer-meta-left">
+          <div className="composer-header">
+            <div className="composer-meta-row">
               {precision === 'pending' ? (
-                <span className="composer-date-static" aria-label="发生日期：年份待定">
-                  <CalendarDays size={18} />
-                  {formatEntryDateLabel(e.date, today)}
-                </span>
+                <button
+                  type="button"
+                  className="composer-date-trigger composer-date-trigger--pending"
+                  aria-label="发生日期：年份待定"
+                  aria-expanded={precisionOpen}
+                  onClick={() => setPrecisionOpen((v) => !v)}
+                >
+                  <CalendarDays size={16} aria-hidden />
+                  <span>{formatEntryDateLabel(e.date, today)}</span>
+                  <ChevronDown
+                    size={14}
+                    aria-hidden
+                    className={precisionOpen ? 'composer-caret composer-caret--open' : 'composer-caret'}
+                  />
+                </button>
               ) : precision === 'month' ? (
-                <label className="datebtn">
-                  <CalendarDays size={18} />
-                  {formatEntryDateLabel(e.date, today)}
-                  <ChevronDown size={16} />
+                <label className="composer-date-trigger">
+                  <CalendarDays size={16} aria-hidden />
+                  <span>{formatEntryDateLabel(e.date, today)}</span>
+                  <ChevronDown size={14} aria-hidden className="composer-caret" />
                   <input
                     type="month"
                     aria-label="发生年月"
@@ -634,10 +669,10 @@ function Write({ l }: { l: Layer }) {
                   />
                 </label>
               ) : (
-                <label className="datebtn">
-                  <CalendarDays size={18} />
-                  {formatEntryDateLabel(e.date, today)}
-                  <ChevronDown size={16} />
+                <label className="composer-date-trigger">
+                  <CalendarDays size={16} aria-hidden />
+                  <span>{formatEntryDateLabel(e.date, today)}</span>
+                  <ChevronDown size={14} aria-hidden className="composer-caret" />
                   <input
                     type="date"
                     aria-label="发生日期"
@@ -646,6 +681,25 @@ function Write({ l }: { l: Layer }) {
                   />
                 </label>
               )}
+
+              {editing ? (
+                <span className="composer-scope-static" data-private={vault || undefined}>
+                  {vault ? <LockKeyhole size={14} aria-hidden /> : <LockKeyholeOpen size={14} aria-hidden />}
+                  <span>{vault ? '私密' : '普通'}</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className={`composer-scope${e.private ? ' composer-scope--private' : ''}`}
+                  onClick={flip}
+                >
+                  {e.private ? <LockKeyhole size={15} aria-hidden /> : <LockKeyholeOpen size={15} aria-hidden />}
+                  <span>{e.private ? '私密' : '普通'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="composer-submeta-row">
               <button
                 ref={iconBtnRef}
                 type="button"
@@ -657,56 +711,61 @@ function Write({ l }: { l: Layer }) {
               >
                 <Spot name={previewMotif} />
                 <span>{e.icon ? motifLabels[e.icon] : '自动'}</span>
-                <ChevronDown size={14} />
+                <ChevronDown size={13} aria-hidden className="composer-caret" />
               </button>
-            </div>
-            {editing ? (
-              <span className="composer-scope-static">{vault ? '私密' : '普通'}</span>
-            ) : (
-              <button type="button" className="link composer-scope" onClick={flip}>
-                {e.private ? <LockKeyhole size={17} /> : <LockKeyholeOpen size={17} />}
-                {e.private ? '私密' : '普通'}
-              </button>
-            )}
-          </div>
 
-          <div className="composer-precision" role="group" aria-label="日期精度">
-            {(
-              [
-                ['day', '具体日'],
-                ['month', '仅年月'],
-                ['pending', '年份待定'],
-              ] as const
-            ).map(([modeKey, label]) => (
               <button
-                key={modeKey}
                 type="button"
-                aria-pressed={precision === modeKey}
-                onClick={() => handlePrecisionChange(modeKey)}
+                className={`composer-precision-toggle${precisionOpen || precision !== 'day' ? ' is-open' : ''}`}
+                aria-expanded={precisionOpen}
+                aria-controls="composer-precision-panel"
+                aria-label={`日期精度：${precisionLabels[precision]}`}
+                onClick={() => setPrecisionOpen((v) => !v)}
               >
-                {label}
+                <span>{precisionLabels[precision]}</span>
+                <ChevronDown
+                  size={13}
+                  aria-hidden
+                  className={precisionOpen ? 'composer-caret composer-caret--open' : 'composer-caret'}
+                />
               </button>
-            ))}
-          </div>
 
-          {e.date !== today && (
-            <div className="hint">
-              {precision === 'pending'
-                ? e.date === '待定'
-                  ? '年份待定，不计入具体日、间隔或自动提醒'
-                  : `将记录在 ${formatEntryDateLabel(e.date, today)}`
-                : precision === 'month'
-                  ? e.date
-                    ? `将记录在 ${e.date}（日期未定，不计入具体日或提醒）`
-                    : '请选择年月'
-                  : `将记录在 ${e.date || '所选具体日期'}`}
+              {chain && (
+                <button type="button" className="composer-chain-chip" onClick={() => join('')}>
+                  <span>加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」</span>
+                  <X size={13} aria-hidden />
+                </button>
+              )}
             </div>
-          )}
-          {chain && (
-            <button type="button" className="pill" onClick={() => join('')}>
-              加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」 ×
-            </button>
-          )}
+
+            {precisionOpen && (
+              <div
+                id="composer-precision-panel"
+                className="composer-precision"
+                role="group"
+                aria-label="日期精度"
+              >
+                {(
+                  [
+                    ['day', '具体日'],
+                    ['month', '仅年月'],
+                    ['pending', '年份待定'],
+                  ] as const
+                ).map(([modeKey, label]) => (
+                  <button
+                    key={modeKey}
+                    type="button"
+                    aria-pressed={precision === modeKey}
+                    onClick={() => handlePrecisionChange(modeKey)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {dateNote && <p className="composer-date-note">{dateNote}</p>}
+          </div>
 
           {saveError && (
             <div className="composer-error" role="alert">
@@ -719,112 +778,146 @@ function Write({ l }: { l: Layer }) {
             </div>
           )}
 
-          <textarea
-            data-focus
-            placeholder="今天发生了什么？"
-            rows={5}
-            value={e.text}
-            onChange={(ev) => patch({ text: ev.target.value })}
-            onKeyDown={(ev) => {
-              if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
-                ev.preventDefault()
-                done()
-              }
-            }}
-          />
-
-          <div className="between tools">
-            <button
-              type="button"
-              aria-pressed={!!e.important}
-              onClick={() => patch({ important: !e.important })}
-            >
-              <Star fill={e.important ? 'currentColor' : 'none'} />
-              重要
-            </button>
-            <button type="button" aria-pressed={extra} onClick={() => expand(!extra)}>
-              <Hash />
-              标签和对象
-            </button>
-            {!!e.private === vault && (
-              <button type="button" aria-pressed={remind} onClick={() => alarm(!remind)}>
-                <Bell />
-                提醒
-              </button>
-            )}
+          <div className="composer-paper">
+            <textarea
+              ref={bodyRef}
+              className="composer-textarea"
+              data-focus
+              placeholder="今天发生了什么？"
+              rows={6}
+              value={e.text}
+              onChange={(ev) => patch({ text: ev.target.value })}
+              onKeyDown={(ev) => {
+                if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+                  ev.preventDefault()
+                  done()
+                }
+              }}
+            />
+            <div className="composer-voice-slot">
+              <VoiceInput
+                textarea={bodyRef}
+                value={e.text}
+                onChange={(nextText) => patch({ text: nextText })}
+                disabled={saving}
+              />
+            </div>
           </div>
 
-          {extra && (
-            <>
-              <label>
-                标签
-                <input
-                  value={tags}
-                  placeholder="用顿号或逗号分隔"
-                  onChange={(ev) => {
-                    touchedFieldsRef.current.tags = true
-                    setTags(ev.target.value)
-                    if (saveError) setSaveError('')
-                  }}
-                />
-              </label>
-              <div className="fields">
-                <label>
-                  对象
-                  <input
-                    value={e.object}
-                    onChange={(ev) => {
-                      touchedFieldsRef.current.object = true
-                      patch({ object: ev.target.value })
-                    }}
-                    placeholder="多项用顿号分隔"
-                  />
-                </label>
-                <label>
-                  动作
-                  <input
-                    value={e.action}
-                    onChange={(ev) => {
-                      touchedFieldsRef.current.action = true
-                      patch({ action: ev.target.value })
-                    }}
-                    placeholder="例如换芯"
-                  />
-                </label>
-              </div>
-            </>
-          )}
-
-          {remind && !!e.private === vault && <p className="hint">先保存记录，再设置提醒</p>}
-
-          {!editing && !vault && !e.private && (
-            <Row
-              icon={<Camera />}
-              onClick={() => push({ page: 'ocr' })}
-              detail={isNative ? '拍照或相册' : '样例'}
-            >
-              识别纸质笔记
-            </Row>
-          )}
-
-          {showDraftButton && (
-            <div className="composer-draft-bar">
+          <div className="composer-tools-block">
+            <div className="composer-toolbar" role="group" aria-label="记录属性">
               <button
                 type="button"
-                className="link"
-                disabled={saving}
-                onClick={() => {
-                  if (mode === 'draft') {
-                    setLeaveMode('confirm-delete-draft')
-                  } else {
-                    setLeaveMode('confirm-discard-attrs')
-                  }
-                }}
+                className="composer-tool-chip composer-tool-chip--star"
+                aria-pressed={!!e.important}
+                onClick={() => patch({ important: !e.important })}
               >
-                {mode === 'draft' ? '删除草稿' : '放弃更改'}
+                <Star size={16} fill={e.important ? 'currentColor' : 'none'} aria-hidden />
+                <span>重要</span>
               </button>
+              <button
+                type="button"
+                className="composer-tool-chip"
+                aria-pressed={extra}
+                aria-expanded={extra}
+                onClick={() => expand(!extra)}
+              >
+                <Hash size={16} aria-hidden />
+                <span>标签和对象</span>
+                {!extra && hasExtraValues && <i className="composer-tool-dot" aria-hidden />}
+              </button>
+              {!!e.private === vault && (
+                <button
+                  type="button"
+                  className="composer-tool-chip"
+                  aria-pressed={remind}
+                  onClick={() => alarm(!remind)}
+                >
+                  <Bell size={16} aria-hidden />
+                  <span>提醒</span>
+                </button>
+              )}
             </div>
-          )}
+
+            {remind && !!e.private === vault && (
+              <p className="composer-remind-note">先保存记录，再设置提醒</p>
+            )}
+
+            {extra && (
+              <div className="composer-extra">
+                <label className="composer-field">
+                  <span>标签</span>
+                  <input
+                    value={tags}
+                    placeholder="用顿号或逗号分隔"
+                    onChange={(ev) => {
+                      touchedFieldsRef.current.tags = true
+                      setTags(ev.target.value)
+                      if (saveError) setSaveError('')
+                    }}
+                  />
+                </label>
+                <div className="composer-extra-grid">
+                  <label className="composer-field">
+                    <span>对象</span>
+                    <input
+                      value={e.object}
+                      onChange={(ev) => {
+                        touchedFieldsRef.current.object = true
+                        patch({ object: ev.target.value })
+                      }}
+                      placeholder="多项用顿号分隔"
+                    />
+                  </label>
+                  <label className="composer-field">
+                    <span>动作</span>
+                    <input
+                      value={e.action}
+                      onChange={(ev) => {
+                        touchedFieldsRef.current.action = true
+                        patch({ action: ev.target.value })
+                      }}
+                      placeholder="例如换芯"
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {(!editing && !vault && !e.private) || showDraftButton ? (
+              <div className="composer-secondary-bar">
+                {!editing && !vault && !e.private && (
+                  <button
+                    type="button"
+                    className="composer-ocr-entry"
+                    onClick={() => push({ page: 'ocr' })}
+                  >
+                    <Camera size={17} aria-hidden />
+                    <span className="composer-ocr-label">识别纸质笔记</span>
+                    <small className="composer-ocr-detail">{isNative ? '拍照或相册' : '样例'}</small>
+                    <ChevronRight size={15} aria-hidden className="composer-ocr-arrow" />
+                  </button>
+                )}
+
+                {showDraftButton && (
+                  <button
+                    type="button"
+                    className={`composer-discard-btn${mode === 'draft' ? ' is-danger' : ''}`}
+                    disabled={saving}
+                    onClick={() => {
+                      if (mode === 'draft') {
+                        setLeaveMode('confirm-delete-draft')
+                      } else {
+                        setLeaveMode('confirm-discard-attrs')
+                      }
+                    }}
+                  >
+                    {mode === 'draft' ? '删除草稿' : '放弃更改'}
+                  </button>
+                )}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="composer-footer">
@@ -1416,7 +1509,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
         <div className={memory ? 'receipt panorama' : 'receipt'}>
           <div aria-hidden className={'hero-color ' + motif} />
           {memory && <small className="hero-label">往年今日</small>}
-          <Spot name={motif} />
+          {memory && !e.icon ? <SectionArt name="memory" seed={e.date} /> : <Spot name={motif} />}
           <h2>{e.title || e.text.split(/[，。；]/)[0].slice(0, 22)}</h2>
           {memory ? (
             <span className="hero-tags">{+date.slice(0, 4) - +e.date.slice(0, 4)} 年前的今天</span>

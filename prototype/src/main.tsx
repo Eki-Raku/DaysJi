@@ -17,6 +17,7 @@ import { Settings } from './Settings'
 import './style.css'
 import './extras.css'
 import './motion.css'
+import './brand.css'
 
 const icons = [House, ChartNoAxesColumn, Layers, Bell]
 function Overlay({ layer: l }: { layer: Layer }) {

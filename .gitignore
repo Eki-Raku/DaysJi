@@ -19,3 +19,4 @@ xcuserdata/
 output/
 ios/DaysJi/index.html
 ios/DaysJi/Assets.xcassets/AppIcon.appiconset/icon.png
+__pycache__/

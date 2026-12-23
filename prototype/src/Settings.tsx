@@ -1,22 +1,13 @@
-import { version } from '../package.json'
+import { About, type InfoPage } from './About'
+import { BrandIcon } from './Brand'
 import { isNative, native } from './native'
 import { useOperation } from './operation'
 import { partition } from './journal'
-import {
-  FileDown,
-  Moon,
-  Bell,
-  LockKeyhole,
-  Sparkles,
-  RotateCcw,
-  Fingerprint,
-  BookOpen,
-  Info,
-} from 'lucide-react'
+import { FileDown, Moon, Bell, LockKeyhole, Sparkles, RotateCcw, Fingerprint, Info } from 'lucide-react'
 import { useApp, type Layer } from './store'
 import { Account, DeviceNotifications, Recovery } from './Account'
-import { CloudConsent, Providers } from './AiService'
-import { UserRound, Cloud, Settings2 } from 'lucide-react'
+import { Providers } from './AiService'
+import { UserRound, Settings2 } from 'lucide-react'
 import { Row, Sheet, Toggle, Segment } from './ui'
 export function Settings({ layer: l }: { layer: Layer }) {
   const { pref, field, push, zone, ask, reset, notify, enabled, schedule } = useApp()
@@ -36,28 +27,9 @@ export function Settings({ layer: l }: { layer: Layer }) {
         </div>
       </Sheet>
     )
-  if (l.page === 'about')
-    return (
-      <Sheet title="关于大世记">
-        <div className="stack account">
-          <div className="brand">
-            <BookOpen />
-            <h2>大世记</h2>
-          </div>
-          <p>版本 {version}</p>
-          <p className="hint">
-            {isNative
-              ? journal.session
-                ? '已登录账号，同步状态可在「账号与同步」中查看。'
-                : '记录保存在这台手机上，卸载前请先导出或同步。'
-              : '网页演示版。普通记录保存在当前浏览器，不跨设备同步。私密区、识别和通知仅供演示。'}
-          </p>
-        </div>
-      </Sheet>
-    )
+  if (l.page === 'about') return <About section={l.id as InfoPage | undefined} />
   if (l.page === 'export') return <ExportRecords />
   if (l.page === 'account') return <Account />
-  if (l.page === 'cloud') return <CloudConsent />
   if (l.page === 'providers') return <Providers key={l.id} editId={l.id} />
   if (l.page === 'recovery') return <Recovery />
   if (l.page === 'preferences')
@@ -93,19 +65,25 @@ export function Settings({ layer: l }: { layer: Layer }) {
               {journal.scheduleFailed ? (
                 <div className="note">
                   <p role="alert">系统提醒未能更新，已保存的记录不受影响。</p>
-                  <button className="soft full" onClick={() => schedule()}>重试更新提醒</button>
+                  <button className="soft full" onClick={() => schedule()}>
+                    重试更新提醒
+                  </button>
                 </div>
-              ) : !enabled && (
-                <button className="primary full" onClick={() => schedule(true)}>
-                  允许系统通知
-                </button>
+              ) : (
+                !enabled && (
+                  <button className="primary full" onClick={() => schedule(true)}>
+                    允许系统通知
+                  </button>
+                )
               )}
               <p className="hint">
-                {journal.session && journal.pref.deviceIds && !journal.pref.deviceIds.includes(journal.session.deviceId)
+                {journal.session &&
+                journal.pref.deviceIds &&
+                !journal.pref.deviceIds.includes(journal.session.deviceId)
                   ? '这台手机不接收通知，仍可在应用中查看提醒。'
                   : enabled
                     ? '系统通知已开启，仅提醒普通记录，锁屏隐藏内容。'
-                  : '只提醒普通记录，锁屏时隐藏内容。如已拒绝通知权限，可在系统设置中开启。'}
+                    : '只提醒普通记录，锁屏时隐藏内容。如已拒绝通知权限，可在系统设置中开启。'}
               </p>
             </>
           ) : (
@@ -126,7 +104,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
     )
   if (l.page === 'ai')
     return (
-      <Sheet title="云端 AI">
+      <Sheet title="AI 服务">
         <div className="stack">
           <Toggle
             label="自动整理（演示）"
@@ -145,7 +123,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
             }}
           />
           <p>例如写下「给净水器换了滤芯，3 个月后再换」，保存后可查看提醒建议。</p>
-          <p className="hint">网页演示未连接云端 AI，不会上传任何记录。</p>
+          <p className="hint">网页演示未连接 AI 服务，不会上传任何记录。</p>
         </div>
       </Sheet>
     )
@@ -170,7 +148,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
     <Sheet title="我的">
       <div className="stack">
         <div className="brand">
-          <BookOpen />
+          <BrandIcon />
           <h2>大世记</h2>
         </div>
         <div>
@@ -199,27 +177,16 @@ export function Settings({ layer: l }: { layer: Layer }) {
             detail={pref.ai ? (isNative ? '已开启' : '演示已开启') : '未开启'}
             onClick={() => push({ page: 'ai' })}
           >
-            {isNative ? '本机整理' : '云端 AI'}
+            {isNative ? '本机整理' : 'AI 服务'}
           </Row>
           {isNative && (
-            <>
-              <Row
-                icon={<Settings2 />}
-                onClick={() => push({ page: 'providers' })}
-                detail={
-                  journal.providers?.items.find((i) => i.id === journal.providers?.active)?.name || '未设置'
-                }
-              >
-                AI 服务
-              </Row>
-              <Row
-                icon={<Cloud />}
-                onClick={() => push({ page: 'cloud' })}
-                detail={journal.meta?.cloud || journal.providers?.allowed ? '已开启' : '未开启'}
-              >
-                云端 AI
-              </Row>
-            </>
+            <Row
+              icon={<Settings2 />}
+              onClick={() => push({ page: 'providers' })}
+              detail={journal.meta?.cloud || journal.providers?.allowed ? '已开启' : '未开启'}
+            >
+              AI 服务
+            </Row>
           )}
           <Row icon={<Bell />} onClick={() => push({ page: 'preferences' })}>
             通知偏好

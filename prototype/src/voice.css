@@ -1,0 +1,41 @@
+.voice-control {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 13px;
+}
+.voice-control button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 24px;
+  color: var(--blue);
+  background: var(--tint);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.voice-control [role='status']:empty {
+  display: none;
+}
+.voice-control[data-phase='recording'] button {
+  color: var(--on);
+  background: var(--blue);
+}
+.voice-control[data-phase='discard'] button {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--paper));
+}
+.voice-control[data-phase='ending'] button {
+  opacity: 0.72;
+}

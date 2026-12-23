@@ -18,7 +18,7 @@ HOST = """ordinary => {
       queueMicrotask(() => window.daysjiReply({id,ok:false,error:"模拟设备操作失败"}))
       return
     }
-    const values = {load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
+    const values = {appInfo:{version:'0.1.1',build:'2',platform:'android'},load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
       scan:{image:document.createElement("canvas").toDataURL(),lines:["2019年","3.16 看房","4.20 签约"]},
       notifications:{enabled:false}, theme:null, lock:null, save:null}
     if (!(op in values)) throw Error('Unexpected operation: ' + op)
@@ -183,9 +183,12 @@ def settings(pg):
         x = pg.evaluate(BRIDGE, {"label": label, "interrupt": interrupt})
         if not interrupt:
             pg.wait_for_function("!document.querySelector('.bridge-base,.bridge-next,[data-layer=leaving]')")
+            # Multiple aria-modal sheets hide the active children from Android WebView.
+            assert pg.locator('[data-layer=parent] [aria-modal=true]').count() == 0
+            assert panel.locator('.sheet[aria-modal=true]').count() == 1
         return x
 
-    for label in ("账号与同步", "私密区", "本机整理", "AI 服务", "云端 AI", "通知偏好", "导出记录", "外观", "关于大世记"):
+    for label in ("账号与同步", "私密区", "本机整理", "AI 服务", "通知偏好", "导出记录", "外观", "关于大世记"):
         transition(label)
         if label == "关于大世记":
             assert "卸载" in panel.inner_text() and "版本" in panel.inner_text()
@@ -199,8 +202,8 @@ def settings(pg):
     transition("添加渠道")
     assert panel.locator("input[type=password]").is_visible()
     transition()
-    transition("整理授权与历史记录")
-    transition()
+    assert not panel.get_by_text("云端 AI", exact=True).count()
+    assert panel.get_by_text("自选渠道", exact=True).is_visible()
     transition("添加渠道")
     panel.locator("input").first.fill("临时渠道")
     button(panel, "返回").tap()

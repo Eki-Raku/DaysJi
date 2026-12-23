@@ -4,6 +4,18 @@ export type Photo = {
   boxes?: { x: number; y: number; width: number; height: number }[]
 }
 type Calls = {
+  appInfo: [undefined, { version: string; build: string; platform: 'android' | 'ios' }]
+  openProject: [{ page: 'issues' | 'repository' | 'releases' }, null]
+  voiceStart: [{ session: string }, null]
+  voiceStop: [{ session: string }, { text: string }]
+  voiceCancel: [{ session: string }, null]
+  updateCheck: [
+    undefined,
+    { available: boolean; version?: string; notes?: string; size?: number; unpublished?: boolean },
+  ]
+  updateInstall: [undefined, { status: 'permission' | 'launched' }]
+  updateSettings: [undefined, null]
+  updateProgress: [undefined, { received: number; total: number }]
   googleAuth: [{ device: string; token?: string }, import('./replica').Session | null]
   exportRecords: [{ text: string; private: boolean }, null]
   load: [undefined, { ordinary: string | null }]
