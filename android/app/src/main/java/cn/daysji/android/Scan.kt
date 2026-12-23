@@ -3,6 +3,7 @@ package cn.daysji.android
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
@@ -73,37 +75,64 @@ internal class Scan(private val context: Context) {
 
     fun recognize(uri: Uri, capture: Capture?): JSONObject {
         val image = try {
-            val source = ImageDecoder.createSource(context.contentResolver, uri)
-            // ImageDecoder reads the source orientation, including mirrored EXIF variants.
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val longest = maxOf(info.size.width, info.size.height)
-                if (longest > MAX_EDGE) {
-                    val ratio = MAX_EDGE.toDouble() / longest
-                    decoder.setTargetSize(
-                        (info.size.width * ratio).roundToInt().coerceAtLeast(1),
-                        (info.size.height * ratio).roundToInt().coerceAtLeast(1)
-                    )
-                }
-            }
+            decode(ImageDecoder.createSource(context.contentResolver, uri))
         } finally {
             capture?.delete(context)
         }
+        return recognize(image)
+    }
+
+    fun recognize(dataURL: String): JSONObject {
+        val comma = dataURL.indexOf(',')
+        if (comma < 0 || dataURL.length > MAX_DATA_URL || dataURL.substring(0, comma) !in FORMATS) {
+            throw BridgeFailure("图像格式或大小无效")
+        }
+        val bytes = Base64.decode(dataURL.substring(comma + 1), Base64.DEFAULT)
+        return recognize(decode(ImageDecoder.createSource(ByteBuffer.wrap(bytes))))
+    }
+
+    private fun decode(source: ImageDecoder.Source): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            // ImageDecoder reads the source orientation, including mirrored EXIF variants.
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val longest = maxOf(info.size.width, info.size.height)
+            if (longest > MAX_EDGE) {
+                val ratio = MAX_EDGE.toDouble() / longest
+                decoder.setTargetSize(
+                    (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                    (info.size.height * ratio).roundToInt().coerceAtLeast(1)
+                )
+            }
+        }
+
+    private fun recognize(image: Bitmap): JSONObject {
         try {
             val compressed = ByteArrayOutputStream().use { output ->
-                check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, output))
+                check(image.compress(Bitmap.CompressFormat.JPEG, 85, output))
                 Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
             }
             val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
             val lines = try {
                 val text = Tasks.await(recognizer.process(InputImage.fromBitmap(image, 0)))
-                text.textBlocks.flatMap { block -> block.lines.map { it.text } }
+                text.textBlocks.flatMap { it.lines }
             } finally {
                 recognizer.close()
             }
-            return JSONObject()
+            val result = JSONObject()
                 .put("image", "data:image/jpeg;base64,$compressed")
-                .put("lines", JSONArray(lines))
+                .put("lines", JSONArray(lines.map { it.text }))
+            val boxes = lines.mapNotNull { line ->
+                val box = line.boundingBox ?: return@mapNotNull null
+                val x = box.left.coerceIn(0, image.width)
+                val y = box.top.coerceIn(0, image.height)
+                JSONObject()
+                    .put("x", x.toDouble() / image.width)
+                    .put("y", y.toDouble() / image.height)
+                    .put("width", (box.right.coerceIn(x, image.width) - x).toDouble() / image.width)
+                    .put("height", (box.bottom.coerceIn(y, image.height) - y).toDouble() / image.height)
+            }
+            if (boxes.size == lines.size) result.put("boxes", JSONArray(boxes))
+            return result
         } finally {
             image.recycle()
         }
@@ -113,6 +142,8 @@ internal class Scan(private val context: Context) {
         val worker = Executors.newSingleThreadExecutor()
         private val orphansRemoved = AtomicBoolean()
         private const val MAX_EDGE = 1800
+        private const val MAX_DATA_URL = 16 * 1024 * 1024
+        private val FORMATS = setOf("data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64")
         private const val CAMERA_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }
 }

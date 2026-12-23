@@ -1,5 +1,13 @@
 export type DatePrecision = 'day' | 'month' | 'pending'
 
+export type RiskFlag =
+  | 'borrowed-year'
+  | 'multiline'
+  | 'correction'
+  | 'suspect-date'
+  | 'multi-clause'
+  | 'missing-date'
+
 export type ParsedOcrItem = {
   lineRefs: number[]
   rawDate?: string
@@ -7,6 +15,7 @@ export type ParsedOcrItem = {
   date: string // YYYY-MM-DD | YYYY-MM | 待定
   precision: DatePrecision
   riskReason: string
+  riskFlags: RiskFlag[]
   borrowedYearFrom?: string
 }
 
@@ -110,7 +119,10 @@ function stripLeadingSeparators(s: string): string {
 }
 
 function stripLeadingBullet(s: string): string {
-  return s.replace(/^[•·*]\s*/, '').replace(/^[-–—]\s+/, '').trim()
+  return s
+    .replace(/^[•·*]\s*/, '')
+    .replace(/^[-–—]\s+/, '')
+    .trim()
 }
 
 const DOT_UNIT_LOOKAHEAD =
@@ -272,7 +284,8 @@ function matchDatePrefix(rawLine: string): DateMatch | null {
     const after = cleaned.slice(mdSep[0].length)
     // Avoid time-like, multi-segment ratios (e.g. 1/2/3), or measurement/decimal strings
     const dotUnit = mdSep[2] === '.' && DOT_UNIT_LOOKAHEAD.test(after)
-    const slashUnit = mdSep[2] === '/' && /^(?:杯|勺|碗|个|份|斤|克|米|元|块|次|页|小时|分钟|天|周|月|年)/.test(after)
+    const slashUnit =
+      mdSep[2] === '/' && /^(?:杯|勺|碗|个|份|斤|克|米|元|块|次|页|小时|分钟|天|周|月|年)/.test(after)
     const moreSep = /^[/\-.]\d/.test(after)
     if (!dotUnit && !slashUnit && !moreSep && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return {
@@ -321,23 +334,75 @@ function matchYearHeader(rawLine: string): { year: number; label: string } | nul
   if (!trimmed || trimmed.length > 18) return null
   const norm = normalizeForMatch(trimmed)
   // Standalone year header like "2025", "2025年", "— 2025 —", "2025年笔记", "页眉：2025"
-  const m = /^(?:页眉[:：\s]*)?[-–—•·\s【\[(（]*((?:19|20)\d{2})\s*(?:年(?:度)?(?:笔记|日记|记录|手账|备忘|台账)?)?[-–—•·\s】\])）]*$/.exec(
-    norm,
-  )
+  const m =
+    /^(?:页眉[:：\s]*)?[-–—•·\s【\[(（]*((?:19|20)\d{2})\s*(?:年(?:度)?(?:笔记|日记|记录|手账|备忘|台账)?)?[-–—•·\s】\])）]*$/.exec(
+      norm,
+    )
   if (!m) return null
   const year = Number(m[1])
   if (year < 1900 || year > 2099) return null
   return { year, label: `页眉「${year}」` }
 }
 
-function appendMultiClauseHint(reason: string, text: string): string {
+function appendMultiClauseHint(reason: string, text: string, flags: RiskFlag[]): string {
+  let next = reason
   if (/[；;]/.test(text)) {
-    const parts = text.split(/[；;]/).map((s) => s.trim()).filter(Boolean)
+    const parts = text
+      .split(/[；;]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
     if (parts.length >= 2) {
-      return `${reason}，且含多件事建议核对或拆分`
+      if (!flags.includes('multi-clause')) flags.push('multi-clause')
+      next = `${next}，且含多件事建议核对或拆分`
     }
   }
-  return reason
+  if (hasCorrectionMarker(text)) {
+    if (!flags.includes('correction')) flags.push('correction')
+    next = `${next}，含疑似涂改或不清字迹请对照原图`
+  }
+  return next
+}
+
+function hasCorrectionMarker(text: string): boolean {
+  return /~~|□□|□{2,}|看不清|涂改|划掉|改写|字迹不清|\[[^\]]*不?清[^\]]*\]|\?{2,}|？{2,}|[?？]\s*[/／]\s*[?？]|\b(?:xxx|XXX|\?\?)\b/.test(
+    text,
+  )
+}
+
+function looksLikeSuspectDatePrefix(raw: string): boolean {
+  const norm = normalizeForMatch(stripLeadingBullet(raw))
+  // 如 13/12、03/32、2019/13/01 等超出范围的疑似日期
+  if (/^(?:19|20)\d{2}\s*[/\-.]\s*(?:1[3-9]|00|[2-9]\d)\s*[/\-.]\s*\d{1,2}/.test(norm)) return true
+  if (/^(?:1[3-9]|00)\s*[/\-.]\s*(?:0?[1-9]|[12]\d|3[01])(?=$|[\s:：,，、一-龥A-Za-z])/.test(norm))
+    return true
+  if (/^(?:0?[1-9]|1[0-2])\s*[/\-.]\s*(?:3[2-9]|[4-9]\d|00)(?=$|[\s:：,，、一-龥A-Za-z])/.test(norm))
+    return true
+  if (
+    /^(?:大约|大概|疑似|约|可能是?)\s*(?:(?:\d{2,4}\s*年)?\s*\d{1,2}\s*月|\d{1,2}\s*[/\-.]\s*\d{1,2})/.test(
+      norm,
+    )
+  )
+    return true
+  return false
+}
+
+export function getRiskFlagLabel(flag: string): string {
+  switch (flag) {
+    case 'borrowed-year':
+      return '借用页眉年份'
+    case 'multiline':
+      return '跨行拼接'
+    case 'correction':
+      return '疑似涂改'
+    case 'suspect-date':
+      return '疑似日期'
+    case 'multi-clause':
+      return '含多件事'
+    case 'missing-date':
+      return '缺少年份'
+    default:
+      return ''
+  }
 }
 
 /**
@@ -359,7 +424,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
   let pendingAnchor: Omit<ParsedOcrItem, 'text'> | null = null
 
   const pushItem = (item: ParsedOcrItem) => {
-    item.riskReason = appendMultiClauseHint(item.riskReason, item.text)
+    item.riskReason = appendMultiClauseHint(item.riskReason, item.text, item.riskFlags)
     items.push(item)
   }
 
@@ -388,6 +453,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
       let precision: DatePrecision = 'pending'
       let riskReason = '请核对日期与文字'
       let borrowedYearFrom: string | undefined
+      const riskFlags: RiskFlag[] = []
 
       if (dm.kind === 'full') {
         if (isValidCalendarDate(dm.year, dm.month, dm.day)) {
@@ -401,6 +467,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
         } else {
           date = '待定'
           precision = 'pending'
+          riskFlags.push('suspect-date')
           riskReason = `识别到的日期「${dm.raw}」无效，已设为「待定」，请手动核对`
         }
       } else if (dm.kind === 'year-month') {
@@ -416,6 +483,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
         } else {
           date = '待定'
           precision = 'pending'
+          riskFlags.push('suspect-date')
           riskReason = `识别到的年月「${dm.raw}」无效，已设为「待定」，请手动核对`
         }
       } else if (dm.kind === 'month-day') {
@@ -424,20 +492,24 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
             date = `${contextYear}-${pad2(dm.month)}-${pad2(dm.day)}`
             precision = 'day'
             borrowedYearFrom = contextLabel
+            riskFlags.push('borrowed-year')
             const crossYearNote =
               lastMonthInContext !== null && dm.month < lastMonthInContext - 6
                 ? '（注意月份早于上文，可能已跨年）'
                 : ''
+            if (crossYearNote) riskFlags.push('suspect-date')
             riskReason = `年份借用${contextLabel}${crossYearNote}，请核对`
             lastMonthInContext = dm.month
           } else {
             date = '待定'
             precision = 'pending'
+            riskFlags.push('suspect-date')
             riskReason = `结合${contextLabel}后「${dm.raw}」不是有效日期，已设为「待定」，请手动核对`
           }
         } else {
           date = '待定'
           precision = 'pending'
+          riskFlags.push('missing-date')
           riskReason = `仅识别到「${dm.raw}」，缺少年份，已设为「待定」，勿用拍摄日补齐`
         }
       } else if (dm.kind === 'month-only') {
@@ -445,16 +517,19 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
           date = `${contextYear}-${pad2(dm.month)}`
           precision = 'month'
           borrowedYearFrom = contextLabel
+          riskFlags.push('borrowed-year')
           const crossYearNote =
             lastMonthInContext !== null && dm.month < lastMonthInContext - 6
               ? '（注意月份早于上文，可能已跨年）'
               : ''
+          if (crossYearNote) riskFlags.push('suspect-date')
           riskReason = `年份借用${contextLabel}${crossYearNote}，仅识别到年月（日期未定），请核对`
           contextMonth = dm.month
           lastMonthInContext = dm.month
         } else {
           date = '待定'
           precision = 'pending'
+          riskFlags.push('missing-date')
           riskReason = `仅识别到「${dm.raw}」，缺少年份，已设为「待定」，勿用拍摄日补齐`
         }
       } else if (dm.kind === 'day-only') {
@@ -463,20 +538,24 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
             date = `${contextYear}-${pad2(contextMonth)}-${pad2(dm.day)}`
             precision = 'day'
             borrowedYearFrom = contextLabel
+            riskFlags.push('borrowed-year')
             riskReason = `年月借用${contextLabel}，请核对`
           } else {
             date = '待定'
             precision = 'pending'
+            riskFlags.push('suspect-date')
             riskReason = `结合${contextLabel}后「${dm.raw}」不是有效日期，已设为「待定」，请手动核对`
           }
         } else {
           date = '待定'
           precision = 'pending'
+          riskFlags.push('missing-date')
           riskReason = `仅识别到「${dm.raw}」，缺少年月，已设为「待定」，勿用拍摄日补齐`
         }
       } else {
         date = '待定'
         precision = 'pending'
+        riskFlags.push('suspect-date')
         riskReason = '日期不明确，已设为「待定」，勿用拍摄日补齐'
       }
 
@@ -488,6 +567,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
           date,
           precision,
           riskReason,
+          riskFlags,
           borrowedYearFrom,
         }
         continue
@@ -501,6 +581,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
         date,
         precision,
         riskReason,
+        riskFlags,
         borrowedYearFrom,
       })
       continue
@@ -510,6 +591,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
     if (pendingAnchor) {
       pushItem({
         ...pendingAnchor,
+        riskFlags: [...pendingAnchor.riskFlags],
         lineRefs: [...pendingAnchor.lineRefs, lineNo],
         text: raw,
       })
@@ -521,18 +603,29 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
       const prev = items[items.length - 1]
       prev.text = `${prev.text}\n${raw}`
       prev.lineRefs = [...prev.lineRefs, lineNo]
+      if (!prev.riskFlags.includes('multiline')) {
+        prev.riskFlags.push('multiline')
+      }
       if (!prev.riskReason.includes('跨行')) {
         prev.riskReason = `${prev.riskReason}，含跨行内容请核对是否需要拆分`
+      }
+      if (hasCorrectionMarker(raw) && !prev.riskFlags.includes('correction')) {
+        prev.riskFlags.push('correction')
+        prev.riskReason = `${prev.riskReason}，含疑似涂改或不清字迹请对照原图`
       }
       continue
     }
 
+    const suspect = looksLikeSuspectDatePrefix(raw)
     pushItem({
       lineRefs: [lineNo],
       text: raw,
       date: '待定',
       precision: 'pending',
-      riskReason: '未识别到日期，已设为「待定」，勿用拍摄日补齐',
+      riskFlags: suspect ? ['suspect-date'] : ['missing-date'],
+      riskReason: suspect
+        ? '疑似日期格式有误或字迹不清，已设为「待定」，勿用拍摄日补齐'
+        : '未识别到日期，已设为「待定」，勿用拍摄日补齐',
     })
   }
 

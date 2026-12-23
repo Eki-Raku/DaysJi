@@ -143,7 +143,13 @@ internal class TrustedPage(
                 port.onmessage = ({data}) => {
                   const packet = JSON.parse(data);
                   if (packet.event) {
-                    try { window.daysjiEvent?.(packet.event); }
+                    try {
+                      if (packet.event === 'daysji-appearance' || packet.event === 'daysji-notification') {
+                        window.dispatchEvent(new Event(packet.event));
+                      } else {
+                        window.daysjiEvent?.(packet.event);
+                      }
+                    }
                     finally {
                       if (packet.paint !== undefined) {
                         requestAnimationFrame(() => requestAnimationFrame(() => {

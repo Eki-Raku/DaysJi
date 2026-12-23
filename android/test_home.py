@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 
 PACKAGE = "cn.daysji.android"
-HOME = {"大世记", "搜索", "我的", "今天", "时间轴", "记一条", "脉络", "到期"}
+HOME = {"大世记", "搜索", "我的", "今天", "时间线", "记一条", "大事记", "提醒"}
 
 
 def check_home(serial):

@@ -1,8 +1,21 @@
 # 大世记
 
-双端离线试用版共享 React 19、TypeScript 和 CSS，Android 用 Kotlin 和 WebView，iOS 用 Swift 和 WKWebView。设计依据见[技术方案](docs/大世记应用技术可行性设计方案.md)和[原生接口](mobile/bridge.md)。
+当前开发版本为 **0.1.1**。[大世记v0.1.1-s1业务需求说明书](docs/大世记v0.1.1-s1业务需求说明书.md)列出本轮交付目标和验收条件。本分支提供双端开发包和可在本地启动的账号服务。
 
-两台手机各自保存加密记录，尚无账号、同步、备份恢复或云端 AI。卸载或清除数据会丢失记录。iOS 开发签名到期后，请使用原团队和同一应用标识重新签名并覆盖安装。
+Android 和 iOS 共享 React 19、TypeScript 和 CSS，Android 用 Kotlin 和 WebView，iOS 用 Swift 和 WKWebView。设计依据见[技术方案](docs/大世记应用技术可行性设计方案.md)和[原生接口](mobile/bridge.md)。
+
+## 先选试用方式
+
+| 目的 | 操作 | 需要注意 |
+| --- | --- | --- |
+| 在本机记事 | 构建后直接打开，无需登录 | 未同步的资料会随卸载或清除数据丢失 |
+| 两端接着记 | 按[服务端说明](server/README.md)配置邮件，构建两端时传入同一个服务的 `DAYSJI_API_URL`，从「我的 → 账号与同步」登录 | 首次登录可选择是否合入本机普通资料。私密同步需在账号页单独验证并保存恢复码 |
+| 使用自己的文字模型 | 在「我的 → AI 服务」添加 HTTPS 渠道和密钥，获取模型列表或手填模型名 | 配置留在当前设备。先核对服务商和费用，再到「云端 AI」授权。更换服务地址需要重填密钥 |
+| 让两端共享整理结果 | 服务端配置模型与留存说明，登录后在「云端 AI」开启账号服务 | 新授权只处理新增普通记录。历史记录由本人选取，私密内容始终在手机处理 |
+
+默认构建没有预设账号服务、邮件或推理密钥。仅调试包支持本机回环地址，例如 Android 模拟器用 `http://10.0.2.2:8000/v1`，iOS 模拟器用 `http://127.0.0.1:8000/v1`。真实环境使用 HTTPS。请勿将密钥放进构建参数或提交到仓库。
+
+iOS 开发签名到期后，请使用原团队和同一应用标识重新签名并覆盖安装。
 
 ## 构建
 
@@ -28,6 +41,13 @@ xcrun devicectl device install app --device "$DEVICE" ios/build/Build/Products/D
 ```
 
 ## 试用与验证
+
+用开发依赖和已安装的 Playwright Chromium 运行以下检查。联调脚本只在内存中模拟手机接口、收件箱和模型，使用临时 SQLite 验证账号与双向同步。测试结束即清理，不能据此判断真机识别、系统通知、邮件送达或外部模型效果。
+
+```sh
+python3 -m unittest discover -s server/tests -v
+PYTHONPATH=. python3 prototype/tests/mobile_integration.py
+```
 
 - 真机只验证覆盖安装、启动和首页显示。会生成记录、照片或其他测试数据的操作仅在 Mac 上与目标机参数匹配的专用模拟器中执行。
 - Android 模拟器安装后运行 `python3 android/test_home.py "$EMULATOR_SERIAL"`，验证冷启动后能读到首页和底部导航。iOS 在 Xcode 中选择专用模拟器运行 `DaysJiUITests`。

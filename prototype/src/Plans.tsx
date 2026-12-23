@@ -1,14 +1,28 @@
 import { isNative } from './native'
 import { useChangeMotion } from './motion'
 import Spot from './Spot'
-import { useState } from 'react'
-import { CalendarClock, Check, Clock3, Plus, SkipForward, Trash2, BookOpen } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { CalendarClock, Check, Clock3, Plus, RotateCcw, SkipForward, Trash2, BookOpen } from 'lucide-react'
 import { Sheet, Row, Empty, Segment, Feed } from './ui'
-import { useApp, nice, createEntry, type Layer } from './store'
-import { today, diff, add, nextDue, uid } from './model'
+import { useApp, nice, type Layer } from './store'
+import { today, add, nextDue, uid } from './model'
 import { planLabel, PlanCard } from './Today'
 import { suggestion } from './Entries'
+import {
+  buildCompletionEntry,
+  buildSavedPlan,
+  completionRecordId,
+  getCompletionCandidates,
+  getPlanInterval,
+  isBeforeLatestCompletion,
+  isReminderPast,
+  previewCompletionInterval,
+  previewNextDue,
+  validatePlanForm,
+  type RescheduleScope,
+} from './planRules'
 import type { Plan, Unit } from './types'
+import './plan.css'
 
 export function Plans() {
   const { plans, push } = useApp()
@@ -28,7 +42,7 @@ export function Plans() {
   return (
     <div ref={list} className="stack page">
       <div className="between">
-        <h2>到期清单</h2>
+        <h2>提醒清单</h2>
         <button className="link" onClick={() => push({ page: 'rule' })}>
           <Plus size={17} />
           新建计划
@@ -70,113 +84,220 @@ export function Plans() {
 }
 function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
   const { entries, pref, savePlan, vault, clear, notify, schedule, enabled } = useApp()
-  const src = entries.find((e) => e.id === l.source)
-  const idea = src && pref.ai ? suggestion(src) : undefined
+  const src = entries.find((e) => e.id === (p?.source || l.source))
+  const idea = !p && src && pref.ai ? suggestion(src) : undefined
   const [title, name] = useState(p?.title || src?.text.split(/[，。；\n]/)[0] || '')
   const [mode, modeSet] = useState<Plan['mode']>(p?.mode || (idea ? '滚动' : '一次'))
+  const [scope, setScope] = useState<RescheduleScope>(p?.mode === '固定' ? 'current' : 'rule')
   const [unit, unitSet] = useState<Unit>(p?.unit || idea?.unit || '天')
-  const [n, number] = useState(p?.n || idea?.n || 90)
+  const [nText, setNText] = useState(String(p?.n || idea?.n || 90))
   const [anchor, setAnchor] = useState(p?.anchor || (src?.date.length === 10 ? src.date : today))
   const [override, change] = useState(p?.due || idea?.due || '')
-  const [advance, ahead] = useState(p?.advance ?? 0)
+  const [advanceText, setAdvanceText] = useState(String(p?.advance ?? 0))
   const [clock, time] = useState(p?.clock || pref.delivery)
   const [object, setObject] = useState(p?.object || src?.object || '')
   const [action, setAction] = useState(p?.action || src?.action || '')
+  const [touched, setTouched] = useState(false)
+
+  const keepFixedRule = !!p && p.mode === '固定' && mode === '固定' && scope === 'current'
   const recur = mode !== '一次'
-  const ok = !!anchor && (!recur || (Number.isInteger(n) && n >= 1 && n <= 999))
-  const due = override || (ok && recur ? add(anchor, n, unit) : '')
+  const effectiveAnchor = keepFixedRule ? p!.anchor : anchor
+  const effectiveUnit = keepFixedRule ? p!.unit : unit
+  const effectiveNText = keepFixedRule ? String(p!.n) : nText
+  const parsedN = /^\d+$/.test(effectiveNText.trim()) ? Number(effectiveNText.trim()) : NaN
+  const autoDue =
+    !keepFixedRule && recur && effectiveAnchor && Number.isInteger(parsedN) && parsedN >= 1 && parsedN <= 999
+      ? add(effectiveAnchor, parsedN, effectiveUnit)
+      : ''
+  const due = override || autoDue
+  const check = validatePlanForm({
+    title,
+    mode,
+    anchor: effectiveAnchor,
+    nText: effectiveNText,
+    unit: effectiveUnit,
+    due,
+    advanceText,
+    clock,
+    keepAnchor: keepFixedRule,
+  })
+  const timeZone = pref.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone
+  const previewPlan: Plan = {
+    ...(p || { id: '', title: '', object: '', action: '' }),
+    mode,
+    n: check.n,
+    unit: effectiveUnit,
+    anchor: recur ? effectiveAnchor : due,
+    due,
+  }
+  const followingDue = recur && check.ok ? previewNextDue(previewPlan) : ''
+  const reminderDay = due && !check.errors.due && !check.errors.advance ? add(due, -check.advance) : ''
+  const reminderPast = !!reminderDay && !check.errors.clock && isReminderPast(due, check.advance, clock)
+
   async function submit() {
-    if (!ok || !due || !title.trim()) return
-    const saved = await savePlan({
-      ...p,
-      id: p?.id || uid(),
-      title: title.trim(),
-      object,
-      action,
-      mode,
-      n: n || 1,
-      unit,
-      anchor: recur ? anchor : due,
-      due,
-      advance,
-      clock,
-      source: p?.source || src?.id,
-      private: vault,
-      snooze: undefined,
-    })
+    setTouched(true)
+    if (!check.ok) return
+    const saved = await savePlan(
+      buildSavedPlan({
+        existing: p,
+        scope,
+        title,
+        object,
+        action,
+        mode,
+        n: check.n,
+        unit: effectiveUnit,
+        anchor: effectiveAnchor,
+        due,
+        advance: check.advance,
+        clock,
+        source: src?.id,
+        isPrivate: vault,
+        newId: uid(),
+      }),
+    )
     if (!saved) return
     clear()
     if (isNative && !vault && pref.due && !enabled) void schedule(true)
-    notify(p ? '已更新计划' : '已加入到期清单')
+    notify(p ? (keepFixedRule ? '已改期本期' : '已更新计划') : '已加入提醒清单')
   }
   return (
     <Sheet title={p ? '修改计划' : '新建计划'}>
       <div className="stack">
+        {src && (
+          <div className="note plan-source">
+            <small>依据原文 · {src.date}</small>
+            <span>{src.title || src.text.slice(0, 42)}</span>
+          </div>
+        )}
         <label>
           计划名称
           <input value={title} onChange={(e) => name(e.target.value)} placeholder="例如 更换滤芯" />
+          {touched && check.errors.title && (
+            <small className="plan-field-error" role="alert">
+              {check.errors.title}
+            </small>
+          )}
         </label>
         <Segment
           items={['一次', '固定', '滚动']}
           value={mode}
           onChange={(m) => {
-            modeSet(m as Plan['mode'])
-            change('')
+            const nextMode = m as Plan['mode']
+            modeSet(nextMode)
+            if (p?.mode === '固定' && nextMode === '固定') {
+              change(p.due)
+              setScope('current')
+            } else {
+              change('')
+              setScope('rule')
+            }
           }}
         />
+        {p?.mode === '固定' && mode === '固定' && (
+          <Segment
+            items={['仅改本期', '调整后续规则']}
+            value={scope === 'current' ? '仅改本期' : '调整后续规则'}
+            onChange={(value) => {
+              const nextScope: RescheduleScope = value === '仅改本期' ? 'current' : 'rule'
+              setScope(nextScope)
+              if (nextScope === 'current') {
+                setAnchor(p.anchor)
+                setNText(String(p.n))
+                unitSet(p.unit)
+                change(p.due)
+              }
+            }}
+          />
+        )}
         {recur && (
           <>
-            <p className="hint">
-              {mode === '固定'
-                ? '按原定日期重复，短月自动取月末。'
-                : '从每次实际完成日开始，重新计算下次日期。'}
-            </p>
-            <label>
-              {mode === '固定' ? '原始起算日' : '上次完成日'}
-              <input
-                type="date"
-                value={anchor}
-                onChange={(e) => {
-                  setAnchor(e.target.value)
-                  change('')
-                }}
-              />
-            </label>
-            <div className="fields">
-              <label>
-                每隔
-                <input
-                  type="number"
-                  min={1}
-                  max={999}
-                  value={n || ''}
-                  onChange={(e) => {
-                    number(+e.target.value)
-                    change('')
-                  }}
-                />
-              </label>
-              <label>
-                单位
-                <select
-                  value={unit}
-                  onChange={(e) => {
-                    unitSet(e.target.value as Unit)
-                    change('')
-                  }}
-                >
-                  {['天', '周', '个月', '年'].map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
+            {keepFixedRule ? (
+              <div className="note plan-rule-box">
+                <strong>原定起算日：{p!.anchor}</strong>
+                <span>
+                  每 {p!.n} {p!.unit} · 仅调整本期日期，不影响后续期次
+                </span>
+              </div>
+            ) : (
+              <>
+                <p className="hint">
+                  {mode === '固定'
+                    ? '按原定日期重复。遇到没有这一天的月份，到期日改为当月最后一天。'
+                    : '从每次实际完成日开始，重新计算下次日期。'}
+                </p>
+                <label>
+                  {mode === '固定' ? '原始起算日' : '上次完成日'}
+                  <input
+                    type="date"
+                    value={anchor}
+                    onChange={(e) => {
+                      setAnchor(e.target.value)
+                      change('')
+                    }}
+                  />
+                  {(touched || anchor) && check.errors.anchor && (
+                    <small className="plan-field-error" role="alert">
+                      {check.errors.anchor}
+                    </small>
+                  )}
+                </label>
+                <div className="fields">
+                  <label>
+                    每隔
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      value={nText}
+                      onChange={(e) => {
+                        setNText(e.target.value)
+                        change('')
+                      }}
+                    />
+                    {(touched || nText !== '') && check.errors.n && (
+                      <small className="plan-field-error" role="alert">
+                        {check.errors.n}
+                      </small>
+                    )}
+                  </label>
+                  <label>
+                    单位
+                    <select
+                      value={unit}
+                      onChange={(e) => {
+                        unitSet(e.target.value as Unit)
+                        change('')
+                      }}
+                    >
+                      {['天', '周', '个月', '年'].map((t) => (
+                        <option key={t}>{t}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </>
+            )}
           </>
         )}
         <label>
-          {recur ? '下次到期日（可单独改期）' : '到期日'}
+          {keepFixedRule ? '本期到期日（不影响后续）' : recur ? '下次到期日（可单独改期）' : '到期日'}
           <input aria-label="到期日" type="date" value={due} onChange={(e) => change(e.target.value)} />
+          {(touched || due) && check.errors.due && (
+            <small className="plan-field-error" role="alert">
+              {check.errors.due}
+            </small>
+          )}
         </label>
+        {recur && !check.errors.due && followingDue && (
+          <div className="note plan-rule-box">
+            <strong>{keepFixedRule ? '改期预览' : '周期预览'}</strong>
+            <span>
+              本期到期 {due} · 完成后下期 {followingDue}
+              {keepFixedRule ? `（后续仍按 ${p!.anchor} 起算）` : ''}
+            </span>
+          </div>
+        )}
         <div className="fields">
           <label>
             提前天数
@@ -184,13 +305,23 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
               type="number"
               min={0}
               max={365}
-              value={advance}
-              onChange={(e) => ahead(+e.target.value)}
+              value={advanceText}
+              onChange={(e) => setAdvanceText(e.target.value)}
             />
+            {(touched || advanceText !== '') && check.errors.advance && (
+              <small className="plan-field-error" role="alert">
+                {check.errors.advance}
+              </small>
+            )}
           </label>
           <label>
             提醒时间
-            <input type="time" value={clock} onChange={(e) => time(e.target.value)} />
+            <input type="time" aria-label="提醒时间" value={clock} onChange={(e) => time(e.target.value)} />
+            {(touched || clock) && check.errors.clock && (
+              <small className="plan-field-error" role="alert">
+                {check.errors.clock}
+              </small>
+            )}
           </label>
         </div>
         <div className="fields">
@@ -203,33 +334,27 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
             <input placeholder="选填" value={action} onChange={(e) => setAction(e.target.value)} />
           </label>
         </div>
-        {due && advance >= 0 && advance <= 365 && (
+        {reminderDay && !check.errors.clock && (
           <p className="hint">
             {isNative && vault ? (
               '私密计划只在解锁后查看，不发送系统通知。'
             ) : isNative && !pref.due ? (
               '到期通知已关闭，仍可在清单查看。'
+            ) : reminderPast ? (
+              <>
+                该提醒时刻已过（{reminderDay} {clock}
+                {pref.timeZone ? `，${timeZone}` : ''}），保存后不会补发通知。
+              </>
             ) : (
               <>
-                本地时间 {add(due, -advance)} {clock} 提醒{!isNative && ' · 仅演示'}
+                {pref.timeZone ? `${timeZone} · ` : ''}
+                {reminderDay} {clock} 提醒{!isNative && ' · 演示'}
               </>
             )}
           </p>
         )}
-        <button
-          className="primary full"
-          disabled={
-            !ok ||
-            !due ||
-            !title.trim() ||
-            !clock ||
-            !Number.isInteger(advance) ||
-            advance < 0 ||
-            advance > 365
-          }
-          onClick={submit}
-        >
-          {p ? '保存更改' : '启用计划'}
+        <button className="primary full" disabled={!check.ok} onClick={submit}>
+          {p ? (keepFixedRule ? '保存本期改期' : '保存更改') : '启用计划'}
         </button>
       </div>
     </Sheet>
@@ -239,44 +364,51 @@ function Complete({ plan: p }: { plan: Plan }) {
   const { entries, clear, notify, update } = useApp()
   const [actual, set] = useState(today)
   const [record, select] = useState('')
-  const candidates = entries.filter((e) => e.date === actual && !p.completed?.includes(e.id))
+  const [saving, setSaving] = useState(false)
+  const lockRef = useRef(false)
+  const candidates = getCompletionCandidates(p, entries, actual)
+  const beforeLatest = isBeforeLatestCompletion(p, entries, actual)
   const next = actual ? nextDue(p, actual) : ''
+  const intervalPreview = !beforeLatest ? previewCompletionInterval(p, entries, actual) : ''
   const finish = async () => {
-    const e = candidates.find((e) => e.id === record) || {
-      ...createEntry(actual, p.private),
-      text: '完成了「' + p.title + '」。',
-      tags: ['完成'],
-      object: p.object,
-      action: p.action,
-    }
-    if (!actual || actual > today) return
-    if (p.mode === '滚动' && entries.some((item) => p.completed?.includes(item.id) && item.date > actual)) {
+    if (lockRef.current || !actual || actual > today) return
+    if (beforeLatest) {
       notify('完成日早于上一次完成，请补记为历史记录')
       return
     }
-    const plan = {
-      ...p,
-      due: next,
-      done: p.mode === '一次',
-      snooze: undefined,
-      completed: [...(p.completed || []), e.id],
-    }
-    const saved = await update((d) => {
-      if (!d.plans.some((a) => a.id === p.id && !a.done && a.due === p.due)) return d
-      return {
-        ...d,
-        entries: record ? d.entries : [e, ...d.entries],
-        plans: d.plans.map((a) => (a.id === p.id ? plan : a)),
-        chains: d.chains.map((c) =>
-          p.source && c.ids.includes(p.source) && !c.ids.includes(e.id)
-            ? { ...c, ids: [...c.ids, e.id] }
-            : c,
-        ),
+    lockRef.current = true
+    setSaving(true)
+    try {
+      const selected = candidates.find((item) => item.id === record)
+      const e = selected || buildCompletionEntry(p, actual, await completionRecordId(p.id, p.due))
+      const plan = {
+        ...p,
+        due: next,
+        done: p.mode === '一次',
+        snooze: undefined,
+        completed: Array.from(new Set([...(p.completed || []), e.id])),
       }
-    })
-    if (!saved) return
-    clear()
-    notify(plan.done ? '已完成计划' : '已完成，下次 ' + next, e.id)
+      const saved = await update((d) => {
+        if (!d.plans.some((a) => a.id === p.id && !a.done && a.due === p.due)) return d
+        const hasEntry = d.entries.some((item) => item.id === e.id)
+        return {
+          ...d,
+          entries: selected || hasEntry ? d.entries : [e, ...d.entries],
+          plans: d.plans.map((a) => (a.id === p.id ? plan : a)),
+          chains: d.chains.map((c) =>
+            p.source && c.ids.includes(p.source) && !c.ids.includes(e.id)
+              ? { ...c, ids: [...c.ids, e.id] }
+              : c,
+          ),
+        }
+      })
+      if (!saved) return
+      clear()
+      notify(plan.done ? '已完成计划' : '已完成，下次 ' + next, e.id)
+    } finally {
+      lockRef.current = false
+      setSaving(false)
+    }
   }
   return (
     <Sheet title="确认完成">
@@ -293,6 +425,11 @@ function Complete({ plan: p }: { plan: Plan }) {
               select('')
             }}
           />
+          {beforeLatest && (
+            <small className="plan-field-error" role="alert">
+              完成日早于上一次完成，请补记为历史记录
+            </small>
+          )}
         </label>
         <label>
           完成记录
@@ -306,9 +443,19 @@ function Complete({ plan: p }: { plan: Plan }) {
           </select>
         </label>
         <div className="note">
-          {p.mode === '一次' ? '完成后本计划结束' : planLabel(p) + ' · 下次到期 ' + (next || '请选择日期')}
+          {p.mode === '一次' ? (
+            '完成后本计划结束'
+          ) : (
+            <>
+              {intervalPreview || planLabel(p)} · 下次到期 {next || '请选择日期'}
+            </>
+          )}
         </div>
-        <button className="primary full" disabled={!actual || actual > today} onClick={finish}>
+        <button
+          className="primary full"
+          disabled={saving || !actual || actual > today || beforeLatest}
+          onClick={finish}
+        >
           <Check size={19} />
           确认完成
         </button>
@@ -318,8 +465,11 @@ function Complete({ plan: p }: { plan: Plan }) {
 }
 function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
   const { entries, push, update, clear, notify, savePlan, ask } = useApp()
-  const done = entries.filter((e) => p.completed?.includes(e.id))
+  const done = entries
+    .filter((e) => p.completed?.includes(e.id))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
   const source = entries.find((e) => e.id === p.source)
+  const interval = getPlanInterval(p, entries)
   return (
     <Sheet detail title="计划详情">
       <div className="stack">
@@ -340,9 +490,9 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
             {p.mode === '滚动'
               ? '从实际完成日开始计算下一次到期日'
               : p.mode === '固定'
-                ? '按原定日期计算下一次到期日'
+                ? '按原定起算日 ' + p.anchor + ' 计算下一次到期日'
                 : '完成后本计划结束'}
-            {done.length >= 2 ? ' · 上次间隔 ' + diff(done[0].date, done[1].date) + ' 天' : ''}
+            {interval.label ? ' · ' + interval.label : ''}
             {p.snooze && <p>已延至 {p.snooze} 提醒</p>}
           </div>
           {!p.done && (
@@ -365,10 +515,10 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
                     onClick={() =>
                       ask(
                         '跳过本期？',
-                        '不新增完成记录，下次到期 ' + nextDue(p, today),
+                        '不新增完成记录，下次到期 ' + nextDue(p, p.due),
                         '跳过本期',
                         async () => {
-                          if (!(await savePlan({ ...p, due: nextDue(p, today), snooze: undefined }))) return
+                          if (!(await savePlan({ ...p, due: nextDue(p, p.due), snooze: undefined }))) return
                           clear()
                           notify('已跳过本期')
                         },
@@ -423,7 +573,11 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
   if (l.page === 'snooze')
     return (
       <Sheet title="稍后提醒">
-        <p className="hint">只修改本次提醒时间，到期日保持不变。{!isNative && '原型不会发送通知。'}</p>
+        <p className="hint">
+          只调整本次提醒时间，到期日不变。
+          {p.snooze ? ` 当前已延至 ${p.snooze}。` : ''}
+          {!isNative && '网页演示不会发送通知。'}
+        </p>
         {['1 小时后', '明天 09:00', '一周后 09:00'].map((v, i) => (
           <Row
             key={v}
@@ -445,6 +599,18 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
             {v}
           </Row>
         ))}
+        {p.snooze && (
+          <Row
+            icon={<RotateCcw />}
+            onClick={async () => {
+              if (!(await savePlan({ ...p, snooze: undefined }))) return
+              clear()
+              notify('已恢复原定提醒')
+            }}
+          >
+            恢复原定提醒
+          </Row>
+        )}
       </Sheet>
     )
   return <PlanDetail p={p} fromList={!!l.origin?.matches('.deadline')} />

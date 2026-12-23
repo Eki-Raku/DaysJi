@@ -5,14 +5,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: 5.0
-    MARKETING_VERSION: 0.1.0
-    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 0.1.1
+    CURRENT_PROJECT_VERSION: 2
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: 1
     SUPPORTS_MACCATALYST: NO
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     PRODUCT_BUNDLE_IDENTIFIER: cn.daysji.ios
     GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_FILE: RuntimeInfo.plist
+    INFOPLIST_PREPROCESS: YES
+    DAYSJI_API_URL: ""
     INFOPLIST_KEY_CFBundleDisplayName: 大世记
     INFOPLIST_KEY_NSCameraUsageDescription: 拍摄纸质笔记，在本机识别并逐条校对。
     INFOPLIST_KEY_NSFaceIDUsageDescription: 验证本人身份后打开本机私密区。
@@ -20,6 +23,9 @@ settings:
     INFOPLIST_KEY_UIRequiresFullScreen: YES
     INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
     INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+  configs:
+    Debug:
+      INFOPLIST_PREPROCESSOR_DEFINITIONS: DAYSJI_LOCAL_HTTP=1
 targets:
   DaysJi:
     type: application
@@ -37,6 +43,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: cn.daysji.ios.uitests
         TEST_TARGET_NAME: DaysJi
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        INFOPLIST_FILE: ""
+        INFOPLIST_PREPROCESS: NO
 schemes:
   DaysJi:
     build:

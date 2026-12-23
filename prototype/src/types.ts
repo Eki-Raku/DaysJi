@@ -1,4 +1,10 @@
 export type Entry = {
+  icon?: import('./Spot').Motif
+  draftRemind?: boolean
+  draftChain?: string
+  writtenAt?: string
+  periods?: Record<string, { selected?: boolean; title?: string }>
+  ignored?: boolean
   id: string
   date: string
   time: string
@@ -13,7 +19,15 @@ export type Entry = {
   source?: string
   pending?: boolean
 }
-export type Chain = { id: string; name: string; ids: string[]; hidden?: boolean; private?: boolean }
+export type Chain = {
+  id: string
+  name: string
+  ids: string[]
+  manual?: boolean
+  frozen?: boolean
+  hidden?: boolean
+  private?: boolean
+}
 export type Unit = '天' | '周' | '个月' | '年'
 export type Plan = {
   id: string

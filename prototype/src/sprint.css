@@ -1,0 +1,70 @@
+.account {
+  overflow-wrap: anywhere;
+}
+.account code {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--canvas);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.account summary {
+  padding: 14px 0;
+}
+.account .note {
+  white-space: pre-wrap;
+}
+.provider-card {
+  padding: 16px;
+}
+.fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.fields input,
+.fields select,
+input[type='time'],
+.fields input[type='date'] {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 48px;
+  block-size: max(48px, 3.1rem);
+  padding: 0 12px;
+  line-height: normal;
+  font: inherit;
+  font-size: 1rem;
+  box-sizing: border-box;
+}
+.fields input[type='time'],
+.account input {
+  appearance: none;
+  -webkit-appearance: none;
+}
+input[type='time']::-webkit-date-and-time-value {
+  text-align: left;
+  min-width: 0;
+}
+.node-copy .spot {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 34px;
+  inset: auto;
+  margin: 0 8px 0 0;
+  vertical-align: middle;
+}
+.sheet-scroll:has(.fields) {
+  container-type: inline-size;
+}
+@media (max-width: 380px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 20rem) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

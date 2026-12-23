@@ -6,11 +6,13 @@ import { useState, type CSSProperties, type MouseEvent } from 'react'
 import { isDetail, useNavigationMotion } from './motion'
 import { Store, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
-import { Sheet } from './ui'
+import { review } from './reminderTargets'
+import { Sheet, SheetDepth, Row, Feed } from './ui'
 import { today } from './model'
 import { Timeline, Threads, ThreadLayers } from './Browse'
 import { Plans, PlanLayers } from './Plans'
 import { EntryLayers } from './Entries'
+import { Objects } from './Objects'
 import { Settings } from './Settings'
 import './style.css'
 import './extras.css'
@@ -18,10 +20,32 @@ import './motion.css'
 
 const icons = [House, ChartNoAxesColumn, Layers, Bell]
 function Overlay({ layer: l }: { layer: Layer }) {
-  const { pop } = useApp()
+  const { pop, push, journal } = useApp()
   switch (l.page) {
     case 'date':
       return <Month />
+    case 'notifications': {
+      const { memories, periods } = review(journal.get(), l.date!)
+      return (
+        <Sheet title="今日回顾">
+          <div className="stack">
+            {periods.map((p) => (
+              <Row key={p} onClick={() => push({ page: 'digest', date: p })}>
+                {p} 大事记
+              </Row>
+            ))}
+            {memories.length > 0 && (
+              <>
+                <h3>往年今日</h3>
+                <Feed items={memories} />
+              </>
+            )}
+          </div>
+        </Sheet>
+      )
+    }
+    case 'objects':
+      return <Objects />
     case 'search':
       return (
         <Sheet title="搜索记录">
@@ -77,7 +101,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
     push({
       origin: event.currentTarget,
       page: 'write',
-      date: tab === '今天' ? date : today,
+      date: tab === '今天' ? date : tab === '时间线' && store.timelineDate ? store.timelineDate : today,
       draft: !!draft?.private === vault ? draft : undefined,
     })
   const nav = tabs.map((name, i) => {
@@ -102,7 +126,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   })
   return (
     <Store.Provider value={store}>
-      <div ref={root} className={'app' + (pref.dark ? ' dark' : '')}>
+      <div ref={root} className={'app' + (store.journal.dark ? ' dark' : '')}>
         <header className="top" inert={!!layers.length}>
           {tab === '今天' ? <TodayTitle /> : <h1>{tab}</h1>}
           <div className="flex icons">
@@ -120,13 +144,13 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
         </header>
         {vault && (
           <button className="vault-line" inert={!!layers.length} onClick={() => zone(false)}>
-            {isNative ? '私密区 · 仅本机可见　锁定' : '私密区 · 仅演示，刷新清空　锁定'}
+            {isNative ? '私密区 · 已解锁　锁定' : '私密区 · 仅演示，刷新清空　锁定'}
           </button>
         )}
         {tabs.map((name, i) => (
           <main
             data-tab={name}
-            key={name + String(vault) + visit}
+            key={name + String(vault) + visit + (store.journal.session?.userId || 'local')}
             hidden={tab !== name}
             inert={tab !== name || !!layers.length}
           >
@@ -158,11 +182,14 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
             <div
               key={i + '-' + l.page}
               hidden={!active && !under && l !== leaving}
+              data-page={l.page}
               data-layer={active ? 'active' : l === leaving ? 'leaving' : 'parent'}
               inert={!active}
               aria-hidden={!active || undefined}
             >
-              <Overlay layer={l} />
+              <SheetDepth.Provider value={i}>
+                <Overlay layer={l} />
+              </SheetDepth.Provider>
             </div>
           )
         })}
@@ -221,3 +248,4 @@ async function boot() {
   }
 }
 void boot()
+import './sprint.css'

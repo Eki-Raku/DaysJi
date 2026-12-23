@@ -5,6 +5,7 @@ import Security
 
 enum DeviceError: Error {
     case locked, storage, scan, permission, invalid
+    case cloud(String)
     var message: String {
         switch self {
         case .locked: return "未解锁，请设置设备密码并验证本人身份。"
@@ -12,6 +13,7 @@ enum DeviceError: Error {
         case .scan: return "未能读取图片，请重新选择或拍摄。"
         case .permission: return "相机不可用，请检查系统权限或从相册选择。"
         case .invalid: return "请求无效，请重新打开应用。"
+        case .cloud(let message): return message
         }
     }
 }

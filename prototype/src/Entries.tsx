@@ -1,11 +1,14 @@
+import { History } from './Account'
+import { Suggestion } from './AiService'
 import { isNative } from './native'
 import { inferFields } from './offlineRules'
-import Spot, { kind } from './Spot'
-import { useState, useEffect } from 'react'
+import Spot, { autoKind, isMotif, motifLabels, motifs, type Motif } from './Spot'
+import { useState, useEffect, useRef, useLayoutEffect, type KeyboardEvent } from 'react'
 import {
   Bell,
   CalendarDays,
   Camera,
+  Check,
   ChevronDown,
   Hash,
   Layers,
@@ -17,12 +20,30 @@ import {
   EyeOff,
   Eye,
   Plus,
+  X,
 } from 'lucide-react'
 import { useApp, createEntry, nice, type Layer } from './store'
 import { today, add } from './model'
-import { Sheet, Row } from './ui'
+import { Sheet, Row, useKeyboardInset } from './ui'
 import type { Entry, Unit } from './types'
+import {
+  buildDraftPayload,
+  canSaveComposer,
+  createComposerSnapshot,
+  formatEntryDateLabel,
+  getLeaveAction,
+  hasManualMetadata,
+  hasMeaningfulText,
+  isEmptyLegacyDraft,
+  isSnapshotDirty,
+  parseTags,
+  resolveDetailMotif,
+  type ComposerEntry,
+  type LeaveAction,
+  type PlanMoveMode,
+} from './composerLogic'
 import Ocr from './Ocr'
+import './composer.css'
 
 function infer(text: string, items: Entry[]) {
   const matched = items.find((e) => e.object && text.includes(e.object))
@@ -34,219 +55,866 @@ function infer(text: string, items: Entry[]) {
   if (/旅行|旅游|看海/.test(text)) return { object: '', tags: ['旅行'] }
   return { object: '', tags: [] }
 }
-function Write({ l }: { l: Layer }) {
-  const { entries, chains, save, clear, pop, notify, push, ask, vault, pref, setDraft, setDate, tab } =
-    useApp()
-  const src = entries.find((e) => e.id === l.source)
-  const editing = entries.find((e) => e.id === l.id)
-  const [e, set] = useState<Entry>(
-    () =>
-      editing ||
-      l.draft || {
-        ...createEntry(l.date || today, vault),
-        object: src?.object || '',
-        action: src?.action || '',
-        source: src?.id,
-      },
+
+function useOverlayFocus(
+  open: boolean,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  returnFocusRef?: React.RefObject<HTMLElement | null>,
+) {
+  useLayoutEffect(() => {
+    if (!open) return
+    const el = containerRef.current
+    if (!el) return
+    const prev = returnFocusRef?.current || (document.activeElement as HTMLElement | null)
+    const first =
+      el.querySelector<HTMLElement>('[aria-checked="true"], [data-dialog-focus], button:enabled') || el
+    first.focus({ preventScroll: true })
+    return () => {
+      queueMicrotask(() => {
+        if (prev && prev.isConnected && !prev.closest('[hidden], [inert]')) {
+          prev.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [open, containerRef, returnFocusRef])
+}
+
+function trapDialogKeyDown(
+  event: KeyboardEvent<HTMLElement>,
+  container: HTMLElement | null,
+  onClose: () => void,
+) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    onClose()
+    return
+  }
+  if (event.key === 'Tab' && container) {
+    const list = container.querySelectorAll<HTMLElement>(
+      'button:enabled,input:enabled,select:enabled,textarea:enabled',
+    )
+    if (!list.length) return
+    const first = list[0]
+    const last = list[list.length - 1]
+    if (event.shiftKey && (event.target === first || event.target === container)) {
+      event.preventDefault()
+      event.stopPropagation()
+      last.focus()
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault()
+      event.stopPropagation()
+      first.focus()
+    }
+  }
+}
+
+function IconPickerDialog({
+  selected,
+  autoPreview,
+  onSelect,
+  onClose,
+  returnFocusRef,
+}: {
+  selected?: Motif
+  autoPreview: Motif
+  onSelect: (motif?: Motif) => void
+  onClose: () => void
+  returnFocusRef: React.RefObject<HTMLButtonElement | null>
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const groupRef = useRef<HTMLDivElement>(null)
+  useOverlayFocus(true, dialogRef, returnFocusRef)
+
+  const handleGroupKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End']
+    if (!keys.includes(event.key)) return
+    const items = Array.from(groupRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]') || [])
+    if (!items.length) return
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (idx < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    let next = idx
+    if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = items.length - 1
+    else if (event.key === 'ArrowRight') next = (idx + 1) % items.length
+    else if (event.key === 'ArrowLeft') next = (idx - 1 + items.length) % items.length
+    else if (event.key === 'ArrowDown') {
+      if (idx === 0) next = 1
+      else next = Math.min(items.length - 1, idx + 3)
+    } else if (event.key === 'ArrowUp') {
+      if (idx <= 3) next = 0
+      else next = idx - 3
+    }
+    items[next].focus()
+  }
+
+  return (
+    <div
+      className="composer-overlay"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose()
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="composer-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择图标"
+        tabIndex={-1}
+        onKeyDown={(ev) => trapDialogKeyDown(ev, dialogRef.current, onClose)}
+      >
+        <div className="composer-dialog-head">
+          <h3>选择图标</h3>
+          <button type="button" className="icon" aria-label="关闭图标选择" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+        <div className="composer-dialog-body">
+          <div
+            ref={groupRef}
+            role="radiogroup"
+            aria-label="记录图标"
+            onKeyDown={handleGroupKey}
+            className="stack"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!selected}
+              className="motif-auto"
+              onClick={() => onSelect(undefined)}
+            >
+              <Spot name={autoPreview} />
+              <span className="motif-auto-copy">
+                <strong>自动</strong>
+                <small>当前匹配「{motifLabels[autoPreview]}」</small>
+              </span>
+              {!selected && (
+                <span className="motif-check" aria-hidden>
+                  <Check size={14} strokeWidth={2.6} />
+                </span>
+              )}
+            </button>
+            <div className="motif-grid">
+              {motifs.map((m) => {
+                const active = selected === m
+                return (
+                  <button
+                    type="button"
+                    key={m}
+                    role="radio"
+                    aria-checked={active}
+                    aria-label={motifLabels[m]}
+                    className="motif-tile"
+                    onClick={() => onSelect(m)}
+                  >
+                    <Spot name={m} />
+                    <span>{motifLabels[m]}</span>
+                    {active && (
+                      <span className="motif-check" aria-hidden>
+                        <Check size={13} strokeWidth={2.6} />
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   )
-  const [extra, expand] = useState(!!src || !!editing)
-  const [tags, setTags] = useState(e.tags.join('、'))
-  const [chain, join] = useState(l.chain || '')
-  const [remind, alarm] = useState(false)
-  const [dirty, touch] = useState(false)
+}
+
+function Write({ l }: { l: Layer }) {
+  const app = useApp()
+  const { entries, chains, plans, clear, pop, notify, push, ask, vault, pref, setDraft, setDate, tab } = app
+  const { save: saveEntry, authenticate } = app
+
+  const src = entries.find((item) => item.id === l.source)
+  const editing = entries.find((item) => item.id === l.id) as ComposerEntry | undefined
+  const rawDraft = editing ? undefined : (l.draft as ComposerEntry | undefined)
+  const hasRestoredDraft = !!rawDraft && !isEmptyLegacyDraft(rawDraft)
+  const mode: 'new' | 'draft' | 'edit' = editing ? 'edit' : hasRestoredDraft ? 'draft' : 'new'
+
+  const initRef = useRef<{
+    entry: ComposerEntry
+    tags: string
+    chain: string
+    remind: boolean
+    extra: boolean
+  } | null>(null)
+  if (!initRef.current) {
+    const base: ComposerEntry = editing
+      ? {
+          ...editing,
+          icon: editing.icon && isMotif(editing.icon) ? editing.icon : undefined,
+        }
+      : hasRestoredDraft && rawDraft
+        ? {
+            ...rawDraft,
+            icon: rawDraft.icon && isMotif(rawDraft.icon) ? rawDraft.icon : undefined,
+          }
+        : {
+            ...createEntry(l.date || today, vault, pref.timeZone),
+            object: src?.object || '',
+            action: src?.action || '',
+            source: src?.id,
+          }
+    const initTags = base.tags.join('、')
+    const initChain = l.chain ?? (hasRestoredDraft ? rawDraft?.draftChain || '' : '')
+    const initRemind = hasRestoredDraft && !!base.private === vault ? Boolean(rawDraft?.draftRemind) : false
+    const initExtra =
+      !!src ||
+      !!editing ||
+      (hasRestoredDraft &&
+        hasManualMetadata({
+          ...base,
+          icon: undefined,
+          important: false,
+          draftRemind: false,
+          draftChain: undefined,
+        }))
+    initRef.current = {
+      entry: base,
+      tags: initTags,
+      chain: initChain,
+      remind: initRemind,
+      extra: initExtra,
+    }
+  }
+
+  const initialSnapshotRef = useRef(
+    createComposerSnapshot(
+      initRef.current.entry,
+      initRef.current.tags,
+      initRef.current.chain,
+      initRef.current.remind,
+    ),
+  )
+
+  const [e, set] = useState<ComposerEntry>(initRef.current.entry)
+  const [extra, expand] = useState(initRef.current.extra)
+  const [tags, setTags] = useState(initRef.current.tags)
+  const [chain, join] = useState(initRef.current.chain)
+  const [remind, alarm] = useState(initRef.current.remind)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [leaveMode, setLeaveMode] = useState<Exclude<LeaveAction, 'close'> | null>(null)
+  const [editPlanConfirm, setEditPlanConfirm] = useState(false)
+
+  const composerRef = useRef<HTMLDivElement>(null)
+  const iconBtnRef = useRef<HTMLButtonElement>(null)
+  const leaveDialogRef = useRef<HTMLDivElement>(null)
+  const planDialogRef = useRef<HTMLDivElement>(null)
+  const savingRef = useRef(false)
+  const cleanedLegacyRef = useRef(false)
+
+  useKeyboardInset(composerRef)
+  useOverlayFocus(!!leaveMode, leaveDialogRef)
+  useOverlayFocus(editPlanConfirm, planDialogRef)
+
+  // Clean up legacy empty draft once on mount.
+  useEffect(() => {
+    if (cleanedLegacyRef.current) return
+    if (rawDraft && !hasRestoredDraft) {
+      cleanedLegacyRef.current = true
+      void setDraft(undefined)
+    }
+  }, [rawDraft, hasRestoredDraft, setDraft])
+
   useEffect(() => {
     if (isNative) return
     const hide = () => {
       if (document.hidden && e.private) {
-        if (!editing) setDraft({ ...e, tags: tags.split(/[\s,#，、]+/).filter(Boolean) })
+        if (!editing && hasMeaningfulText(e.text)) {
+          void setDraft(buildDraftPayload(e, tags, chain, remind))
+        }
         clear()
       }
     }
     document.addEventListener('visibilitychange', hide)
     return () => document.removeEventListener('visibilitychange', hide)
-  }, [e, tags, editing, setDraft, clear])
-  const patch = (o: Partial<Entry>) => {
-    set({ ...e, ...o })
-    touch(true)
+  }, [e, tags, chain, remind, editing, setDraft, clear])
+
+  const parsedTags = parseTags(tags)
+  const autoPreview = autoKind({ text: e.text, tags: parsedTags })
+  const previewMotif = e.icon && isMotif(e.icon) ? e.icon : autoPreview
+  const hasText = hasMeaningfulText(e.text)
+  const canSubmit = canSaveComposer(e.text, e.date)
+  const dirty = isSnapshotDirty(createComposerSnapshot(e, tags, chain, remind), initialSnapshotRef.current)
+
+  const linkedEditPlans = editing
+    ? plans.filter((p) => p.source === editing.id || p.completed?.includes(editing.id))
+    : []
+
+  const patch = (o: Partial<ComposerEntry>) => {
+    set((curr) => ({ ...curr, ...o }))
+    if (saveError) setSaveError('')
   }
-  const done = async () => {
-    const text = e.text.trim()
-    if (!text || !e.date) return
-    const attrs = (isNative ? inferFields : infer)(text, !!e.private === vault ? entries : [])
-    const next = {
-      ...e,
-      pending: e.date > today || /后来没|打算|可能要|计划下/.test(text),
-      title: e.text === editing?.text ? e.title : undefined,
-      text,
-      tags: Array.from(new Set(tags.split(/[\s,#，、]+/).filter(Boolean))),
+
+  const executeSave = async () => {
+    if (savingRef.current || !canSubmit) return
+    savingRef.current = true
+    setSaving(true)
+    setSaveError('')
+    try {
+      const text = e.text.trim()
+      const dateValue = e.date.trim()
+      const changed = !!e.private !== vault
+
+      if (e.private && changed) {
+        const verified = await authenticate()
+        if (!verified) {
+          setSaveError('未完成身份验证，当前内容已保留，请重试')
+          return
+        }
+      }
+
+      const attrs = (isNative ? inferFields : infer)(text, !changed ? entries : [])
+      const next: ComposerEntry = {
+        ...e,
+        date: dateValue,
+        pending: dateValue > today || /后来没|打算|可能要|计划下/.test(text),
+        title: editing && text === editing.text ? editing.title : undefined,
+        text,
+        tags: parsedTags,
+        object: e.object.trim(),
+        action: e.action.trim(),
+        icon: e.icon && isMotif(e.icon) ? e.icon : undefined,
+      }
+      delete next.draftChain
+      delete next.draftRemind
+      if (!next.icon) delete next.icon
+
+      let link = chain
+      if ((pref.ai || e.private) && !editing && !extra && !parsedTags.length && !next.object) {
+        next.tags = attrs.tags
+        next.object = attrs.object
+        if (!isNative && !changed && attrs.object) {
+          link =
+            chains.find(
+              (c) => !c.hidden && entries.some((a) => a.object === attrs.object && c.ids.includes(a.id)),
+            )?.id || ''
+        }
+      }
+      if (changed) next.source = undefined
+
+      const ok = await saveEntry(next, l.chain ? link : link || undefined)
+      if (!ok) {
+        setSaveError('保存未完成，已保留当前内容，请重试')
+        return
+      }
+      setEditPlanConfirm(false)
+      if (tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
+      clear()
+      if (remind && !changed) push({ page: 'rule', source: next.id })
+      else if (!changed && pref.ai && suggestion(next)) push({ page: 'entry', id: next.id })
+      notify(
+        changed ? '已保存到私密区' : editing ? '已更新记录' : '已保存到本机',
+        changed ? undefined : next.id,
+      )
+    } catch (err) {
+      setSaveError(err instanceof Error && err.message ? err.message : '保存未完成，已保留当前内容，请重试')
+    } finally {
+      savingRef.current = false
+      setSaving(false)
     }
-    let link = chain
-    if ((pref.ai || e.private) && !editing && !extra) {
-      next.tags = attrs.tags
-      next.object = attrs.object
-      if (!isNative && !!e.private === vault && attrs.object)
-        link =
-          chains.find(
-            (c) => !c.hidden && entries.some((a) => a.object === attrs.object && c.ids.includes(a.id)),
-          )?.id || ''
-    }
-    const changed = !!e.private !== vault
-    if (changed) next.source = undefined
-    if (!(await save(next, l.chain ? link : link || undefined))) return
-    if (tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
-    clear()
-    if (remind && !changed) push({ page: 'rule', source: e.id })
-    else if (!changed && pref.ai && suggestion(next)) push({ page: 'entry', id: e.id })
-    notify(changed ? '已保存到私密区' : editing ? '已更新记录' : '已保存到本机', changed ? undefined : e.id)
   }
-  const leave = async () => {
-    if (!dirty) {
+
+  const done = () => {
+    if (savingRef.current || !canSubmit) return
+    if (editing && linkedEditPlans.length > 0 && e.date.trim() !== editing.date.trim()) {
+      setEditPlanConfirm(true)
+      return
+    }
+    void executeSave()
+  }
+
+  const keepDraft = async () => {
+    if (savingRef.current) return
+    if (!hasText) {
+      setLeaveMode(null)
+      return
+    }
+    savingRef.current = true
+    setSaving(true)
+    setSaveError('')
+    try {
+      if (e.private && !!e.private !== vault) {
+        const verified = await authenticate()
+        if (!verified) {
+          setLeaveMode(null)
+          setSaveError('未完成身份验证，草稿尚未保存，当前内容已保留')
+          return
+        }
+      }
+      const ok = await setDraft(buildDraftPayload(e, tags, chain, remind))
+      if (!ok) {
+        setLeaveMode(null)
+        setSaveError('草稿保存失败，已保留当前内容，请重试')
+        return
+      }
+      setLeaveMode(null)
+      notify('已留作草稿')
+      pop()
+    } catch (err) {
+      setLeaveMode(null)
+      setSaveError(err instanceof Error && err.message ? err.message : '草稿保存失败，请重试')
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  const deleteDraft = async () => {
+    if (savingRef.current) return
+    savingRef.current = true
+    setSaving(true)
+    setSaveError('')
+    try {
+      const ok = await setDraft(undefined)
+      if (!ok) {
+        setLeaveMode(null)
+        setSaveError('删除草稿失败，请重试')
+        return
+      }
+      setLeaveMode(null)
+      notify('已删除草稿')
+      pop()
+    } catch (err) {
+      setLeaveMode(null)
+      setSaveError(err instanceof Error && err.message ? err.message : '删除草稿失败，请重试')
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  const leave = () => {
+    if (savingRef.current) return
+    if (pickerOpen) {
+      setPickerOpen(false)
+      return
+    }
+    if (editPlanConfirm) {
+      setEditPlanConfirm(false)
+      return
+    }
+    if (leaveMode) {
+      setLeaveMode(null)
+      return
+    }
+    const action = getLeaveAction({ mode, dirty, hasText })
+    if (action === 'close') {
       pop()
       return
     }
-    if (editing) ask('放弃更改？', '原记录将保持不变。', '放弃更改', pop)
-    else {
-      if (!(await setDraft({ ...e, tags: tags.split(/[\s,#，、]+/).filter(Boolean) }))) return
-      notify('已留作草稿')
-      pop()
-    }
+    setLeaveMode(action)
   }
-  const flip = () =>
+
+  const flip = () => {
+    if (savingRef.current) return
+    const toPrivate = !e.private
     ask(
-      e.private ? '转为普通草稿？' : '使用私密区？',
+      toPrivate ? '使用私密区？' : '转为普通草稿？',
       isNative
-        ? e.private
-          ? '保存后将在本机普通区展示。'
-          : '保存和保留草稿时将验证本人身份。私密记录只保存在这台设备，无法换机恢复。'
-        : e.private
-          ? '保存后将在普通区展示，数据将保留在本浏览器。'
-          : '这是私密交互演示，不含加密。记录仅在本次页面打开期间保留，请勿填写真实隐私。',
-      e.private ? '转为普通' : isNative ? '使用私密区' : '模拟解锁',
+        ? toPrivate
+          ? '保存和保留草稿时将验证本人身份。私密同步需单独开启。'
+          : '保存后将在本机普通区展示。'
+        : toPrivate
+          ? '网页演示不含加密，刷新后清空，请勿输入真实隐私。'
+          : '保存后将在普通区展示。',
+      toPrivate ? (isNative ? '使用私密区' : '模拟解锁') : '转为普通',
       () => {
-        patch({ private: !e.private, source: undefined })
-        join('')
-        alarm(false)
+        void (async () => {
+          if (toPrivate && !vault) {
+            const verified = await authenticate()
+            if (!verified) {
+              notify('未完成身份验证，仍保留在普通区')
+              return
+            }
+          }
+          patch({ private: toPrivate, source: undefined })
+          join('')
+          alarm(false)
+        })()
       },
     )
+  }
+
+  const title = editing ? '编辑记录' : src || chain ? '续记' : hasRestoredDraft ? '继续草稿' : '记一条'
+  const bottomLabel = saving ? '保存中…' : editing ? '保存修改' : '保存记录'
+  const showDraftButton = mode === 'draft' || (mode === 'new' && dirty)
+
   return (
     <Sheet
-      title={editing ? '编辑记录' : src || chain ? '续记' : l.draft ? '继续草稿' : '记一条'}
+      title={title}
       onClose={leave}
       right={
-        <button className="link" disabled={!e.text.trim() || !e.date} onClick={done}>
-          保存
+        <button
+          type="button"
+          className="composer-top-save"
+          disabled={!canSubmit || saving}
+          aria-busy={saving || undefined}
+          onClick={done}
+        >
+          {saving ? '保存中' : '保存'}
         </button>
       }
     >
-      <div className="stack composer" data-private-draft={e.private || undefined}>
-        <div className="between">
-          <label className="datebtn">
-            <CalendarDays size={18} />
-            {e.date === today ? '今天 · ' + today : e.date || '选择日期'}
-            <ChevronDown size={16} />
-            <input
-              type="date"
-              aria-label="发生日期"
-              value={e.date.length === 10 ? e.date : ''}
-              onChange={(ev) => patch({ date: ev.target.value })}
-            />
-          </label>
-          {editing ? (
-            <small>{vault ? '私密' : '普通'}</small>
-          ) : (
-            <button className="link" onClick={flip}>
-              {e.private ? <LockKeyhole size={17} /> : <LockKeyholeOpen size={17} />}
-              {e.private ? '私密' : '普通'}
-            </button>
-          )}
-        </div>
-        {e.date !== today && <div className="hint">将记录在 {e.date || '所选日期'}</div>}
-        {chain && (
-          <button className="pill" onClick={() => join('')}>
-            加入「{chains.find((c) => c.id === chain)?.name}」 ×
-          </button>
-        )}
-        <textarea
-          data-focus
-          placeholder="今天发生了什么？"
-          rows={5}
-          value={e.text}
-          onChange={(ev) => patch({ text: ev.target.value })}
-        />
-        <div className="between tools">
-          <button aria-pressed={!!e.important} onClick={() => patch({ important: !e.important })}>
-            <Star fill={e.important ? 'currentColor' : 'none'} />
-            重要
-          </button>
-          <button aria-pressed={extra} onClick={() => expand(!extra)}>
-            <Hash />
-            标签和对象
-          </button>
-          {!!e.private === vault && (
-            <button aria-pressed={remind} onClick={() => alarm(!remind)}>
-              <Bell />
-              提醒
-            </button>
-          )}
-        </div>
-        {extra && (
-          <>
-            <label>
-              标签
-              <input
-                value={tags}
-                placeholder="用逗号分隔"
-                onChange={(ev) => {
-                  setTags(ev.target.value)
-                  touch(true)
-                }}
-              />
-            </label>
-            <div className="fields">
-              <label>
-                对象
+      <div className="composer" ref={composerRef} data-private-draft={e.private || undefined}>
+        <div className="composer-scroll">
+          <div className="composer-meta">
+            <div className="composer-meta-left">
+              <label className="datebtn">
+                <CalendarDays size={18} />
+                {formatEntryDateLabel(e.date, today)}
+                <ChevronDown size={16} />
                 <input
-                  value={e.object}
-                  onChange={(ev) => patch({ object: ev.target.value })}
-                  placeholder="例如厨房净水器"
+                  type="date"
+                  aria-label="发生日期"
+                  value={e.date.length === 10 ? e.date : ''}
+                  onChange={(ev) => patch({ date: ev.target.value })}
                 />
               </label>
-              <label>
-                动作
-                <input
-                  value={e.action}
-                  onChange={(ev) => patch({ action: ev.target.value })}
-                  placeholder="例如换芯"
-                />
-              </label>
+              <button
+                ref={iconBtnRef}
+                type="button"
+                className="composer-icon-trigger"
+                aria-haspopup="dialog"
+                aria-expanded={pickerOpen}
+                aria-label={`选择图标，当前为${e.icon ? motifLabels[e.icon] : `自动（${motifLabels[autoPreview]}）`}`}
+                onClick={() => setPickerOpen(true)}
+              >
+                <Spot name={previewMotif} />
+                <span>{e.icon ? motifLabels[e.icon] : '自动'}</span>
+                <ChevronDown size={14} />
+              </button>
             </div>
-          </>
-        )}
-        {remind && <p className="hint">保存原文后设置提醒日期和周期。</p>}
-        {!editing && !vault && !e.private && (
-          <Row
-            icon={<Camera />}
-            onClick={() => push({ page: 'ocr' })}
-            detail={isNative ? '拍照或相册' : '样例'}
-          >
-            识别纸质笔记
-          </Row>
-        )}
-        {!editing && (dirty || l.draft) && (
+            {editing ? (
+              <span className="composer-scope-static">{vault ? '私密' : '普通'}</span>
+            ) : (
+              <button type="button" className="link composer-scope" onClick={flip}>
+                {e.private ? <LockKeyhole size={17} /> : <LockKeyholeOpen size={17} />}
+                {e.private ? '私密' : '普通'}
+              </button>
+            )}
+          </div>
+
+          {e.date !== today && <div className="hint">将记录在 {e.date || '所选日期'}</div>}
+          {chain && (
+            <button type="button" className="pill" onClick={() => join('')}>
+              加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」 ×
+            </button>
+          )}
+
+          {saveError && (
+            <div className="composer-error" role="alert">
+              <span>{saveError}</span>
+              {canSubmit && (
+                <button type="button" className="link" disabled={saving} onClick={done}>
+                  重试
+                </button>
+              )}
+            </div>
+          )}
+
+          <textarea
+            data-focus
+            placeholder="今天发生了什么？"
+            rows={5}
+            value={e.text}
+            onChange={(ev) => patch({ text: ev.target.value })}
+            onKeyDown={(ev) => {
+              if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+                ev.preventDefault()
+                done()
+              }
+            }}
+          />
+
+          <div className="between tools">
+            <button
+              type="button"
+              aria-pressed={!!e.important}
+              onClick={() => patch({ important: !e.important })}
+            >
+              <Star fill={e.important ? 'currentColor' : 'none'} />
+              重要
+            </button>
+            <button type="button" aria-pressed={extra} onClick={() => expand(!extra)}>
+              <Hash />
+              标签和对象
+            </button>
+            {!!e.private === vault && (
+              <button type="button" aria-pressed={remind} onClick={() => alarm(!remind)}>
+                <Bell />
+                提醒
+              </button>
+            )}
+          </div>
+
+          {extra && (
+            <>
+              <label>
+                标签
+                <input
+                  value={tags}
+                  placeholder="用顿号或逗号分隔"
+                  onChange={(ev) => {
+                    setTags(ev.target.value)
+                    if (saveError) setSaveError('')
+                  }}
+                />
+              </label>
+              <div className="fields">
+                <label>
+                  对象
+                  <input
+                    value={e.object}
+                    onChange={(ev) => patch({ object: ev.target.value })}
+                    placeholder="多项用顿号分隔"
+                  />
+                </label>
+                <label>
+                  动作
+                  <input
+                    value={e.action}
+                    onChange={(ev) => patch({ action: ev.target.value })}
+                    placeholder="例如换芯"
+                  />
+                </label>
+              </div>
+            </>
+          )}
+
+          {remind && !!e.private === vault && <p className="hint">先保存记录，再设置提醒</p>}
+
+          {!editing && !vault && !e.private && (
+            <Row
+              icon={<Camera />}
+              onClick={() => push({ page: 'ocr' })}
+              detail={isNative ? '拍照或相册' : '样例'}
+            >
+              识别纸质笔记
+            </Row>
+          )}
+
+          {showDraftButton && (
+            <div className="composer-draft-bar">
+              <button
+                type="button"
+                className="link"
+                disabled={saving}
+                onClick={() => {
+                  if (mode === 'draft') {
+                    setLeaveMode('confirm-delete-draft')
+                  } else {
+                    setLeaveMode('confirm-discard-attrs')
+                  }
+                }}
+              >
+                {mode === 'draft' ? '删除草稿' : '放弃更改'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="composer-footer">
           <button
-            className="link"
-            onClick={() => {
-              setDraft(undefined)
-              pop()
+            type="button"
+            className="primary composer-submit"
+            disabled={!canSubmit || saving}
+            aria-busy={saving || undefined}
+            onClick={done}
+          >
+            {bottomLabel}
+          </button>
+        </div>
+
+        {pickerOpen && (
+          <IconPickerDialog
+            selected={e.icon && isMotif(e.icon) ? e.icon : undefined}
+            autoPreview={autoPreview}
+            returnFocusRef={iconBtnRef}
+            onClose={() => setPickerOpen(false)}
+            onSelect={(motif) => {
+              patch({ icon: motif })
+              setPickerOpen(false)
+            }}
+          />
+        )}
+
+        {leaveMode && (
+          <div
+            className="composer-overlay"
+            onClick={(ev) => {
+              if (ev.target === ev.currentTarget && !saving) setLeaveMode(null)
             }}
           >
-            放弃草稿
-          </button>
+            <div
+              ref={leaveDialogRef}
+              className="composer-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                leaveMode === 'confirm-delete-draft'
+                  ? '删除草稿？'
+                  : leaveMode === 'confirm-discard-edit'
+                    ? '放弃更改？'
+                    : leaveMode === 'confirm-discard-attrs'
+                      ? '放弃这次更改？'
+                      : '留作草稿？'
+              }
+              tabIndex={-1}
+              onKeyDown={(ev) => trapDialogKeyDown(ev, leaveDialogRef.current, () => setLeaveMode(null))}
+            >
+              <div className="composer-dialog-head">
+                <h3>
+                  {leaveMode === 'confirm-delete-draft'
+                    ? '删除草稿？'
+                    : leaveMode === 'confirm-discard-edit'
+                      ? '放弃更改？'
+                      : leaveMode === 'confirm-discard-attrs'
+                        ? '放弃这次更改？'
+                        : '离开编辑器？'}
+                </h3>
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="继续编辑"
+                  disabled={saving}
+                  onClick={() => setLeaveMode(null)}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="composer-dialog-body">
+                <p>
+                  {leaveMode === 'confirm-delete-draft'
+                    ? '正文已清空，确认后将删除原草稿，无法恢复。'
+                    : leaveMode === 'confirm-discard-edit'
+                      ? '原记录将保持不变。'
+                      : leaveMode === 'confirm-discard-attrs'
+                        ? hasText
+                          ? '当前未保存的内容将被放弃，不会留作草稿。'
+                          : '正文为空，不会保存空记录或空草稿。'
+                        : '尚未保存，可留作草稿以便下次继续。'}
+                </p>
+                <div className="confirm-stack">
+                  {leaveMode === 'confirm-draft-or-discard' && (
+                    <button type="button" className="primary" disabled={saving} onClick={keepDraft}>
+                      {saving ? '保存中…' : '留作草稿'}
+                    </button>
+                  )}
+                  {leaveMode === 'confirm-delete-draft' && (
+                    <button type="button" className="soft danger" disabled={saving} onClick={deleteDraft}>
+                      {saving ? '删除中…' : '删除草稿'}
+                    </button>
+                  )}
+                  {(leaveMode === 'confirm-draft-or-discard' ||
+                    leaveMode === 'confirm-discard-edit' ||
+                    leaveMode === 'confirm-discard-attrs') && (
+                    <button
+                      type="button"
+                      className={leaveMode === 'confirm-draft-or-discard' ? 'soft danger' : 'primary'}
+                      disabled={saving}
+                      onClick={() => {
+                        setLeaveMode(null)
+                        pop()
+                      }}
+                    >
+                      放弃更改
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="soft"
+                    data-dialog-focus
+                    disabled={saving}
+                    onClick={() => setLeaveMode(null)}
+                  >
+                    继续编辑
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {editPlanConfirm && (
+          <div
+            className="composer-overlay"
+            onClick={(ev) => {
+              if (ev.target === ev.currentTarget && !saving) setEditPlanConfirm(false)
+            }}
+          >
+            <div
+              ref={planDialogRef}
+              className="composer-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label="确认修改发生日期"
+              tabIndex={-1}
+              onKeyDown={(ev) =>
+                trapDialogKeyDown(ev, planDialogRef.current, () => setEditPlanConfirm(false))
+              }
+            >
+              <div className="composer-dialog-head">
+                <h3>确认修改发生日期？</h3>
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="返回编辑"
+                  disabled={saving}
+                  onClick={() => setEditPlanConfirm(false)}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="composer-dialog-body">
+                <p>
+                  发生日期将从 <strong>{editing?.date || '未定'}</strong> 改为{' '}
+                  <strong>{e.date.trim()}</strong>。
+                </p>
+                <div className="note">
+                  <strong>关联计划</strong>
+                  <p>{linkedEditPlans.map((p) => `${p.title}（${p.due}）`).join('、')}</p>
+                  <small>保存后请前往「提醒」页核对受影响的期次、间隔与下次日期。</small>
+                </div>
+                <div className="confirm-stack">
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={saving}
+                    onClick={() => void executeSave()}
+                  >
+                    {saving ? '保存中…' : '确认保存修改'}
+                  </button>
+                  <button
+                    type="button"
+                    className="soft"
+                    data-dialog-focus
+                    disabled={saving}
+                    onClick={() => setEditPlanConfirm(false)}
+                  >
+                    返回编辑
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </Sheet>
   )
 }
+
 export function suggestion(e: Entry) {
   const m = e.text.match(/(\d+|一|两|二|三|四|五|六|七|八|九|十)\s*(天|周|个月|年)后/)
   if (!m || e.date.length !== 10 || /没|取消|不再/.test(e.text)) return
@@ -255,55 +923,306 @@ export function suggestion(e: Entry) {
   const unit = m[2] as Unit
   return { unit, n, due: add(e.date, n, unit) }
 }
-function Detail({ e, memory }: { e: Entry; memory: boolean }) {
-  const motif = memory ? 'camera' : kind(e)
-  const { chains, plans, push, save, notify, ask, clear, update, vault, pref, entries, date } = useApp()
+
+function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
+  const app = useApp()
+  const { chains, plans, push, notify, clear, update, vault, pref, entries, date } = app
+  const { save: saveEntry, authenticate } = app
+
+  const motif = resolveDetailMotif(e, memory)
   const [ignored, ignore] = useState(false)
   const [deleting, showDelete] = useState(false)
+  const [movingVisibility, setMovingVisibility] = useState(false)
+  const [planMove, setPlanMove] = useState<PlanMoveMode>('move')
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const busyRef = useRef(false)
+
   const attached = plans.filter((p) => p.source === e.id || p.completed?.includes(e.id))
+  const completedAttached = plans.filter((p) => p.completed?.includes(e.id))
   const associated = chains.filter((c) => !c.hidden && c.ids.includes(e.id))
   const parent = entries.find((a) => a.id === e.source)
+
   async function remove(cancel: boolean) {
-    const ok = await update((d) => ({
-      ...d,
-      entries: d.entries.filter((x) => x.id !== e.id),
-      chains: d.chains.map((c) => ({ ...c, ids: c.ids.filter((id) => id !== e.id) })),
-      plans: d.plans
-        .filter((p) => !cancel || !attached.includes(p))
-        .map((p) => ({
-          ...p,
-          source: p.source === e.id ? undefined : p.source,
-          completed: p.completed?.filter((id) => id !== e.id),
-        })),
-    }))
-    if (!ok) return
-    clear()
-    notify('记录已删除')
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setActionError('')
+    try {
+      const ok = await update((d) => ({
+        ...d,
+        entries: d.entries.filter((x) => x.id !== e.id),
+        chains: d.chains.map((c) => ({ ...c, ids: c.ids.filter((id) => id !== e.id) })),
+        plans: d.plans
+          .filter((p) => !cancel || !attached.some((a) => a.id === p.id))
+          .map((p) => ({
+            ...p,
+            source: p.source === e.id ? undefined : p.source,
+            completed: p.completed?.filter((id) => id !== e.id),
+          })),
+      }))
+      if (!ok) {
+        setActionError('删除未完成，请重试')
+        return
+      }
+      clear()
+      notify('记录已删除')
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? err.message : '删除未完成，请重试')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
   }
-  const erase = () => showDelete(true)
-  if (deleting)
+
+  async function moveVisibility() {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    setActionError('')
+    const toPrivate = !vault
+    try {
+      if (toPrivate) {
+        const verified = await authenticate()
+        if (!verified) {
+          setActionError('未完成身份验证，记录仍保留在普通区')
+          return
+        }
+      }
+      const mode: PlanMoveMode =
+        !toPrivate && planMove === 'move' ? 'detach' : attached.length ? planMove : 'move'
+      const ok = await saveEntry({ ...e, private: toPrivate }, undefined, mode)
+      if (!ok) {
+        setActionError(toPrivate ? '移入私密区未完成，请重试' : '转为普通未完成，请重试')
+        return
+      }
+      clear()
+      notify(
+        app.journal.session
+          ? toPrivate
+            ? '已移入私密区，普通区待同步。解锁后将同步私密记录。'
+            : '已转为普通，等待同步'
+          : toPrivate
+            ? '已移入私密区'
+            : '已转为普通',
+      )
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? err.message : '操作未完成，请重试')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const toggleFlag = async (next: Entry, okText: string) => {
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true)
+    try {
+      if (!(await saveEntry(next))) return
+      notify(okText)
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  if (deleting) {
     return (
-      <Sheet title="删除记录？" onClose={() => showDelete(false)}>
+      <Sheet
+        title="删除记录？"
+        onClose={() => {
+          if (busyRef.current) return
+          setActionError('')
+          showDelete(false)
+        }}
+      >
         <div className="stack">
-          <p>这条原文会从时间轴、事件链与回顾中移除，删除后无法撤销。</p>
+          <p>这条原文会从时间线、大事记与回顾中移除，删除后无法撤销。</p>
+          {associated.length > 0 && (
+            <p className="hint">关联事件链 · {associated.map((c) => c.name).join('、')}</p>
+          )}
           {attached.length > 0 && (
             <p className="hint">关联计划 · {attached.map((a) => a.title).join('、')}</p>
           )}
-          <button className="primary" onClick={() => remove(false)}>
-            {attached.length ? '删除记录，保留计划' : '删除记录'}
+          {completedAttached.length > 0 && (
+            <div className="note">
+              <strong>此记录关联已完成事项</strong>
+              <p>删除后不会自动补记完成记录。</p>
+            </div>
+          )}
+          {actionError && (
+            <div className="composer-error" role="alert">
+              <span>{actionError}</span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            aria-busy={busy || undefined}
+            onClick={() => void remove(false)}
+          >
+            {busy ? '处理中…' : attached.length ? '删除记录，保留独立计划' : '删除记录'}
           </button>
           {!!attached.length && (
-            <button className="danger" onClick={() => remove(true)}>
+            <button type="button" className="soft danger" disabled={busy} onClick={() => void remove(true)}>
               删除并取消关联计划
             </button>
           )}
-          <button className="soft" onClick={() => showDelete(false)}>
+          <button
+            type="button"
+            className="soft"
+            disabled={busy}
+            onClick={() => {
+              setActionError('')
+              showDelete(false)
+            }}
+          >
             返回详情
           </button>
         </div>
       </Sheet>
     )
-  const suggest = pref.ai && !ignored && !attached.length && suggestion(e)
+  }
+
+  if (movingVisibility) {
+    const toPrivate = !vault
+    return (
+      <Sheet
+        title={toPrivate ? '移入私密区？' : '转为普通？'}
+        onClose={() => {
+          if (busyRef.current) return
+          setActionError('')
+          setMovingVisibility(false)
+        }}
+      >
+        <div className="stack">
+          <p>
+            {isNative
+              ? toPrivate
+                ? '验证身份后将移入私密区，解除原有事件链并取消提醒。其他设备联网前可能仍留有副本，已发出的内容无法追回。'
+                : '这条记录将转入普通区并按账号设置同步，若已授权 AI，文字可能用于整理。原有私密关联不带出。'
+              : toPrivate
+                ? '网页演示不含加密，刷新后清空。原有事件链将解除。'
+                : '将移至普通区，原有私密关联不会带出。'}
+          </p>
+          {associated.length > 0 && (
+            <p className="hint">将解除事件链 · {associated.map((c) => c.name).join('、')}</p>
+          )}
+          {attached.length > 0 && (
+            <div className="stack">
+              <p className="hint">关联计划 · {attached.map((p) => p.title).join('、')}</p>
+              <div
+                className="plan-move-options"
+                role="radiogroup"
+                aria-label="关联计划处理方式"
+                onKeyDown={(ev) => {
+                  const order: PlanMoveMode[] = toPrivate ? ['move', 'detach', 'cancel'] : ['move', 'cancel']
+                  const idx = order.indexOf(planMove)
+                  if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') {
+                    ev.preventDefault()
+                    ev.stopPropagation()
+                    const next = order[(idx + 1) % order.length]
+                    setPlanMove(next)
+                    ev.currentTarget
+                      .querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                      [order.indexOf(next)]?.focus()
+                  } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') {
+                    ev.preventDefault()
+                    ev.stopPropagation()
+                    const next = order[(idx - 1 + order.length) % order.length]
+                    setPlanMove(next)
+                    ev.currentTarget
+                      .querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                      [order.indexOf(next)]?.focus()
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={planMove === 'move'}
+                  className="plan-move-option"
+                  disabled={busy}
+                  onClick={() => setPlanMove('move')}
+                >
+                  <span className="plan-move-radio" aria-hidden />
+                  <span className="plan-move-copy">
+                    <strong>{toPrivate ? '一并移入私密区' : '保留私密计划'}</strong>
+                    <small>
+                      {toPrivate
+                        ? '关联计划随记录移入私密区，取消系统通知。'
+                        : '解除关联，计划和历史仍保留在私密区。'}
+                    </small>
+                  </span>
+                </button>
+                {toPrivate && (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={planMove === 'detach'}
+                    className="plan-move-option"
+                    disabled={busy}
+                    onClick={() => setPlanMove('detach')}
+                  >
+                    <span className="plan-move-radio" aria-hidden />
+                    <span className="plan-move-copy">
+                      <strong>保留原区计划并解除关联</strong>
+                      <small>计划留在{vault ? '私密区' : '普通区'}继续运行，仅断开与本条记录的引用。</small>
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={planMove === 'cancel'}
+                  className="plan-move-option"
+                  disabled={busy}
+                  onClick={() => setPlanMove('cancel')}
+                >
+                  <span className="plan-move-radio" aria-hidden />
+                  <span className="plan-move-copy">
+                    <strong className="danger">取消关联计划</strong>
+                    <small>移动本条记录，并取消上述关联计划。</small>
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+          {actionError && (
+            <div className="composer-error" role="alert">
+              <span>{actionError}</span>
+            </div>
+          )}
+          <div className="confirm-stack">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              aria-busy={busy || undefined}
+              onClick={() => void moveVisibility()}
+            >
+              {busy ? '处理中…' : toPrivate ? '移入私密区' : '转为普通'}
+            </button>
+            <button
+              type="button"
+              className="soft"
+              disabled={busy}
+              onClick={() => {
+                setActionError('')
+                setMovingVisibility(false)
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      </Sheet>
+    )
+  }
+
+  const suggest = pref.ai && !ignored && !e.ignored && !attached.length && suggestion(e)
   return (
     <Sheet
       detail
@@ -335,12 +1254,36 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
               className="icon"
               aria-label="标记重要"
               aria-pressed={!!e.important}
-              onClick={() => save({ ...e, important: !e.important })}
+              disabled={busy}
+              onClick={() =>
+                void toggleFlag(
+                  { ...e, important: !e.important },
+                  e.important ? '已取消重要标记' : '已标记为重要',
+                )
+              }
             >
               <Star size={21} color="var(--gold)" fill={e.important ? 'var(--gold)' : 'none'} />
             </button>
           </div>
           <p className="original">{e.text}</p>
+          {!e.private && app.journal.session && (
+            <small>
+              {app.journal.meta?.conflicts.some((r) => r.id === e.id)
+                ? '有冲突'
+                : app.network.error
+                  ? '同步失败'
+                  : app.journal.meta?.dirty
+                    ? '待同步'
+                    : '已同步'}
+            </small>
+          )}
+          {!e.private && app.journal.session && <History key={e.id} entry={e} />}
+          {!e.private &&
+            !e.ignored &&
+            [...(app.journal.providers?.results || []), ...(app.journal.meta?.results || [])]
+              .filter((x) => x.id === e.id)
+              .slice(0, 1)
+              .map((item) => <Suggestion key={item.id} item={item} />)}
           <div className="tags">
             <small>{[e.object, e.action, ...(memory ? e.tags : [])].filter(Boolean).join(' · ')}</small>
           </div>
@@ -356,12 +1299,22 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
           </div>
           {suggest && (
             <div className="note">
-              <strong>AI 整理 · 提醒建议</strong>
+              <strong>{isNative ? '本机整理' : '演示'} · 提醒建议</strong>
               <p>
                 {suggest.n} {suggest.unit}后 · {suggest.due}
               </p>
               <div className="between">
-                <button className="link" onClick={() => ignore(true)}>
+                <button
+                  className="link"
+                  onClick={() =>
+                    void update((d) => ({
+                      ...d,
+                      entries: d.entries.map((a) => (a.id === e.id ? { ...a, ignored: true } : a)),
+                    })).then((ok) => {
+                      if (ok) ignore(true)
+                    })
+                  }
+                >
                   忽略
                 </button>
                 <button className="link" onClick={() => push({ page: 'rule', source: e.id })}>
@@ -393,7 +1346,7 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
               <Row
                 key={p.id}
                 onClick={(event) => push({ page: 'plan', id: p.id, origin: event.currentTarget })}
-                detail="计划"
+                detail="提醒"
               >
                 {p.title}
               </Row>
@@ -403,37 +1356,33 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
             </Row>
             <Row
               icon={e.hidden ? <Eye /> : <EyeOff />}
-              onClick={async () => {
-                if (!(await save({ ...e, hidden: !e.hidden }))) return
-                notify(e.hidden ? '已恢复回顾' : '不再回顾，原文和提醒仍保留')
-              }}
+              onClick={() =>
+                void toggleFlag(
+                  { ...e, hidden: !e.hidden },
+                  e.hidden ? '已恢复回顾' : '不再回顾，原文和提醒仍保留',
+                )
+              }
             >
               {e.hidden ? '恢复回顾' : '不再回顾这条'}
             </Row>
             <Row
               icon={<LockKeyhole />}
-              onClick={() =>
-                ask(
-                  vault ? '转为普通？' : '移入私密区？',
-                  isNative
-                    ? vault
-                      ? '这条记录及其计划将转入普通区，原有私密关联不会带出。'
-                      : '验证身份后，记录和关联计划移入本机私密区，解除原有事件链，取消系统通知。'
-                    : vault
-                      ? '这条记录将保存在浏览器普通区，原有私密关联不会带出。'
-                      : '私密演示区仅保存在内存中，刷新即清空。关联计划一同移动，原有事件链将解除。',
-                  vault ? '转为普通' : '移入私密区',
-                  async () => {
-                    if (!(await save({ ...e, private: !vault }))) return
-                    clear()
-                    notify(vault ? '已转为普通' : '已移入私密区')
-                  },
-                )
-              }
+              onClick={() => {
+                setPlanMove('move')
+                setActionError('')
+                setMovingVisibility(true)
+              }}
             >
               {vault ? '转为普通' : '移入私密区'}
             </Row>
-            <Row danger icon={<Trash2 />} onClick={erase}>
+            <Row
+              danger
+              icon={<Trash2 />}
+              onClick={() => {
+                setActionError('')
+                showDelete(true)
+              }}
+            >
               删除记录
             </Row>
           </div>
@@ -442,15 +1391,18 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
     </Sheet>
   )
 }
+
 export function EntryLayers({ layer: l }: { layer: Layer }) {
-  const { entries, save, pop, notify } = useApp()
+  const app = useApp()
+  const { entries, pop, notify } = app
+  const { save: saveEntry } = app
   if (l.page === 'ocr')
     return (
       <Sheet title="校对纸质笔记">
         <Ocr
           entries={entries}
           onSave={async (e) => {
-            if (!(await save(e))) throw new Error('保存未完成，请重试')
+            if (!(await saveEntry(e))) throw new Error('保存未完成，请重试')
             notify('已保存这条')
           }}
           onClose={pop}
@@ -460,7 +1412,7 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
   if (l.page === 'write') return <Write l={l} />
   const e = entries.find((a) => a.id === l.id)
   return e ? (
-    <Detail e={e} memory={!!l.origin?.matches('.peach')} />
+    <Detail e={e as ComposerEntry} memory={!!l.origin?.matches('.peach')} />
   ) : (
     <Sheet title="记录详情">内容已更新</Sheet>
   )

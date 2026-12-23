@@ -1,7 +1,9 @@
-import { add } from './model'
+import { digestRows, reviewable } from './reviewRules'
+import { add, zonedTime } from './model'
 import type { Data, Entry, Plan } from './types'
 
-type ReminderPrefs = {
+export type ReminderPrefs = {
+  timeZone?: string
   due: boolean
   memory: boolean
   month: boolean
@@ -25,37 +27,55 @@ function isDay(date: string): boolean {
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === date
 }
 
-function localTime(day: string, clock: string): number {
+function localTime(day: string, clock: string, zone?: string): number {
   if (!isDay(day) || !clockPattern.test(clock)) return NaN
+  if (zone) {
+    const wanted = Date.parse(day + 'T' + clock + ':00Z')
+    let at = wanted
+    for (let i = 0; i < 3; i++) {
+      const delta = wanted - Date.parse(zonedTime(new Date(at), zone) + ':00Z')
+      if (!delta) return at
+      at += delta
+    }
+    return NaN
+  }
   const result = new Date(`${day}T${clock}:00`)
   return localDay(result) === day ? +result : NaN
 }
 
-function planTime(plan: Plan, delivery: string): number {
+export function planTime(plan: Plan, delivery: string, timeZone?: string): number {
   if (!isDay(plan.due)) return NaN
   if (plan.snooze) {
     // 旧版「1 小时后」只存月日，无法区分今年的新提醒与上一年的过期提醒。
-    const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/.exec(plan.snooze)
+    const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/.exec(
+      plan.snooze,
+    )
     if (!match || !isDay(match[1]) || !clockPattern.test(match[2])) return NaN
     const [, day, clock, seconds = ':00', zone = ''] = match
     const time = new Date(`${day}T${clock}${seconds}${zone}`)
-    return zone || localDay(time) === day ? +time : NaN
+    return zone ? +time : localTime(day, clock, timeZone) + (seconds ? Number(seconds.slice(1)) * 1000 : 0)
   }
   const advance = plan.advance ?? 0
   if (!Number.isInteger(advance) || advance < 0 || advance > 365) return NaN
-  return localTime(add(plan.due, -advance), plan.clock || delivery)
+  return localTime(add(plan.due, -advance), plan.clock || delivery, timeZone)
 }
 
-function nextAnniversary(date: string, currentYear: number, after: number, clock: string): string | undefined {
+function nextAnniversary(
+  date: string,
+  currentYear: number,
+  after: number,
+  clock: string,
+  zone?: string,
+): string | undefined {
   const recordedYear = Number(date.slice(0, 4))
   for (let year = Math.max(currentYear, recordedYear + 1); year <= Math.min(9999, currentYear + 8); year++) {
     // 2 月 29 日只能在实际存在的同日出现，跨世纪时可能相隔八年。
     const day = String(year).padStart(4, '0') + date.slice(4)
-    if (localTime(day, clock) > after) return day
+    if (localTime(day, clock, zone) > after) return day
   }
 }
 
-export function reminders(data: Data, pref: ReminderPrefs, now: Date): { id: string; at: number }[] {
+export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route: string; at: number }[] {
   const after = +now
   if (!Number.isFinite(after)) return []
 
@@ -64,35 +84,47 @@ export function reminders(data: Data, pref: ReminderPrefs, now: Date): { id: str
     const privateEntries = new Set(data.entries.filter((entry) => entry.private).map((entry) => entry.id))
     for (const plan of data.plans) {
       if (plan.done || plan.private || (plan.source && privateEntries.has(plan.source))) continue
-      const at = planTime(plan, pref.delivery)
+      const at = planTime(plan, pref.delivery, pref.timeZone)
       if (at > after) due.set(plan.id, at)
     }
   }
-  const earliest = (a: number, b: number) => a - b
-  const selected = [...due.values()].sort(earliest).slice(0, reminderLimit)
+  const earliest = (a: { at: number }, b: { at: number }) => a.at - b.at
+  const selected = [...due]
+    .map(([id, at]) => ({ route: 'plan/' + id, at }))
+    .sort(earliest)
+    .slice(0, reminderLimit)
 
-  if (selected.length < reminderLimit && clockPattern.test(pref.delivery) && (pref.memory || pref.month || pref.year)) {
-    const today = localDay(now)
-    const entries = data.entries.filter((entry) =>
-      !entry.hidden && !entry.pending && !entry.private && isDay(entry.date) &&
-      (entry.date < today || (entry.date === today && !(localTime(entry.date, entry.time) > after))),
+  if (
+    selected.length < reminderLimit &&
+    clockPattern.test(pref.delivery) &&
+    (pref.memory || pref.month || pref.year)
+  ) {
+    const today = zonedTime(now, pref.timeZone).slice(0, 10)
+    const entries = data.entries.filter(
+      (entry) =>
+        reviewable(entry, today, false) &&
+        (entry.date < today ||
+          (entry.date === today && !(localTime(entry.date, entry.time, pref.timeZone) > after))),
     )
     const reviewDays = new Set<string>()
     if (pref.memory) {
       for (const entry of entries) {
-        const day = nextAnniversary(entry.date, now.getFullYear(), after, pref.delivery)
+        if (!isDay(entry.date)) continue
+        const day = nextAnniversary(
+          entry.date,
+          Number(today.slice(0, 4)),
+          after,
+          pref.delivery,
+          pref.timeZone,
+        )
         if (day) reviewDays.add(day)
       }
     }
 
     if (pref.month || pref.year) {
-      const omitted = new Set(pref.omitted)
-      entries.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
-      // 现有偏好以「期间-记录 ID」保存选择反转，可移除默认节点或补选其他节点。
       const addDigest = (period: string, day: string) => {
-        if (!(localTime(day, pref.delivery) > after)) return
-        const records = entries.filter((entry) => entry.date.startsWith(period + '-'))
-        if (records.some((entry, index) => (index === 0 || !!entry.important) !== omitted.has(`${period}-${entry.id}`))) {
+        if (!(localTime(day, pref.delivery, pref.timeZone) > after)) return
+        if (digestRows(entries, period, today, pref.omitted, false).some((r) => r.selected)) {
           reviewDays.add(day)
         }
       }
@@ -108,38 +140,70 @@ export function reminders(data: Data, pref: ReminderPrefs, now: Date): { id: str
       }
     }
 
-    const review = [...reviewDays].map((day) => localTime(day, pref.delivery)).sort(earliest)
+    const review = [...reviewDays]
+      .map((day) => ({ route: 'review/' + day, at: localTime(day, pref.delivery, pref.timeZone) }))
+      .sort(earliest)
     selected.push(...review.slice(0, reminderLimit - selected.length))
   }
 
-  // 原生每次全量替换，标识只需在本批内唯一，无需传入任何记录标识或文字。
-  return selected.sort(earliest).map((at, index) => ({ id: (index + 1).toString(36), at }))
+  return selected.sort(earliest)
+}
+
+// Version-one entries lack a stable notification id. Keep the lightweight
+// scheduling view for the existing business-rule tests.
+export function reminders(data: Data, pref: ReminderPrefs, now: Date) {
+  return candidates(data, pref, now).map(({ at }, i) => ({ id: (i + 1).toString(36), at }))
 }
 
 const purifier = /净水器|滤[芯心]/
 const housing = /房子|看房|买房|新房|住房|新家|搬家|搬进|入住|装修|安家|签约/
 const family = /(?:^|[，。！？；\s]|带|陪|和|跟|我的|我们的)女儿/
 const prospective = /打算|计划(?:要|去|下|换|搬|签)|可能|或许|准备(?:去|要|签|买|搬|装|换)|拟于/
-const negated = /(?:没(?:有|能)?|尚?未|不(?:会|想|再)?)(?:去|给|签|买|看房|搬|装|修|换|完成|确定)|不是|还没|取消(?:了)?(?:签约|看房|搬家|安装|换芯)/
-const anotherOwner = /(?:爸妈|父母|妈妈|爸爸|家人|朋友|同事|邻居|房东|亲戚|别人|对方|他|她)(?:的|家|在|买|租|那套)|(?:帮|替)[^，。！？；\n]{0,12}(?:修|换|装|买|搬|租)|(?:给|为)(?:朋友|同事|邻居|爸妈|父母|小\p{Script=Han}|老\p{Script=Han})|(?:小\p{Script=Han}|老\p{Script=Han})的(?:厨房)?(?:净水器|房子)/u
-const genericObjects = new Set(['净水器', '厨房净水器', '滤芯', '房子', '那套房子', '家', '新家', '新房', '自行车', '咖啡馆', '跑步', '慢跑'])
+const negated =
+  /(?:没(?:有|能)?|尚?未|不(?:会|想|再)?)(?:去|给|签|买|看房|搬|装|修|换|完成|确定)|不是|还没|取消(?:了)?(?:签约|看房|搬家|安装|换芯)/
+const anotherOwner =
+  /(?:爸妈|父母|妈妈|爸爸|家人|朋友|同事|邻居|房东|亲戚|别人|对方|他|她)(?:的|家|在|买|租|那套)|(?:帮|替)[^，。！？；\n]{0,12}(?:修|换|装|买|搬|租)|(?:给|为)(?:朋友|同事|邻居|爸妈|父母|小\p{Script=Han}|老\p{Script=Han})|(?:小\p{Script=Han}|老\p{Script=Han})的(?:厨房)?(?:净水器|房子)/u
+const genericObjects = new Set([
+  '净水器',
+  '厨房净水器',
+  '滤芯',
+  '房子',
+  '那套房子',
+  '家',
+  '新家',
+  '新房',
+  '自行车',
+  '咖啡馆',
+  '跑步',
+  '慢跑',
+])
 
 function canAssociate(text: string): boolean {
   const withoutOwnHome = text.replace(/(?:我家|我们家|咱家|自家|新家)的/g, '')
-  return !prospective.test(text) && !negated.test(text) && !anotherOwner.test(text) &&
+  return (
+    !prospective.test(text) &&
+    !negated.test(text) &&
+    !anotherOwner.test(text) &&
     !/家的(?:厨房)?(?:净水器|房子)/.test(withoutOwnHome)
+  )
 }
 
 function statedGroups(text: string): string[] | undefined {
   const subjects = new Map<string, string[]>()
-  const parts = text.split(/[，。！？；、,.!?;\n]|去看(?:了)?|看了|签下(?:了)?|签了|买下(?:了)?|搬进(?:了)?|搬到(?:了)?|入住(?:了)?|今天|昨天|刚刚|(?:走|来到|到了|在)/)
+  const parts = text.split(
+    /[，。！？；、,.!?;\n]|去看(?:了)?|看了|签下(?:了)?|签了|买下(?:了)?|搬进(?:了)?|搬到(?:了)?|入住(?:了)?|今天|昨天|刚刚|(?:走|来到|到了|在)/,
+  )
   for (const part of parts) {
     const phrase = part.trim()
-    const place = /^(?:(?:给|为|又|已经|终于|我们?的|自家)\s*)*([\p{Script=Han}A-Za-z\d]{1,12}?(?:大道|路|街|巷|弄|小区)(?:\d+号)?)/u.exec(phrase)
+    const place =
+      /^(?:(?:给|为|又|已经|终于|我们?的|自家)\s*)*([\p{Script=Han}A-Za-z\d]{1,12}?(?:大道|路|街|巷|弄|小区)(?:\d+号)?)/u.exec(
+        phrase,
+      )
     if (!place) continue
     const subject = phrase.slice(place[0].length).replace(/^(?:那套|这套|的)/, '')
     const home = place[1] + '的家'
-    const homeDevice = /^(?:新家|新房|房子|家)的?(厨房)?(装好了|装了|安装好了|安装了)?(厨房净水器|净水器)/.exec(subject)
+    const homeDevice =
+      /^(?:新家|新房|房子|家)的?(厨房)?(装好了|装了|安装好了|安装了)?(厨房净水器|净水器)/.exec(subject)
     const device = /^(厨房净水器|净水器)/.exec(subject)
     if (homeDevice || device) {
       const name = homeDevice ? (homeDevice[1] ? '厨房净水器' : homeDevice[3]) : device?.[1]
@@ -172,8 +236,16 @@ export function inferFields(text: string, items: Entry[]): { object: string; tag
 
   const matches = items.filter((item) => {
     const object = item.object.trim()
-    return !item.private && !item.hidden && !item.pending && canAssociate(item.text) &&
-      object && !genericObjects.has(object) && (object !== '女儿' || family.test(text)) && text.includes(object)
+    return (
+      !item.private &&
+      !item.hidden &&
+      !item.pending &&
+      canAssociate(item.text) &&
+      object &&
+      !genericObjects.has(object) &&
+      (object !== '女儿' || family.test(text)) &&
+      text.includes(object)
+    )
   })
   const objects = new Set(matches.map((item) => item.object.trim()))
   const object = objects.size === 1 ? [...objects][0] : objects.size === 0 && family.test(text) ? '女儿' : ''
@@ -213,20 +285,33 @@ export function organize(data: Data, entry: Entry): Data {
     const name = chainName(group)
     const index = chains.findIndex((chain) => chain.id === id)
     const chain = chains[index]
-    const otherChain = chains.some((candidate) =>
-      !!candidate.private === isPrivate && candidate.id !== id &&
-      (!candidate.id.startsWith(offlineChainPrefix) || candidate.hidden) &&
-      (candidate.name === group || candidate.name === name ||
-        (candidate.ids.length > 0 && candidate.ids.every((member) => evidence.get(member)?.includes(group)))),
+    const otherChain = chains.some(
+      (candidate) =>
+        !!candidate.private === isPrivate &&
+        candidate.id !== id &&
+        (!candidate.id.startsWith(offlineChainPrefix) || candidate.hidden) &&
+        (candidate.name === group ||
+          candidate.name === name ||
+          (candidate.ids.length > 0 &&
+            candidate.ids.every((member) => evidence.get(member)?.includes(group)))),
     )
     if (otherChain) continue
     if (chain) {
-      if (chain.hidden || !!chain.private !== isPrivate || chain.ids.includes(saved.id) || !chain.ids.length ||
-        chain.ids.some((member) => !evidence.get(member)?.includes(group))) continue
+      if (
+        chain.frozen ||
+        chain.manual ||
+        chain.hidden ||
+        !!chain.private !== isPrivate ||
+        chain.ids.includes(saved.id) ||
+        !chain.ids.length ||
+        chain.ids.some((member) => !evidence.get(member)?.includes(group))
+      )
+        continue
       chains[index] = { ...chain, ids: [...chain.ids, saved.id] }
     } else {
-      const peer = related.find((candidate) =>
-        candidate.id !== saved.id && !candidate.hidden && evidence.get(candidate.id)?.includes(group),
+      const peer = related.find(
+        (candidate) =>
+          candidate.id !== saved.id && !candidate.hidden && evidence.get(candidate.id)?.includes(group),
       )
       if (!peer) continue
       chains.push({ id, name, ids: [peer.id, saved.id], private: isPrivate })

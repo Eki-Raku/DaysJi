@@ -1,12 +1,15 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react'
-import { isDetail, canMove, returnFromSheet } from './motion'
+import { isDetail, canMove, returnFromSheet, bridgesSheets } from './motion'
 import type { Entry, Data, Plan } from './types'
-import { today, uid } from './model'
+import { destination } from './reminderTargets'
+import { today, uid, nextDue, refreshToday, zonedTime } from './model'
 import { useJournal, type loadJournal } from './journal'
-import { isNative } from './native'
+import { isNative, native } from './native'
+import { useNetwork } from './network'
+import { derivedChains, evidenceFor, revise } from './insights'
 import { organize } from './offlineRules'
 
-export const tabs = ['今天', '时间轴', '脉络', '到期'] as const
+export const tabs = ['今天', '时间线', '大事记', '提醒'] as const
 export type Tab = (typeof tabs)[number]
 export type Layer = {
   page:
@@ -19,6 +22,16 @@ export type Layer = {
     | 'snooze'
     | 'complete'
     | 'profile'
+    | 'about'
+    | 'account'
+    | 'cloud'
+    | 'recovery'
+    | 'appearance'
+    | 'notifications'
+    | 'providers'
+    | 'syncSettings'
+    | 'objects'
+    | 'export'
     | 'search'
     | 'vault'
     | 'ocr'
@@ -45,9 +58,19 @@ export const nice = (date: string) =>
     ? date.slice(0, 4) + '年' + +date.slice(5, 7) + '月' + +date.slice(8, 10) + '日'
     : date || '日期未定'
 export const dayName = (date: string) => (date === today ? '今天' : nice(date))
-export const timeNow = () => new Date().toTimeString().slice(0, 5)
-export function createEntry(date = today, priv = false): Entry {
-  return { id: uid(), text: '', tags: [], object: '', action: '', date, time: timeNow(), private: priv }
+export const timeNow = (zone?: string) => zonedTime(new Date(), zone).slice(11, 16)
+export function createEntry(date = today, priv = false, zone?: string): Entry {
+  return {
+    id: uid(),
+    writtenAt: new Date().toISOString(),
+    text: '',
+    tags: [],
+    object: '',
+    action: '',
+    date,
+    time: timeNow(zone),
+    private: priv,
+  }
 }
 function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [vault, setVault] = useState(false)
@@ -65,7 +88,8 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   }
   const pop = () => {
     const top = layers.at(-1)
-    if (top && isDetail(top) && !vault && canMove()) {
+    const keepSheet = bridgesSheets(layers.at(-2), top) && !journal.isUnlocked()
+    if (top && (isDetail(top) || keepSheet) && !vault && canMove()) {
       setLeaving(top)
     } else {
       setLeaving(undefined)
@@ -83,7 +107,23 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   }
   const notify = (text: string, entry?: string) => setToast({ text, entry })
   const journal = useJournal(start, notify)
-  const { data, pref, update, field, enabled, schedule } = journal
+  const network = useNetwork(journal)
+  const previousOwner = useRef(journal.session?.userId)
+  useEffect(() => {
+    if (previousOwner.current !== journal.session?.userId) {
+      previousOwner.current = journal.session?.userId
+      clear()
+      setVault(false)
+      setLeaving(undefined)
+      setTimelineDate('')
+      setTab('今天')
+      setDate(today)
+    }
+  }, [journal.session?.userId])
+  const { data, pref, field, enabled, schedule } = journal
+  const evidence = evidenceFor(journal)
+  const update = (transform: (d: Data) => Data) =>
+    journal.change((s) => ({ ...s, data: revise(s, transform) }))
   const draft = journal.drafts.find((e) => !!e.private === vault)
   const setDraft = (entry?: Entry) => journal.setDraft(entry, entry ? !!entry.private : vault)
   const ask = (title: string, text: string, ok: string, run: () => void) =>
@@ -103,10 +143,52 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     setToast(undefined)
     setTab(to)
   }
+  useEffect(() => {
+    function refresh() {
+      const previous = refreshToday(pref.timeZone)
+      if (previous !== today) {
+        setDate((current) => (current === previous ? today : current))
+        void journal.schedule()
+      }
+    }
+    refresh()
+    const ticker = setInterval(refresh, 15000)
+    window.addEventListener('daysji-resume', refresh)
+    return () => {
+      clearInterval(ticker)
+      window.removeEventListener('daysji-resume', refresh)
+    }
+  }, [pref.timeZone])
+  useEffect(() => {
+    if (!isNative) return
+    async function follow() {
+      const { id } = await native('notificationTarget')
+      if (!id) return
+      const state = journal.get()
+      const target = await destination(state, id)
+      if (state !== journal.get() || !target) {
+        notify('内容已更新')
+        return
+      }
+      journal.lock()
+      setVault(false)
+      setLeaving(undefined)
+      setTab(target.page === 'plan' ? '提醒' : target.page === 'digest' ? '大事记' : '时间线')
+      setLayers([target])
+    }
+    const consume = () => void follow().catch(() => notify('内容已更新'))
+    consume()
+    window.addEventListener('daysji-notification', consume)
+    window.addEventListener('daysji-resume', consume)
+    return () => {
+      window.removeEventListener('daysji-notification', consume)
+      window.removeEventListener('daysji-resume', consume)
+    }
+  }, [])
   const entries = data.entries.filter((e) => !!e.private === vault).sort(compare)
   const plans = data.plans.filter((p) => !!p.private === vault).sort((a, b) => a.due.localeCompare(b.due))
-  const chains = data.chains.filter((c) => !!c.private === vault)
-  const save = (entry: Entry, chainId?: string) => {
+  const chains = [...data.chains, ...derivedChains(journal, evidence)].filter((c) => !!c.private === vault)
+  const save = (entry: Entry, chainId?: string, transfer: 'move' | 'detach' | 'cancel' = 'move') => {
     return journal.change((s) => {
       const d = s.data
       const old = d.entries.find((e) => e.id === entry.id)
@@ -115,7 +197,16 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
         (c) => !!c.private === !!entry.private && !c.hidden && c.ids.includes(entry.source || ''),
       )
       const target = chainId ?? (!old && related?.id)
-      const next = { ...entry, source: moved ? undefined : entry.source }
+      const next = {
+        ...entry,
+        id: moved ? uid() : entry.id,
+        source: moved ? undefined : entry.source,
+        periods: moved ? undefined : entry.periods,
+        pending:
+          (entry.date > today && entry.date.length === 10) ||
+          /打算|可能|没签|尚未|还没|取消了|未完成|计划下/.test(entry.text) ||
+          entry.pending,
+      }
       const changed: Data = {
         entries: [
           next,
@@ -129,18 +220,47 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
             return { ...c, ids: [...c.ids, entry.id] }
           return c
         }),
-        plans: moved
-          ? d.plans.map((p) =>
-              p.source === entry.id
-                ? { ...p, private: entry.private, completed: [] }
-                : p.completed?.includes(entry.id)
-                  ? { ...p, completed: p.completed.filter((id) => id !== entry.id) }
-                  : p,
-            )
-          : d.plans,
+        plans: d.plans.flatMap((p) => {
+          const attached = p.source === entry.id
+          const completed = p.completed?.includes(entry.id)
+          if (moved && (attached || completed)) {
+            if (transfer === 'cancel') return []
+            if (transfer === 'move' && next.private)
+              return [
+                {
+                  ...p,
+                  id: uid(),
+                  private: true,
+                  source: attached ? next.id : undefined,
+                  completed: completed ? [next.id] : [],
+                },
+              ]
+            return [
+              {
+                ...p,
+                source: attached ? undefined : p.source,
+                completed: p.completed?.filter((id) => id !== entry.id),
+              },
+            ]
+          }
+          if (completed && old && old.date !== next.date && p.mode === '滚动') {
+            if (next.pending || next.date.length !== 10) throw Error('完成记录需要确定的实际日期')
+            const latest = d.entries
+              .filter((e) => p.completed?.includes(e.id))
+              .map((e) => (e.id === next.id ? next.date : e.date))
+              .sort()
+              .at(-1)!
+            return [{ ...p, due: nextDue(p, latest), snooze: undefined }]
+          }
+          return [p]
+        }),
       }
       return {
         ...s,
+        releaseCopies:
+          moved && old.private && s.session
+            ? [...(s.releaseCopies || []), { id: next.id, original: old }]
+            : s.releaseCopies,
         drafts: s.drafts.filter((e) => e.id !== entry.id),
         data: isNative && !old && (entry.private || s.pref.ai) ? organize(changed, next) : changed,
       }
@@ -162,11 +282,20 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   useEffect(() => {
     document.title = '大世记 · ' + tab
   }, [tab])
+  useEffect(() => {
+    // Cross-scope edits must not implicitly grant a later visit to the private area.
+    if (isNative && !vault && !layers.length && journal.isUnlocked()) journal.lock()
+  }, [vault, layers])
   const cover = useRef<HTMLElement>(null)
   useEffect(() => {
     const hide = () => {
       if (cover.current) cover.current.hidden = false
-      if (vault || layers.some((l) => l.page === 'ocr') || document.querySelector('[data-private-draft]')) {
+      if (
+        vault ||
+        journal.isUnlocked() ||
+        layers.some((l) => ['recovery', 'ocr', 'providers', 'account', 'export'].includes(l.page)) ||
+        document.querySelector('[data-private-draft]')
+      ) {
         void zone(false)
       }
     }
@@ -202,6 +331,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     setToast,
     ask,
     entries,
+    evidence,
     plans,
     chains,
     update,
@@ -216,6 +346,9 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     reset,
     cover,
     draft,
+    journal,
+    network,
+    authenticate: journal.unlock,
     setDraft,
     timelineDate,
     setTimelineDate,

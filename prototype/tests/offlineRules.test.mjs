@@ -6,8 +6,8 @@ import test from 'node:test'
 const rulesUrl = new URL('../src/offlineRules.ts', import.meta.url)
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (context.parentURL === rulesUrl.href && specifier === './model') {
-      return nextResolve('./model.ts', context)
+    if (['./reviewRules', './planRules', './model'].includes(specifier)) {
+      return nextResolve(specifier + '.ts', context)
     }
     return nextResolve(specifier, context)
   },
@@ -23,7 +23,18 @@ const schedule = (data, pref, now) => reminders({ ...empty, ...data }, { ...off,
 const times = (items) => items.map(({ at }) => at)
 
 function plan(id, due, extra = {}) {
-  return { id, due, title: '不出现在桥中的标题', mode: '一次', n: 1, unit: '天', anchor: due, object: '', action: '', ...extra }
+  return {
+    id,
+    due,
+    title: '不出现在桥中的标题',
+    mode: '一次',
+    n: 1,
+    unit: '天',
+    anchor: due,
+    object: '',
+    action: '',
+    ...extra,
+  }
 }
 
 function entry(id, date, text = '', extra = {}) {
@@ -45,14 +56,24 @@ test('计划按当地日历提前，以计划时钟或偏好时间投递，每�
     plan('invalid-advance', '2026-03-10', { advance: -1 }),
     plan('invalid-time', '2026-03-10', { clock: '24:00' }),
   ]
-  const entries = [entry('vault', '2024-03-01', '', { private: true }), entry('hidden', '2024-03-01', '', { hidden: true })]
+  const entries = [
+    entry('vault', '2024-03-01', '', { private: true }),
+    entry('hidden', '2024-03-01', '', { hidden: true }),
+  ]
   const now = local('2026-03-07')
   const before = structuredClone({ plans, entries })
   const result = schedule({ plans, entries }, { due: true }, now)
   assert.deepEqual(times(result), [
-    +local('2026-03-08', '08:30'), +local('2026-03-09'), +local('2026-03-10'), +local('2026-03-11'),
+    +local('2026-03-08', '08:30'),
+    +local('2026-03-09'),
+    +local('2026-03-10'),
+    +local('2026-03-11'),
   ])
-  assert.ok(result.every((item) => JSON.stringify(Object.keys(item)) === '["id","at"]' && /^[a-z0-9]+$/.test(item.id)))
+  assert.ok(
+    result.every(
+      (item) => JSON.stringify(Object.keys(item)) === '["id","at"]' && /^[a-z0-9]+$/.test(item.id),
+    ),
+  )
   assert.deepEqual({ plans, entries }, before)
   assert.deepEqual(schedule({ plans, entries }, {}, now), [])
 })
@@ -68,31 +89,45 @@ test('稍后提醒覆盖提前量和时钟，支持完整当地时间与绝对�
     plan('yearless', '2027-01-03', { snooze: '12/31 10:00' }),
     plan('impossible', '2027-01-03', { snooze: '2027-02-29 10:00' }),
   ]
-  assert.deepEqual(times(schedule({ plans }, { due: true }, local('2026-12-31'))), [
-    +local('2027-01-01'), +new Date(plans[1].snooze), +new Date(plans[2].snooze),
-  ].sort((a, b) => a - b))
+  assert.deepEqual(
+    times(schedule({ plans }, { due: true }, local('2026-12-31'))),
+    [+local('2027-01-01'), +new Date(plans[1].snooze), +new Date(plans[2].snooze)].sort((a, b) => a - b),
+  )
 })
 
 test('往年今日按公历同月日，只保留每个日期最近的未来提醒', () => {
   const entries = [
-    entry('leap', '2096-02-29'), entry('leap-again', '2092-02-29'),
+    entry('leap', '2096-02-29'),
+    entry('leap-again', '2092-02-29'),
     entry('today', '2100-02-28', '', { time: '07:00' }),
     entry('later-today', '2100-02-28', '', { time: '10:00' }),
-    entry('tomorrow', '2100-03-01'), entry('hidden', '2099-03-01', '', { hidden: true }),
-    entry('private', '2099-03-02', '', { private: true }), entry('invalid', '2099-02-29'),
-    entry('pending', '2099-03-03', '', { pending: true }), entry('month-only', '2099-02'),
+    entry('tomorrow', '2100-03-01'),
+    entry('hidden', '2099-03-01', '', { hidden: true }),
+    entry('private', '2099-03-02', '', { private: true }),
+    entry('invalid', '2099-02-29'),
+    entry('pending', '2099-03-03', '', { pending: true }),
+    entry('month-only', '2099-02'),
   ]
   const now = local('2100-02-28')
   assert.deepEqual(times(schedule({ entries }, { memory: true }, now)), [
-    +local('2101-02-28'), +local('2104-02-29'),
+    +local('2101-02-28'),
+    +local('2104-02-29'),
   ])
   const oldEvents = [entry('one', '2025-04-20'), entry('two', '2026-04-20')]
-  assert.deepEqual(times(schedule({ entries: oldEvents }, { memory: true }, local('2027-04-20', '08:59'))), [+local('2027-04-20')])
-  assert.deepEqual(times(schedule({ entries: oldEvents }, { memory: true }, local('2027-04-20'))), [+local('2028-04-20')])
+  assert.deepEqual(times(schedule({ entries: oldEvents }, { memory: true }, local('2027-04-20', '08:59'))), [
+    +local('2027-04-20'),
+  ])
+  assert.deepEqual(times(schedule({ entries: oldEvents }, { memory: true }, local('2027-04-20'))), [
+    +local('2028-04-20'),
+  ])
 })
 
 test('上月上年按当期选择投递，回顾同日合并，到期独立', () => {
-  const entries = [entry('recent', '2026-12-31'), entry('old', '2026-12-01'), entry('anniversary', '2026-01-01')]
+  const entries = [
+    entry('recent', '2026-12-31'),
+    entry('old', '2026-12-01'),
+    entry('anniversary', '2026-01-01'),
+  ]
   const plans = [plan('due', '2027-01-01')]
   const all = { due: true, memory: true, month: true, year: true }
   const now = local('2027-01-01', '08:00')
@@ -101,15 +136,32 @@ test('上月上年按当期选择投递，回顾同日合并，到期独立', ()
   assert.equal(new Set(result.map(({ id }) => id)).size, result.length)
   const omitted = ['2026-12-recent', '2026-recent']
   assert.deepEqual(schedule({ entries }, { month: true, year: true, omitted }, now), [])
-  assert.deepEqual(times(schedule({ entries }, { month: true, omitted: [...omitted, '2026-12-old'] }, now)), [+local('2027-01-01')])
+  assert.deepEqual(times(schedule({ entries }, { month: true, omitted: [...omitted, '2026-12-old'] }, now)), [
+    +local('2027-01-01'),
+  ])
   assert.deepEqual(schedule({ entries }, { month: true, year: true }, local('2027-01-01')), [])
-  assert.deepEqual(schedule({ entries: [
-    entry('hidden', '2026-12-01', '', { hidden: true }),
-    entry('private', '2026-12-02', '', { private: true }),
-    entry('pending', '2026-12-03', '', { pending: true }),
-    entry('month-only', '2026-12'),
-  ] }, { month: true, year: true }, now), [])
-  assert.deepEqual(times(schedule({ entries }, { month: true, year: true }, local('2026-12-31', '11:00'))), [+local('2027-01-01')])
+  assert.deepEqual(
+    schedule(
+      {
+        entries: [
+          entry('hidden', '2026-12-01', '', { hidden: true }),
+          entry('private', '2026-12-02', '', { private: true }),
+          entry('pending', '2026-12-03', '', { pending: true }),
+        ],
+      },
+      { month: true, year: true },
+      now,
+    ),
+    [],
+  )
+  const monthOnly = [entry('month-only', '2026-12')]
+  assert.deepEqual(times(schedule({ entries: monthOnly }, { month: true, year: true }, now)), [
+    +local('2027-01-01'),
+  ])
+  assert.deepEqual(schedule({ entries: monthOnly }, { memory: true }, now), [])
+  assert.deepEqual(times(schedule({ entries }, { month: true, year: true }, local('2026-12-31', '11:00'))), [
+    +local('2027-01-01'),
+  ])
 })
 
 test('桥接容量为 48，先保留最近的到期，再填入最近的回顾', () => {
@@ -117,9 +169,15 @@ test('桥接容量为 48，先保留最近的到期，再填入最近的回顾',
   const plans = Array.from({ length: 50 }, (_, i) => plan(`plan-${i}`, add('2027-01-02', i))).reverse()
   const entries = [entry('earlier-review', '2026-01-01'), entry('later-review', '2026-01-02')]
   const pref = { due: true, memory: true }
-  const expected = plans.toReversed().slice(0, 48).map(({ due }) => +local(due))
+  const expected = plans
+    .toReversed()
+    .slice(0, 48)
+    .map(({ due }) => +local(due))
   assert.deepEqual(times(schedule({ plans, entries }, pref, now)), expected)
-  assert.deepEqual(times(schedule({ plans: plans.slice(-47), entries }, pref, now)), [+local('2027-01-01'), ...expected.slice(0, 47)])
+  assert.deepEqual(times(schedule({ plans: plans.slice(-47), entries }, pref, now)), [
+    +local('2027-01-01'),
+    ...expected.slice(0, 47),
+  ])
 })
 
 const examples = [
@@ -131,17 +189,29 @@ const examples = [
 ]
 
 function saveNew(data, item) {
-  const next = { ...item, ...inferFields(item.text, data.entries.filter((old) => !!old.private === !!item.private)) }
+  const next = {
+    ...item,
+    ...inferFields(
+      item.text,
+      data.entries.filter((old) => !!old.private === !!item.private),
+    ),
+  }
   return organize({ ...data, entries: [next, ...data.entries] }, next)
 }
 
 test('五条房子样例按对象入链，安装记录同时属于安家和设备，爸妈家的设备只做分类', () => {
   const data = examples.reduce(saveNew, empty)
-  assert.deepEqual(data.chains.map(({ name, ids }) => ({ name, ids })), [
-    { name: '河畔路安家', ids: ['A', 'B', 'C'] },
-    { name: '河畔路厨房净水器', ids: ['C', 'E'] },
-  ])
-  assert.deepEqual(data.entries.filter(({ tags }) => tags.includes('净水器')).map(({ id }) => id), ['E', 'D', 'C'])
+  assert.deepEqual(
+    data.chains.map(({ name, ids }) => ({ name, ids })),
+    [
+      { name: '河畔路安家', ids: ['A', 'B', 'C'] },
+      { name: '河畔路厨房净水器', ids: ['C', 'E'] },
+    ],
+  )
+  assert.deepEqual(
+    data.entries.filter(({ tags }) => tags.includes('净水器')).map(({ id }) => id),
+    ['E', 'D', 'C'],
+  )
   assert.equal(data.entries.find(({ id }) => id === 'D').object, '')
   assert.deepEqual(data.plans, [])
 })
@@ -149,9 +219,14 @@ test('五条房子样例按对象入链，安装记录同时属于安家和设�
 test('否定、尚未发生与不同所有人可保留分类，未写地点或有歧义时不猜对象', () => {
   const data = examples.reduce(saveNew, empty)
   for (const text of [
-    '本来打算周五签约，后来没签', '河畔路厨房净水器还没换芯', '小林家的净水器换芯',
-    '帮朋友修了河畔路厨房净水器', '给朋友河畔路厨房净水器换芯', '厨房净水器换芯',
-    '准备搬进河畔路的房子', '看了河畔路的房子，又看了江南路的房子',
+    '本来打算周五签约，后来没签',
+    '河畔路厨房净水器还没换芯',
+    '小林家的净水器换芯',
+    '帮朋友修了河畔路厨房净水器',
+    '给朋友河畔路厨房净水器换芯',
+    '厨房净水器换芯',
+    '准备搬进河畔路的房子',
+    '看了河畔路的房子，又看了江南路的房子',
   ]) {
     const fields = inferFields(text, data.entries)
     assert.equal(fields.object, '', text)
@@ -164,14 +239,20 @@ test('否定、尚未发生与不同所有人可保留分类，未写地点或�
   assert.equal(inferFields('早上在公园跑步', data.entries).object, '')
   const typed = entry('personal', '2026-01-03', '写完了《旧书店》', { object: '旧书店', tags: ['阅读'] })
   assert.deepEqual(inferFields('今天又想起《旧书店》', [typed]), { object: '旧书店', tags: ['阅读'] })
-  assert.deepEqual(inferFields('今天又想起《旧书店》', [{ ...typed, private: true }]), { object: '', tags: [] })
+  assert.deepEqual(inferFields('今天又想起《旧书店》', [{ ...typed, private: true }]), {
+    object: '',
+    tags: [],
+  })
 })
 
 test('只处理新记录，尊重隐藏链、人工改名与移出，普通区和私密区独立', () => {
   const data = examples.reduce(saveNew, empty)
   const [home, filter] = data.chains
   const manual = { id: 'manual', name: '我选的事件', ids: ['B', 'D'] }
-  const edited = { ...data, chains: [{ ...home, name: '我改的名字', ids: ['A', 'B'] }, { ...filter, hidden: true }, manual] }
+  const edited = {
+    ...data,
+    chains: [{ ...home, name: '我改的名字', ids: ['A', 'B'] }, { ...filter, hidden: true }, manual],
+  }
   const again = saveNew(edited, entry('F', '2026-04-21', '搬进河畔路的房子了'))
   assert.deepEqual(again.chains[0], { ...edited.chains[0], ids: ['A', 'B', 'F'] })
   assert.equal(again.chains[1], edited.chains[1])

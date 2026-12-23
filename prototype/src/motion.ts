@@ -18,11 +18,77 @@ function play(el: Element, frames: Keyframe[], duration: number, delay = 0, easi
 }
 
 function finishMotion() {
+  bridge?.dispose()
   active.forEach((a) => a.cancel())
   active.clear()
   decorations.forEach((el) => el.remove())
   decorations.clear()
   document.querySelectorAll('main.leaving-tab').forEach((page) => page.classList.remove('leaving-tab'))
+}
+
+// Two short pages share one scrim. Never keep an OCR image or a private draft
+// around for an exit animation. The unlock prompt itself contains no records.
+export function bridgesSheets(parent?: Layer, child?: Layer) {
+  return (
+    !!parent &&
+    !!child &&
+    !isDetail(parent) &&
+    !isDetail(child) &&
+    parent.page !== 'ocr' &&
+    child.page !== 'ocr' &&
+    !document.querySelector('[data-private-draft]')
+  )
+}
+
+type Bridge = { child: HTMLElement; track: Animation; dispose: () => void }
+let bridge: Bridge | undefined
+
+function bridgeSheets(parent: HTMLElement, child: HTMLElement, back: boolean, onDone?: () => void) {
+  // While pushing, the old sheet is an inert, normally hidden React ancestor.
+  // On pop both original elements still exist, so no view snapshots are needed.
+  const from = parent.querySelector<HTMLElement>(':scope > .shade > .sheet')
+  const to = child.querySelector<HTMLElement>(':scope > .shade > .sheet')
+  const opening = back && bridge?.child === child ? bridge.track : undefined
+  const start = back ? (opening?.effect?.getComputedTiming().progress ?? 1) : 0
+  finishMotion()
+  if (!from || !to || (back && !start)) {
+    onDone?.()
+    return
+  }
+  parent.classList.add('bridge-base')
+  child.classList.add('bridge-next')
+  const delta = from.getBoundingClientRect().top - to.getBoundingClientRect().top
+  const duration = (back ? 218 : 248) + Math.min(75, Math.abs(delta) / 6)
+  const tracks: Animation[] = []
+  const slide = (el: Element, frame: (fraction: number) => Keyframe) => {
+    const animation = el.animate([frame(start), frame(back ? 0 : 1)], {
+      duration: duration * (back ? start : 1),
+      easing: 'cubic-bezier(.28,.04,.2,1)',
+      fill: 'both',
+    })
+    tracks.push(animation)
+    return animation
+  }
+  // The top edges travel together. Translate the real panels without scaling
+  // fonts or resizing a scroll viewport that the user has already scrolled.
+  slide(from, (t) => ({ transform: 'translate3d(0,' + -delta * t + 'px,0)' }))
+  for (const content of from.children) {
+    slide(content, (t) => ({ transform: 'translate3d(' + -19 * t + '%,0,0)', opacity: 1 - 0.36 * t }))
+  }
+  const track = slide(to, (t) => ({
+    transform: 'translate3d(' + 100 * (1 - t) + '%,' + delta * (1 - t) + 'px,0)',
+  }))
+  const dispose = () => {
+    if (bridge?.track !== track) return
+    bridge = undefined
+    parent.classList.remove('bridge-base')
+    child.classList.remove('bridge-next')
+    for (const animation of tracks) animation.cancel()
+    onDone?.()
+  }
+  bridge = { child, track, dispose }
+  track.addEventListener('finish', dispose)
+  track.addEventListener('cancel', dispose)
 }
 
 function decoration(root: HTMLElement, rect: DOMRect, cls: string) {
@@ -187,8 +253,7 @@ function pageTransition(
     }
     const a = firstLine(source)
     const b = firstLine(dest)
-    const ratio =
-      parseFloat(getComputedStyle(source).fontSize) / parseFloat(getComputedStyle(dest).fontSize)
+    const ratio = parseFloat(getComputedStyle(source).fontSize) / parseFloat(getComputedStyle(dest).fontSize)
     const frame = dest.getBoundingClientRect()
     const pivot = b.left - frame.left + 'px ' + (b.top - frame.top + b.height / 2) + 'px'
     const dx = a.left - b.left
@@ -437,10 +502,12 @@ export function useNavigationMotion(
     const stop = () => {
       if (!canMove()) finishMotion()
     }
+    window.addEventListener('daysji-lock', finishMotion)
     document.addEventListener('visibilitychange', stop)
     reduce.addEventListener('change', stop)
     return () => {
       finishMotion()
+      window.removeEventListener('daysji-lock', finishMotion)
       document.removeEventListener('visibilitychange', stop)
       reduce.removeEventListener('change', stop)
     }
@@ -454,7 +521,20 @@ export function useNavigationMotion(
       if (leaving) setLeaving(undefined)
       return
     }
+    const current = app.querySelector<HTMLElement>(':scope > [data-layer=active]')
+    if (bridge && !app.contains(bridge.child)) bridge.dispose()
     if (leaving) {
+      const dispose = () => setLeaving((old) => (old === leaving ? undefined : old))
+      if (!isDetail(leaving)) {
+        const exiting = app.querySelector<HTMLElement>(':scope > [data-layer=leaving]')
+        if (current && exiting && bridgesSheets(layers.at(-1), leaving))
+          bridgeSheets(current, exiting, true, dispose)
+        else {
+          finishMotion()
+          dispose()
+        }
+        return
+      }
       const sheet = app.querySelector<HTMLElement>('[data-layer=leaving] .sheet')
       const opening = sheet && openings.get(sheet)
       const progress =
@@ -464,13 +544,23 @@ export function useNavigationMotion(
       finishMotion()
       if (!sheet) return setLeaving(undefined)
       const close = pageTransition(sheet, leaving, true, progress)
-      const dispose = () => setLeaving((old) => (old === leaving ? undefined : old))
       close.addEventListener('finish', dispose)
       close.addEventListener('cancel', dispose)
       return
     }
     const layer = layers.at(-1)
     if (layer && !old.layers.includes(layer)) {
+      const parent = current?.previousElementSibling
+      if (
+        current &&
+        parent instanceof HTMLElement &&
+        parent.dataset.layer === 'parent' &&
+        old.layers.at(-1) === layers.at(-2) &&
+        bridgesSheets(layers.at(-2), layer)
+      ) {
+        bridgeSheets(parent, current, false)
+        return
+      }
       finishMotion()
       if (layer.page === 'vault' || layer.page === 'ocr') return
       const sheet = app.querySelector<HTMLElement>('[data-layer=active] > .shade > .sheet')

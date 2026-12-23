@@ -1,25 +1,80 @@
-import SwiftUI
+import CoreFoundation
+import UIKit
+import UniformTypeIdentifiers
 import WebKit
 import UserNotifications
 
 @main
-struct DaysJiApp: App {
-    var body: some Scene {
-        WindowGroup {
-            Book().ignoresSafeArea(.container)
-        }
+final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.sceneClass = UIWindowScene.self
+        configuration.delegateClass = BookScene.self
+        return configuration
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse) async {
+        await NotificationTarget.record(response)
     }
 }
 
-private struct Book: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> BookController { BookController() }
-    func updateUIViewController(_ controller: BookController, context: Context) {}
+final class BookScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var book: BookController? { window?.rootViewController as? BookController }
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        if let response = options.notificationResponse { NotificationTarget.record(response) }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = BookController()
+        self.window = window
+        window.makeKeyAndVisible()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) { book?.cover() }
+    func sceneDidEnterBackground(_ scene: UIScene) { book?.suspend() }
+    func sceneDidBecomeActive(_ scene: UIScene) { book?.resume() }
+}
+
+@MainActor
+private enum NotificationTarget {
+    static let changed = Notification.Name("DaysJiNotificationTarget")
+    private(set) static var pending: String?
+    private static var previous: (id: String, deliveredAt: Date)?
+
+    static func record(_ response: UNNotificationResponse) {
+        let notification = response.notification
+        let id = notification.request.identifier
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier, Reminder.validID(id),
+              previous?.id != id || previous?.deliveredAt != notification.date else { return }
+        previous = (id, notification.date)
+        pending = id
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    static func take() -> String? {
+        let id = pending
+        pending = nil
+        return id
+    }
 }
 
 private final class Channel: NSObject, WKScriptMessageHandler {
     weak var owner: BookController?
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let owner,
+              message.frameInfo.request.url?.standardizedFileURL == owner.index.standardizedFileURL,
               owner.browser.url?.standardizedFileURL == owner.index.standardizedFileURL,
               let request = message.body as? [String: Any], let id = request["id"] as? String,
               let op = request["op"] as? String, let args = request["args"] as? [String: Any] else { return }
@@ -27,13 +82,28 @@ private final class Channel: NSObject, WKScriptMessageHandler {
     }
 }
 
-final class BookController: UIViewController, WKNavigationDelegate, UNUserNotificationCenterDelegate {
+final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPickerDelegate {
+    private struct RecordExport {
+        let id: String
+        let text: String
+        let pageGeneration: Int
+        let vaultGeneration: Int?
+        let picker: UIDocumentPickerViewController
+    }
+
     fileprivate let index = Bundle.main.url(forResource: "index", withExtension: "html")!
     fileprivate var browser: WKWebView!
     private let veil = UIView()
     private let store = LocalStore()
     private let reminders = Reminders()
     private var backgrounded = false
+    private var pageReady = false
+    private var pageGeneration = 0
+    private var vaultGeneration = 0
+    private var exportAuthorization: Int?
+    private var recordExport: RecordExport?
+    private var lastAppearance: Bool?
+    private var barAppearance: Bool?
     var scanID: String?
 
     override func viewDidLoad() {
@@ -53,53 +123,207 @@ final class BookController: UIViewController, WKNavigationDelegate, UNUserNotifi
         view.addSubview(browser)
         veil.frame = view.bounds
         veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        veil.backgroundColor = .systemBackground
-        veil.isHidden = true
         view.addSubview(veil)
-        let center = NotificationCenter.default
-        center.addObserver(self, selector: #selector(cover), name: UIApplication.willResignActiveNotification, object: nil)
-        center.addObserver(self, selector: #selector(suspend), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        center.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
-        UNUserNotificationCenter.current().delegate = self
-        browser.loadFileURL(index, allowingReadAccessTo: index)
+        applyTheme(systemDark)
+        NotificationCenter.default.addObserver(self, selector: #selector(notifyTarget),
+                                               name: NotificationTarget.changed, object: nil)
+
+        // The packaged HTML also denies connections through its Content Security Policy.
+        let rules = """
+            [
+              {"trigger":{"url-filter":"^http"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"^ws"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"^ftp:"},"action":{"type":"block"}}
+            ]
+            """
+        WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "DaysJiLocalPage", encodedContentRuleList: rules
+        ) { [weak self] list, _ in
+            guard let self, let list else { return }
+            config.userContentController.add(list)
+            self.browser.loadFileURL(self.index, allowingReadAccessTo: self.index)
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let local = action.targetFrame?.isMainFrame == true && action.request.url?.standardizedFileURL == index.standardizedFileURL
+        let local = action.targetFrame?.isMainFrame == true && action.request.httpMethod == "GET" &&
+            action.request.url?.absoluteURL == index.absoluteURL
         decisionHandler(local ? .allow : .cancel)
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageReady = true
+        refreshAppearance()
+        notifyTarget()
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        pageReady = false
+        pageGeneration += 1
+        lastAppearance = nil
+        invalidateExportAuthorization()
+        cancelRecordExport("已取消导出")
         Task { await store.lock() }
         webView.loadFileURL(index, allowingReadAccessTo: index)
     }
 
-    @objc private func cover() { veil.isHidden = false }
-    @objc private func suspend() {
+    func cover() { veil.isHidden = false }
+
+    func suspend() {
         cover()
         backgrounded = true
         cancelScan()
+        invalidateExportAuthorization()
         Task { await store.lock() }
         browser.evaluateJavaScript("window.daysjiEvent?.('background')")
     }
-    @objc private func resume() {
-        guard backgrounded else { veil.isHidden = true; return }
+
+    func resume() {
+        refreshAppearance()
+        if !backgrounded {
+            veil.isHidden = true
+            notifyTarget()
+            return
+        }
         backgrounded = false
         browser.evaluateJavaScript("window.daysjiEvent?.('foreground')") { [weak self] _, _ in
-            guard let self, UIApplication.shared.applicationState == .active else { return }
+            guard let self, self.view.window?.windowScene?.activationState == .foregroundActive else { return }
             self.veil.isHidden = true
+            self.notifyTarget()
         }
     }
 
+    private var systemDark: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if browser != nil { refreshAppearance() }
+    }
+
+    private func refreshAppearance() {
+        let dark = systemDark
+        guard pageReady, lastAppearance != dark else { return }
+        lastAppearance = dark
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('daysji-appearance'))")
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        guard let barAppearance else { return .default }
+        return barAppearance ? .lightContent : .darkContent
+    }
+
+    private func applyTheme(_ dark: Bool) {
+        barAppearance = dark
+        let color = dark ? UIColor(red: 18/255, green: 19/255, blue: 22/255, alpha: 1) :
+            UIColor(red: 250/255, green: 249/255, blue: 253/255, alpha: 1)
+        view.backgroundColor = color
+        veil.backgroundColor = color
+        browser.underPageBackgroundColor = color
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
+    @objc private func notifyTarget() {
+        guard pageReady, !backgrounded, NotificationTarget.pending != nil,
+              view.window?.windowScene?.activationState == .foregroundActive else { return }
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('daysji-notification'))")
+    }
+
     func reply(_ id: String, value: Any = NSNull(), error: DeviceError? = nil) {
-        var result: [String: Any] = ["id": id, "ok": error == nil, "value": value]
-        if let error { result["error"] = error.message }
+        reply(id, value: value, errorMessage: error?.message)
+    }
+
+    private func reply(_ id: String, value: Any = NSNull(), errorMessage: String?) {
+        var result: [String: Any] = ["id": id, "ok": errorMessage == nil, "value": value]
+        if let errorMessage { result["error"] = errorMessage }
         browser.callAsyncJavaScript("window.daysjiReply(reply)", arguments: ["reply": result],
                                      in: nil, in: .page, completionHandler: nil)
     }
 
+    private func invalidateExportAuthorization() {
+        vaultGeneration += 1
+        exportAuthorization = nil
+        if recordExport?.vaultGeneration != nil {
+            cancelRecordExport("请重新验证后导出私密记录")
+        }
+    }
+
+    private func exportRecords(_ id: String, _ args: [String: Any]) throws {
+        guard let text = args["text"] as? String, let scope = args["private"] as? NSNumber,
+              CFGetTypeID(scope) == CFBooleanGetTypeID() else { throw DeviceError.invalid }
+        guard pageReady, !backgrounded, view.window?.windowScene?.activationState == .foregroundActive,
+              presentedViewController == nil, scanID == nil, recordExport == nil else {
+            reply(id, errorMessage: "请完成当前操作后再导出记录")
+            return
+        }
+        let generation = scope.boolValue ? vaultGeneration : nil
+        if let generation, exportAuthorization != generation || !UIApplication.shared.isProtectedDataAvailable {
+            reply(id, errorMessage: "请重新验证后导出私密记录")
+            return
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.delegate = self
+        picker.modalPresentationStyle = .fullScreen
+        recordExport = RecordExport(id: id, text: text, pageGeneration: pageGeneration,
+                                    vaultGeneration: generation, picker: picker)
+        if generation != nil { exportAuthorization = nil }
+        present(picker, animated: true)
+    }
+
+    private func cancelRecordExport(_ message: String) {
+        guard let pending = recordExport else { return }
+        recordExport = nil
+        pending.picker.dismiss(animated: true)
+        if pending.pageGeneration == pageGeneration { reply(pending.id, errorMessage: message) }
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard recordExport?.picker === controller else { return }
+        cancelRecordExport("已取消导出")
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let pending = recordExport, pending.picker === controller else { return }
+        recordExport = nil
+        guard pending.pageGeneration == pageGeneration else { return }
+        if let generation = pending.vaultGeneration,
+           generation != vaultGeneration || backgrounded || !UIApplication.shared.isProtectedDataAvailable {
+            reply(pending.id, errorMessage: "请重新验证后导出私密记录")
+            return
+        }
+        guard let folder = urls.first else {
+            reply(pending.id, errorMessage: "无法打开所选保存位置")
+            return
+        }
+        let (id, text, generation) = (pending.id, pending.text, pending.pageGeneration)
+        Task {
+            let saved = await Task.detached(priority: .userInitiated) {
+                Self.writeExport(text, in: folder)
+            }.value
+            if generation == pageGeneration {
+                reply(id, errorMessage: saved ? nil : "导出失败，请检查所选保存位置后重试")
+            }
+        }
+    }
+
+    private nonisolated static func writeExport(_ text: String, in folder: URL) -> Bool {
+        guard folder.startAccessingSecurityScopedResource() else { return false }
+        defer { folder.stopAccessingSecurityScopedResource() }
+        let file = folder.appendingPathComponent("大世记记录-\(UUID().uuidString.prefix(8)).json")
+        var coordinationError: NSError?
+        var saved = false
+        NSFileCoordinator().coordinate(writingItemAt: file, options: [], error: &coordinationError) { destination in
+            guard !FileManager.default.fileExists(atPath: destination.path) else { return }
+            do {
+                try Data(text.utf8).write(to: destination, options: .atomic)
+                saved = true
+            } catch { return }
+        }
+        return saved && coordinationError == nil
+    }
+
     fileprivate func handle(_ id: String, _ op: String, _ args: [String: Any]) async {
+        let generation = pageGeneration
         do {
             switch op {
             case "load":
@@ -107,10 +331,14 @@ final class BookController: UIViewController, WKNavigationDelegate, UNUserNotifi
                 reply(id, value: ["ordinary": ordinary as Any? ?? NSNull()])
             case "unlock":
                 guard !backgrounded else { throw DeviceError.locked }
+                invalidateExportAuthorization()
+                let attempt = vaultGeneration
                 let vault = try await store.unlock()
-                guard !backgrounded else { await store.lock(); throw DeviceError.locked }
+                guard attempt == vaultGeneration, !backgrounded else { throw DeviceError.locked }
+                exportAuthorization = attempt
                 reply(id, value: ["vault": vault as Any? ?? NSNull()])
             case "lock":
+                invalidateExportAuthorization()
                 await store.lock()
                 reply(id)
             case "save":
@@ -118,24 +346,40 @@ final class BookController: UIViewController, WKNavigationDelegate, UNUserNotifi
                 try await store.save(ordinary: plain, vault: args["vault"] as? String)
                 reply(id)
             case "theme":
-                let dark = args["dark"] as? Bool == true
-                view.window?.overrideUserInterfaceStyle = dark ? .dark : .light
-                browser.underPageBackgroundColor = dark ? UIColor(red: 0.08, green: 0.13, blue: 0.1, alpha: 1) : .white
+                guard let dark = args["dark"] as? Bool else { throw DeviceError.invalid }
+                applyTheme(dark)
                 reply(id)
+            case "appearance":
+                reply(id, value: ["dark": systemDark])
+            case "inference":
+                let value = try await Inference.request(args)
+                if generation == pageGeneration { reply(id, value: value) }
+            case "exportRecords":
+                try exportRecords(id, args)
+            case "cloud":
+                let value = try await Cloud.post(args)
+                if generation == pageGeneration { reply(id, value: value) }
             case "notifications":
-                let buffer = try JSONSerialization.data(withJSONObject: args["items"] ?? [])
+                guard let items = args["items"] as? [[String: Any]], let request = args["request"] as? Bool
+                else { throw DeviceError.invalid }
+                let buffer = try JSONSerialization.data(withJSONObject: items)
                 let notifications = try JSONDecoder().decode([Reminder].self, from: buffer)
-                let enabled = try await reminders.replace(notifications, request: args["request"] as? Bool == true)
+                let enabled = try await reminders.replace(notifications, request: request)
                 reply(id, value: ["enabled": enabled])
+            case "notificationTarget":
+                reply(id, value: ["id": NotificationTarget.take() as Any? ?? NSNull()])
             case "scan":
                 guard !backgrounded else { throw DeviceError.scan }
-                try await scan(id: id, camera: args["source"] as? String == "camera")
+                guard let source = args["source"] as? String, ["camera", "photos"].contains(source)
+                else { throw DeviceError.invalid }
+                try await scan(id: id, camera: source == "camera")
+            case "scanImage":
+                guard !backgrounded, let image = args["image"] as? String else { throw DeviceError.scan }
+                try scanImage(id: id, image: image)
             default: throw DeviceError.invalid
             }
-        } catch let error as DeviceError { reply(id, error: error) }
-          catch { reply(id, error: .storage) }
+        } catch {
+            if generation == pageGeneration { reply(id, error: error as? DeviceError ?? .storage) }
+        }
     }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 }

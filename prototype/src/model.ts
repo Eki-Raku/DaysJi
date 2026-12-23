@@ -1,13 +1,25 @@
 import type { Data, Entry, Plan, Unit } from './types'
 
 const millisecondsPerDay = 86_400_000
-const now = new Date()
-
-export const today = [
-  String(now.getFullYear()).padStart(4, '0'),
-  String(now.getMonth() + 1).padStart(2, '0'),
-  String(now.getDate()).padStart(2, '0'),
-].join('-')
+export function zonedTime(now: Date, timeZone?: string) {
+  const date = new Intl.DateTimeFormat('sv-SE', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+  const get = (type: string) => date.find((p) => p.type === type)!.value
+  return get('year') + '-' + get('month') + '-' + get('day') + 'T' + get('hour') + ':' + get('minute')
+}
+export let today = zonedTime(new Date()).slice(0, 10)
+export function refreshToday(zone?: string) {
+  const previous = today
+  today = zonedTime(new Date(), zone).slice(0, 10)
+  return previous
+}
 
 export function uid(): string {
   const parts = globalThis.crypto.getRandomValues(new Uint32Array(4))

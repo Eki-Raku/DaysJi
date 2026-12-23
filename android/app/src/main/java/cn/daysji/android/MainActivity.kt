@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -30,9 +31,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import org.json.JSONObject
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION }
+    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION, EXPORT }
 
     private class Authentication(val id: String, val generation: Long) {
         val cancellation = CancellationSignal()
@@ -40,6 +42,7 @@ class MainActivity : Activity() {
     }
 
     private data class ScanRequest(val id: String, var capture: Scan.Capture?)
+    private data class ExportRequest(val id: String, var text: String?, val generation: Long?)
     private data class Outcome(val value: Any?, val error: String?)
 
     private lateinit var root: FrameLayout
@@ -60,7 +63,12 @@ class MainActivity : Activity() {
     private var authentication: Authentication? = null
     private var scanRequest: ScanRequest? = null
     private var scanResult: Outcome? = null
+    private var exportRequest: ExportRequest? = null
+    private var exportAuthorization: Long? = null
     private var permissionRequest: String? = null
+    private var lastAppearance: Boolean? = null
+    private var notificationID: String? = null
+    private var notificationAnnounced = false
 
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private val power by lazy { getSystemService(PowerManager::class.java) }
@@ -78,6 +86,8 @@ class MainActivity : Activity() {
         store = JournalStore(applicationContext)
         scan = Scan(applicationContext)
         reminders = Reminders(applicationContext)
+        notificationID = if (savedInstanceState == null) reminders.target(intent)
+                         else savedInstanceState.getString(NOTIFICATION_TARGET)
         page = TrustedPage(WebView(this), ::receive, ::pageFailed)
         root = FrameLayout(this)
         cover = View(this).apply {
@@ -93,9 +103,7 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         setContentView(root)
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-            Configuration.UI_MODE_NIGHT_YES
-        theme(dark)
+        theme(systemDark())
         refreshCover()
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -126,6 +134,26 @@ class MainActivity : Activity() {
         returnToForeground()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        reminders.target(intent)?.let { id ->
+            notificationID = id
+            notificationAnnounced = false
+            returnToForeground()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(NOTIFICATION_TARGET, notificationID)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        theme.rebase()
+        refreshAppearance()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (::page.isInitialized && hasFocus) returnToForeground()
@@ -154,6 +182,7 @@ class MainActivity : Activity() {
         scanRequest?.capture?.delete(applicationContext)
         scanRequest = null
         scanResult = null
+        exportRequest = null
         unregisterReceiver(screenEvents)
         closePage()
         super.onDestroy()
@@ -177,6 +206,11 @@ class MainActivity : Activity() {
             page.send(JSONObject().put("event", "foreground").put("paint", paint))
         }
         if (background) return
+        refreshAppearance()
+        if (notificationID != null && !notificationAnnounced) {
+            notificationAnnounced = true
+            page.send(JSONObject().put("event", "daysji-notification"))
+        }
 
         authentication?.completion?.let { complete ->
             authentication?.completion = null
@@ -211,6 +245,17 @@ class MainActivity : Activity() {
         val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else lightBars, lightBars)
+    }
+
+    private fun systemDark(): Boolean =
+        applicationContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun refreshAppearance() {
+        val dark = systemDark()
+        if (!ready || dark == lastAppearance) return
+        lastAppearance = dark
+        page.send(JSONObject().put("event", "daysji-appearance"))
     }
 
     @Deprecated("Legacy Android system-back callback")
@@ -277,7 +322,24 @@ class MainActivity : Activity() {
                     reply(id, Outcome(null, null))
                 }
                 "scan" -> startScan(id, args.string("source"))
+                "scanImage" -> scanImage(id, args.string("image"))
                 "notifications" -> notifications(id, args)
+                "notificationTarget" -> {
+                    reply(id, Outcome(nullable("id", notificationID), null))
+                    notificationID = null
+                    notificationAnnounced = false
+                }
+                "appearance" -> reply(id, Outcome(JSONObject().put("dark", systemDark()), null))
+                "inference" -> work(id, Cloud.worker, "无法连接所选服务，请检查配置") {
+                    Inference.request(args)
+                }
+                "exportRecords" -> exportRecords(id, args.string("text"), args.boolean("private"))
+                "cloud" -> {
+                    val op = args.string("op")
+                    val token = if (args.isNull("token")) null else args.string("token")
+                    val body = args.optJSONObject("body") ?: throw BridgeFailure("操作参数无效")
+                    work(id, Cloud.worker, "无法连接云端服务，请重试") { Cloud.post(op, token, body) }
+                }
                 "theme" -> {
                     theme(args.boolean("dark"))
                     reply(id, Outcome(null, null))
@@ -307,6 +369,7 @@ class MainActivity : Activity() {
         }
         if (!keyguard.isDeviceSecure) throw BridgeFailure("请先在系统设置中启用屏幕锁")
         val generation = session.generation()
+        exportAuthorization = null
         if (session.isOpen()) {
             work(id, JournalStore.worker, "无法读取私密区", privateGeneration = generation) {
                 nullable("vault", store.loadVault(session, generation))
@@ -379,6 +442,7 @@ class MainActivity : Activity() {
                     finishAuthentication(attempt, "私密区已锁定，请重新解锁")
                 } else if (unlocked != null && session.activate(attempt.generation, unlocked.key)) {
                     authentication = null
+                    exportAuthorization = attempt.generation
                     reply(attempt.id, Outcome(nullable("vault", unlocked.vault), null))
                 } else {
                     finishAuthentication(attempt, "无法读取私密区")
@@ -397,9 +461,78 @@ class MainActivity : Activity() {
 
     private fun lock() {
         session.lock()
+        exportAuthorization = null
+        exportRequest?.takeIf { it.generation != null }?.text = null
         val attempt = authentication ?: return
         finishAuthentication(attempt, "私密区已锁定")
         attempt.cancellation.cancel()
+    }
+
+    private fun exportRecords(id: String, text: String, privateRecords: Boolean) {
+        if (!interactive() || background || systemFlow != null || authentication != null ||
+            scanRequest != null || exportRequest != null) {
+            throw BridgeFailure("请完成当前操作后再导出记录")
+        }
+        val generation = if (privateRecords) session.generation() else null
+        if (generation != null && (exportAuthorization != generation || !session.isOpen())) {
+            throw BridgeFailure("请重新验证后导出私密记录")
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "大世记记录.json")
+        }
+        exportRequest = ExportRequest(id, text, generation)
+        systemFlow = SystemFlow.EXPORT
+        try {
+            startActivityForResult(intent, EXPORT_REQUEST)
+            if (privateRecords) exportAuthorization = null
+        } catch (_: Exception) {
+            exportRequest = null
+            systemFlow = null
+            throw BridgeFailure("无法打开系统保存面板")
+        }
+    }
+
+    private fun finishExport(resultCode: Int, uri: Uri?) {
+        if (systemFlow == SystemFlow.EXPORT) systemFlow = null
+        val pending = exportRequest
+        exportRequest = null
+        if (resultCode == RESULT_CANCELED) {
+            if (pending != null) reply(pending.id, Outcome(null, "已取消导出"))
+            return
+        }
+        if (resultCode != RESULT_OK || uri?.scheme != "content") {
+            if (pending != null) reply(pending.id, Outcome(null, "无法打开所选保存位置"))
+            return
+        }
+        val text = pending?.text
+        val generation = pending?.generation
+        exportWorker.execute {
+            val error = try {
+                if (text == null) {
+                    throw BridgeFailure("请重新验证后导出私密记录")
+                }
+                checkExportAuthorization(generation)
+                val output = checkNotNull(contentResolver.openOutputStream(uri, "wt"))
+                output.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    checkExportAuthorization(generation)
+                    writer.write(text)
+                }
+                null
+            } catch (failure: Exception) {
+                runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+                (failure as? BridgeFailure)?.message ?: "导出失败，请检查所选保存位置后重试"
+            }
+            if (pending != null) runOnUiThread { reply(pending.id, Outcome(null, error)) }
+        }
+    }
+
+    private fun checkExportAuthorization(generation: Long?) {
+        if (generation != null &&
+            (session.generation() != generation || !power.isInteractive || keyguard.isKeyguardLocked)) {
+            throw BridgeFailure("请重新验证后导出私密记录")
+        }
     }
 
     private fun startScan(id: String, source: String) {
@@ -437,6 +570,10 @@ class MainActivity : Activity() {
     @Deprecated("Legacy Android activity-result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == EXPORT_REQUEST) {
+            finishExport(resultCode, data?.data)
+            return
+        }
         if (requestCode != IMAGE_REQUEST) return
         val pending = scanRequest ?: return
         val capture = pending.capture
@@ -466,24 +603,46 @@ class MainActivity : Activity() {
         returnToForeground()
     }
 
+    private fun scanImage(id: String, image: String) {
+        if (!interactive() || background || systemFlow != null || scanRequest != null) {
+            throw BridgeFailure("请完成当前操作后再识别图像")
+        }
+        val pending = ScanRequest(id, null)
+        scanRequest = pending
+        val privateGeneration = if (session.isOpen()) session.generation() else null
+        Scan.worker.execute {
+            val result = runCatching { scan.recognize(image) }.getOrNull()
+            runOnUiThread {
+                if (scanRequest !== pending) return@runOnUiThread
+                if (privateGeneration != null && privateGeneration != session.generation()) {
+                    completeScan(null, "私密区已锁定，请重新解锁")
+                } else {
+                    completeScan(result, if (result == null) "无法识别图像，请重试" else null)
+                }
+            }
+        }
+    }
+
     private fun notifications(id: String, args: JSONObject) {
         val request = args.boolean("request")
         val items = args.optJSONArray("items") ?: throw BridgeFailure("提醒项目无效")
         if (items.length() > 48) throw BridgeFailure("最多可设置 48 条提醒")
         val now = System.currentTimeMillis()
-        val times = List(items.length()) { index ->
+        val selected = List(items.length()) { index ->
             val item = items.optJSONObject(index) ?: throw BridgeFailure("提醒项目无效")
-            item.string("id")
+            val target = item.string("id")
+            if (!Reminders.idPattern.matches(target)) throw BridgeFailure("提醒项目无效")
             val at = (item.opt("at") as? Number)?.toDouble()
             if (at == null || at > 9_007_199_254_740_991.0 || at <= now || at != kotlin.math.floor(at)) {
                 throw BridgeFailure("提醒时间必须是未来时间")
             }
-            at.toLong()
+            Reminders.Item(target, at.toLong())
         }
+        if (selected.distinctBy { it.id }.size != selected.size) throw BridgeFailure("提醒项目重复")
         Reminders.worker.execute {
             val written = runCatching {
                 reminders.channel()
-                reminders.replace(times)
+                reminders.replace(selected)
             }.isSuccess
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -566,5 +725,8 @@ class MainActivity : Activity() {
     companion object {
         private const val IMAGE_REQUEST = 1
         private const val NOTIFICATION_REQUEST = 2
+        private const val EXPORT_REQUEST = 3
+        private const val NOTIFICATION_TARGET = "notificationTarget"
+        private val exportWorker = Executors.newSingleThreadExecutor()
     }
 }

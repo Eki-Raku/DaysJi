@@ -1,0 +1,78 @@
+.focus-actions {
+  position: absolute;
+  bottom: 8px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 2;
+}
+.focus-actions .mini {
+  position: relative;
+  bottom: auto;
+  left: auto;
+  min-width: 44px;
+  justify-content: center;
+  white-space: nowrap;
+}
+.focus-actions .mini-icon {
+  padding: 0 10px;
+}
+.focus-card:only-child .focus-actions .mini-label {
+  display: inline;
+}
+@container (max-width: 220px) {
+  .focus-actions {
+    left: 10px;
+    gap: 4px;
+  }
+  .focus-actions .mini {
+    min-width: 38px;
+    padding: 0 8px;
+  }
+  .focus-actions .mini-icon {
+    padding: 0 8px;
+  }
+  .focus-actions .mini-label {
+    display: none;
+  }
+  .focus-card.sky:has(.mini-icon) .feature .alarm {
+    width: 58px;
+    height: 58px;
+    right: 2px;
+    bottom: 42px;
+  }
+  .focus-card.peach:has(.mini-icon) .feature .spot {
+    width: 60px;
+    height: 60px;
+    right: 2px;
+    bottom: 38px;
+  }
+}
+.plan-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plan-source small {
+  color: var(--secondary);
+  font-size: 0.84rem;
+}
+.plan-field-error {
+  margin: 4px 0 0;
+  color: var(--danger, #c43c2f);
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+.plan-rule-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plan-rule-box strong {
+  font-size: 0.94rem;
+}
+.plan-rule-box span {
+  color: var(--secondary);
+  font-size: 0.86rem;
+}

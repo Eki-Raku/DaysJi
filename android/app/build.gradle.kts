@@ -8,13 +8,18 @@ plugins {
 android {
     namespace = "cn.daysji.android"
     compileSdk = 36
+    buildFeatures.buildConfig = true
 
     defaultConfig {
         applicationId = "cn.daysji.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
+        val apiUrl = providers.environmentVariable("DAYSJI_API_URL").orElse("").get()
+        require(apiUrl.none { it.isISOControl() }) { "DAYSJI_API_URL contains a control character" }
+        val literal = apiUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "DAYSJI_API_URL", "\"$literal\"")
     }
 
     compileOptions {

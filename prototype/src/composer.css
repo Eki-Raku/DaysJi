@@ -1,0 +1,421 @@
+/* Editor layout, save actions, icon picker, and inline confirmations (U01, U02, U03, F02). */
+
+.sheet:has(.composer) {
+  height: min(94%, 780px);
+}
+.native .sheet:has(.composer) {
+  height: calc(100dvh - env(safe-area-inset-top) - 10px);
+}
+.sheet-scroll:has(> .composer) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.composer-top-save {
+  position: relative;
+  background: var(--blue);
+  color: var(--on);
+  border: 1px solid var(--blue);
+  border-radius: 999px;
+  min-height: 38px;
+  min-width: 64px;
+  padding: 0 15px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.composer-top-save::after {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+}
+.composer-top-save:disabled {
+  background: var(--blue);
+  color: var(--on);
+  border-color: var(--blue);
+  opacity: 0.4;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+.composer-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 14px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.composer-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.composer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.composer-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.composer-meta .datebtn {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.composer-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.composer-scope-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 6px;
+  color: var(--sub);
+  font-size: 0.88rem;
+}
+
+.composer-icon-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 12px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.composer-icon-trigger .spot {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.composer-icon-trigger .spot i {
+  height: 82%;
+}
+
+.composer textarea {
+  font-size: 1.08rem;
+  line-height: 1.72;
+  background: none;
+  padding: 8px 1px 12px;
+  border: none;
+  outline: none;
+  min-height: 132px;
+  flex: 1 0 auto;
+  resize: none;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+
+.composer-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--paper));
+  color: var(--danger);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.composer-error .link {
+  color: var(--danger);
+  min-height: 32px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.composer-draft-bar {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+.composer-draft-bar .link {
+  color: var(--sub);
+  min-height: 40px;
+  font-weight: 500;
+}
+
+.composer-footer {
+  flex: none;
+  padding: 10px 20px calc(12px + env(safe-area-inset-bottom) + var(--kb-inset, 0px));
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composer-submit {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 28px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.composer-submit[aria-busy='true'],
+.composer-top-save[aria-busy='true'] {
+  cursor: progress;
+}
+.composer-footer .hint {
+  margin: 0;
+  text-align: center;
+  font-size: 0.82rem;
+}
+
+/* Modal sub-panels inside composer (icon picker, leave confirm, edit-date preview). */
+.composer-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(12, 26, 42, 0.38);
+}
+.composer-dialog {
+  width: 100%;
+  max-height: 92%;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 -6px 28px rgba(7, 26, 46, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: 0;
+}
+.composer-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid var(--line);
+  min-height: 56px;
+}
+.composer-dialog-head h3 {
+  font-size: 1.06rem;
+}
+.composer-dialog-body {
+  padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* U03 Icon picker */
+.motif-auto {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  min-height: 60px;
+  border-radius: 16px;
+  border: 1.5px solid var(--line);
+  background: var(--canvas);
+  text-align: left;
+  justify-content: flex-start;
+}
+.motif-auto-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.motif-auto-copy strong {
+  font-size: 0.96rem;
+}
+.motif-auto-copy small {
+  font-size: 0.8rem;
+  color: var(--sub);
+}
+.motif-auto .spot {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+.motif-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.motif-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 92px;
+  padding: 10px 6px;
+  border-radius: 16px;
+  border: 1.5px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 550;
+}
+.motif-tile .spot {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+.motif-tile .spot i {
+  height: 82%;
+}
+.motif-auto[aria-checked='true'],
+.motif-tile[aria-checked='true'] {
+  border-color: var(--blue);
+  background: var(--tint);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.motif-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--on);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.motif-tile .motif-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 20px;
+  height: 20px;
+}
+
+/* Confirmation action list */
+.confirm-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.confirm-stack > button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 28px;
+}
+
+/* F02 Visibility move radio choices */
+.plan-move-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plan-move-option {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: var(--canvas);
+  text-align: left;
+  min-height: 56px;
+}
+.plan-move-option[aria-checked='true'] {
+  border-color: var(--blue);
+  background: var(--tint);
+}
+.plan-move-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--sub);
+  margin-top: 2px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.plan-move-option[aria-checked='true'] .plan-move-radio {
+  border-color: var(--blue);
+}
+.plan-move-option[aria-checked='true'] .plan-move-radio::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.plan-move-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.plan-move-copy strong {
+  font-size: 0.95rem;
+}
+.plan-move-copy small {
+  font-size: 0.82rem;
+  color: var(--sub);
+  line-height: 1.45;
+}
+
+@media (max-width: 360px) {
+  .composer-scroll {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .composer-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .composer-dialog-body {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .motif-grid {
+    gap: 8px;
+  }
+  .motif-tile {
+    min-height: 84px;
+  }
+  .composer-top-save {
+    min-width: 56px;
+    padding: 0 12px;
+    font-size: 0.88rem;
+  }
+}

@@ -11,12 +11,15 @@ import {
   ArrowUpRight,
   PencilLine,
   BookOpen,
+  Layers,
 } from 'lucide-react'
 import { useApp, nice } from './store'
 import { add, today, diff } from './model'
 import { Empty, Sheet } from './ui'
-import Spot, { kind } from './Spot'
+import Spot, { isMotif, kind } from './Spot'
+import { getTodaySections } from './planRules'
 import type { Plan } from './types'
+import './plan.css'
 
 export const monthName = (d: string) => d.slice(0, 4) + '年' + Number(d.slice(5, 7)) + '月'
 const days = '一二三四五六日'.split('')
@@ -153,26 +156,22 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
   )
 }
 export function Today() {
-  const { date, entries, plans, push, jump, setTimelineDate, setDate, toast } = useApp()
-  const home = useChangeMotion<HTMLDivElement>(
+  const { date, entries, plans, chains, push, jump, setTimelineDate, setDate, toast } = useApp()
+  const home = useChangeMotion<HTMLDivElement>(date, '.date-info > button:first-child, .duo, .today-feed', 15)
+  const { records, memories, due, late, recent, isEmpty } = getTodaySections({
     date,
-    '.date-info > button:first-child, .duo, .today-feed',
-    15,
-  )
-  const records = entries.filter((e) => e.date === date)
-  const memories = entries.filter(
-    (e) => !e.hidden && !e.pending && e.date < date && e.date.slice(4) === date.slice(4),
-  )
-  const due = plans.filter((p) => !p.done && p.due === date)
-  const late = date === today ? plans.filter((p) => !p.done && p.due < today) : []
-  const empty = !records.length && !memories.length && !due.length && !late.length
+    today,
+    entries,
+    plans,
+  })
   const p = due[0],
     e = memories[0]
+  const memoryChain = e && !p ? chains.find((c) => !c.hidden && !c.frozen && c.ids.includes(e.id)) : undefined
   const weekDay = days[(new Date(date + 'T12:00:00').getDay() + 6) % 7]
   const dateTitle = +date.slice(5, 7) + '月' + Number(date.slice(-2)) + '日'
   const showAll = () => {
     setTimelineDate('')
-    jump('时间轴')
+    jump('时间线')
   }
   return (
     <div className="home" ref={home}>
@@ -198,7 +197,7 @@ export function Today() {
         <Dates />
       </section>
       {!!late.length && (
-        <button className="row danger" onClick={() => jump('到期')}>
+        <button className="row danger" onClick={() => jump('提醒')}>
           {late.length} 件事已逾期
           <ChevronRight size={16} />
         </button>
@@ -222,14 +221,24 @@ export function Today() {
                 <small>{p.snooze ? '已延后提醒' : planLabel(p)}</small>
                 <Spot name="alarm" />
               </button>
-              <button
-                className="mini"
-                aria-label="确认完成"
-                onClick={() => push({ page: 'complete', id: p.id })}
-              >
-                <Check size={15} />
-                完成
-              </button>
+              <div className="focus-actions">
+                <button
+                  className="mini"
+                  aria-label="确认完成"
+                  onClick={() => push({ page: 'complete', id: p.id })}
+                >
+                  <Check size={15} />
+                  完成
+                </button>
+                <button
+                  className="mini mini-icon"
+                  aria-label="稍后提醒"
+                  onClick={() => push({ page: 'snooze', id: p.id })}
+                >
+                  <Clock3 size={14} />
+                  <span className="mini-label">稍后提醒</span>
+                </button>
+              </div>
             </article>
           )}
           {e && (
@@ -246,12 +255,26 @@ export function Today() {
                 </span>
                 <strong>{e.title || e.text}</strong>
                 <small>{+date.slice(0, 4) - +e.date.slice(0, 4)} 年前的今天</small>
-                <Spot name="camera" />
+                <Spot name={isMotif(e.icon) ? e.icon : 'camera'} />
               </button>
-              <button className="mini" onClick={() => push({ page: 'write', source: e.id })}>
-                <PencilLine size={14} />
-                续记
-              </button>
+              <div className="focus-actions">
+                <button className="mini" onClick={() => push({ page: 'write', source: e.id })}>
+                  <PencilLine size={14} />
+                  续记
+                </button>
+                {memoryChain && (
+                  <button
+                    className="mini mini-icon"
+                    aria-label={'查看事件链：' + memoryChain.name}
+                    onClick={(event) =>
+                      push({ page: 'chain', id: memoryChain.id, origin: event.currentTarget })
+                    }
+                  >
+                    <Layers size={14} />
+                    <span className="mini-label">事件链</span>
+                  </button>
+                )}
+              </div>
             </article>
           )}
         </div>
@@ -273,22 +296,22 @@ export function Today() {
           onClick={(event) => push({ page: 'entry', id: a.id, origin: event.currentTarget })}
         >
           <span>
-            {a.date} · {a.text}
+            {a.date} · {a.title || a.text}
           </span>
           <ChevronRight size={16} />
         </button>
       ))}
-      {(!!records.length || empty) && (
+      {(!!records.length || isEmpty) && (
         <section className="today-feed">
           <div className="between">
-            <h2>{empty ? '最近记录' : date === today ? '今日记录' : '当日记录'}</h2>
+            <h2>{isEmpty ? '最近记录' : date === today ? '今日记录' : '当日记录'}</h2>
             {!!entries.length && (
               <button className="link all" onClick={showAll}>
                 查看全部
               </button>
             )}
           </div>
-          {(empty ? entries.slice(0, 1) : records).map((item) => (
+          {(isEmpty ? recent : records).map((item) => (
             <button
               className="rec"
               data-saved={item.id === toast?.entry || undefined}
@@ -301,7 +324,7 @@ export function Today() {
                 <strong>{item.title || item.text.replace(/。$/, '')}</strong>
                 <small>{item.tags.join(' · ') || item.object || '日常'}</small>
               </span>
-              <span className="stamp">{empty ? item.date : item.time}</span>
+              <span className="stamp">{isEmpty ? item.date : item.time}</span>
             </button>
           ))}
           {!entries.length && (

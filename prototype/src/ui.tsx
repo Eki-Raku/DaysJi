@@ -1,8 +1,40 @@
-import { type CSSProperties, type MouseEventHandler, type ReactNode, useLayoutEffect, useRef } from 'react'
+import {
+  createContext,
+  useContext,
+  type CSSProperties,
+  type MouseEventHandler,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react'
+import Spot from './Spot'
 import { X, ChevronRight, Star, Footprints, LockKeyhole, ChevronLeft, Inbox } from 'lucide-react'
 import { useApp, dayName } from './store'
 import { bindEdgeSwipe } from './edgeSwipe'
 import type { Entry } from './types'
+export const SheetDepth = createContext(0)
+
+export function useKeyboardInset(ref: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const sync = () => {
+      const el = ref.current
+      if (!el) return
+      const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)))
+      el.style.setProperty('--kb-inset', inset > 0 ? `${inset}px` : '0px')
+    }
+    sync()
+    vv.addEventListener('resize', sync)
+    vv.addEventListener('scroll', sync)
+    return () => {
+      vv.removeEventListener('resize', sync)
+      vv.removeEventListener('scroll', sync)
+    }
+  }, [ref])
+}
+
 export function Sheet({
   title,
   children,
@@ -19,8 +51,9 @@ export function Sheet({
   const { pop, layers, vault, leaving, finishSwipe } = useApp()
   const ref = useRef<HTMLDivElement>(null)
   const close = onClose || pop
-  const back = detail || layers.length > 1
-  const layer = layers.at(-1)
+  const depth = useContext(SheetDepth)
+  const back = detail || depth > 0
+  const layer = depth === layers.length - 1 ? layers[depth] : undefined
   useLayoutEffect(() => {
     const sheet = ref.current
     if (!detail || !layer || leaving || !sheet?.closest('[data-layer=active]')) return
@@ -194,7 +227,10 @@ export function Feed({ items, short = false }: { items: Entry[]; short?: boolean
             {e.important && <Star size={14} fill="currentColor" />}
             {vault && <LockKeyhole size={13} />}
           </span>
-          <span className="node-copy">{e.text}</span>
+          <span className="node-copy">
+            {e.icon && <Spot name={e.icon} />}
+            {e.text}
+          </span>
           {!!e.tags.length && (
             <span className="tags">
               {e.tags.map((t) => (

@@ -1,11 +1,24 @@
-type Photo = { image: string; lines: string[] }
+export type Photo = {
+  image: string
+  lines: string[]
+  boxes?: { x: number; y: number; width: number; height: number }[]
+}
 type Calls = {
+  exportRecords: [{ text: string; private: boolean }, null]
   load: [undefined, { ordinary: string | null }]
   save: [{ ordinary: string; vault?: string }, null]
   lock: [undefined, null]
   unlock: [undefined, { vault: string | null }]
   scan: [{ source: 'camera' | 'photos' }, Photo | null]
   notifications: [{ request: boolean; items: { id: string; at: number }[] }, { enabled: boolean }]
+  inference: [
+    { base: string; key: string; model?: string; text?: string },
+    { models?: string[]; output?: string },
+  ]
+  cloud: [{ op: string; token?: string; body: object }, unknown]
+  appearance: [undefined, { dark: boolean }]
+  notificationTarget: [undefined, { id: string | null }]
+  scanImage: [{ image: string }, Photo]
   theme: [{ dark: boolean }, null]
 }
 
