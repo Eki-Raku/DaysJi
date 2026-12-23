@@ -1,0 +1,298 @@
+---
+name: "大世记 · Archival Ink & Paper"
+description: "A calm, trustworthy Material Design 3 system for 《大世记》, balancing archival warmth with high-clarity productivity and strict privacy boundaries."
+---
+
+## Overview
+
+v1.1 · 2026-12-23 · [Interaction specification](./大世记产品信息架构与核心交互设计规范.md) · [Business requirements](./大世记应用业务需求大纲.md)
+
+This file defines visual roles, dimensions, components and motion. The interaction specification defines navigation, state changes and acceptance scenarios. The Chinese labels below are shared across Android, iOS and the WeChat Mini Program.
+
+《大世记》 is a personal life-chronicle and cycle-management application designed as an intelligent, self-organizing notebook. Its visual personality is **calm, sincere, and dependable**—evoking the quiet permanence of archival ink on fine paper while delivering crisp Material Design 3 utility for daily capture, multi-dimensional filtering, and deadline tracking.
+
+The design system defaults to a **light paper-like theme** for comfortable long-form reading and rapid scanning, paired with a deliberately tuned **dark ink theme** for nighttime journaling and private vault viewing. Tonal layers separate content. Keep original text, AI summaries and privacy status recognizable in both themes. Opening 「私密区」 keeps the current theme.
+
+## Colors
+
+The palette is anchored in **Archival Ink Blue** (`#13345B` in light mode, `#ABC8F7` in dark mode) to convey trust, memory, and clarity, paired with a muted **Slate Secondary** for metadata/filters and a warm **Amber Ochre Tertiary** (`#442F00` / `#E8C178`) reserved strictly for milestone highlights and "On This Day" memory anchors.
+
+- **Primary:** Core actions (quick capture FAB, save, confirm completion), active navigation indicators, and primary date anchors.
+- **Secondary:** Filter chips, object/person tags, and timeline connectors.
+- **Tertiary:** "On This Day" (往年今日) memory accents and user-starred milestones.
+- **Error:** Overdue deadlines, OCR items requiring review and destructive actions. Pair color with a label such as 「已逾期 1 天」 or 「年份待核对」. The private state uses a lock and 「私密」 in the normal foreground color.
+- **Tonal Surfaces:** Five-step neutral surface hierarchy (`lowest` to `highest`) separates the canvas, entry cards, AI-organized drawers, and modal sheets without relying on heavy borders.
+
+```yaml
+colors:
+  light:
+    primary: "#13345B"
+    on-primary: "#FFFFFF"
+    primary-container: "#2D4B73"
+    on-primary-container: "#9EBBEA"
+    secondary: "#545F71"
+    on-secondary: "#FFFFFF"
+    secondary-container: "#D5E0F5"
+    on-secondary-container: "#596375"
+    tertiary: "#442F00"
+    on-tertiary: "#FFFFFF"
+    tertiary-container: "#604505"
+    on-tertiary-container: "#DAB46C"
+    error: "#BA1A1A"
+    on-error: "#FFFFFF"
+    error-container: "#FFDAD6"
+    on-error-container: "#93000A"
+    background: "#FAF9FD"
+    on-background: "#1A1C1E"
+    surface: "#FAF9FD"
+    surface-dim: "#DAD9DD"
+    surface-bright: "#FAF9FD"
+    surface-container-lowest: "#FFFFFF"
+    surface-container-low: "#F4F3F7"
+    surface-container: "#EEEDF1"
+    surface-container-high: "#E9E8EB"
+    surface-container-highest: "#E3E2E6"
+    on-surface: "#1A1C1E"
+    surface-variant: "#E0E2EC"
+    on-surface-variant: "#43474E"
+    outline: "#74777F"
+    outline-variant: "#C3C6CF"
+    inverse-surface: "#2F3033"
+    inverse-on-surface: "#F1F0F4"
+    inverse-primary: "#ABC8F7"
+    shadow: "#000000"
+    scrim: "#000000"
+  dark:
+    primary: "#ABC8F7"
+    on-primary: "#0E3158"
+    primary-container: "#2D4B73"
+    on-primary-container: "#9EBBEA"
+    secondary: "#BCC7DC"
+    on-secondary: "#273141"
+    secondary-container: "#3F4A5B"
+    on-secondary-container: "#AEB9CD"
+    tertiary: "#E8C178"
+    on-tertiary: "#412D00"
+    tertiary-container: "#604505"
+    on-tertiary-container: "#DAB46C"
+    error: "#FFB4AB"
+    on-error: "#690005"
+    error-container: "#93000A"
+    on-error-container: "#FFDAD6"
+    background: "#121316"
+    on-background: "#E3E2E6"
+    surface: "#121316"
+    surface-dim: "#121316"
+    surface-bright: "#38393C"
+    surface-container-lowest: "#0D0E11"
+    surface-container-low: "#1A1C1E"
+    surface-container: "#1E2022"
+    surface-container-high: "#292A2D"
+    surface-container-highest: "#343538"
+    on-surface: "#E3E2E6"
+    surface-variant: "#43474E"
+    on-surface-variant: "#C3C6CF"
+    outline: "#8D9199"
+    outline-variant: "#43474E"
+    inverse-surface: "#E3E2E6"
+    inverse-on-surface: "#2F3033"
+    inverse-primary: "#426089"
+    shadow: "#000000"
+    scrim: "#000000"
+```
+
+### Contrast
+
+Use the matching `on-*` foreground at full opacity on each filled surface. The six primary, secondary and tertiary container text pairs measure approximately **4.54–4.56∶1** across the two themes. Avoid dimming enabled labels or applying overlays to only one half of a pair. For necessary control outlines use `outline` and check the actual adjacent color. Reserve `outline-variant` for decoration (1.63∶1 light and 1.99∶1 dark against `surface`).
+
+Target [WCAG AA text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) of 4.5∶1 for normal text and 3∶1 for qualifying large text. Essential icons, control identification and state indicators need [3∶1 non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast). Check the final composited colors, including selection and focus states.
+
+## Typography
+
+**Use the device’s current system fonts.** The first release ships no font files and makes no font downloads. All three clients share text roles, hierarchy and meaning. The typeface and line breaks may vary by device, locale, system theme and user settings.
+
+| Client | Resolve `system-ui` | Sizing and fallback |
+|---|---|---|
+| iOS | Use system text styles. [PingFang SC（苹方）](https://developer.apple.com/fonts/system-fonts/) is a Simplified Chinese example. | Respect [Dynamic Type](https://developer.apple.com/documentation/uikit/scaling-fonts-automatically). For shared UI, verify that the system setting reaches the rendered text exactly once. |
+| Android | Use [Compose FontFamily.Default](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/font/FontFamily). [Xiaomi HyperOS lists MiSans](https://hyperos.mi.com/font/zh/) as its default. | Honor the current OEM or user font and system glyph fallback. Avoid manufacturer checks, font file paths and assumptions that Source Han Serif（思源宋体）is installed. |
+| WeChat Mini Program | Inherit the host default for page text, buttons and inputs. | Retain host fallback for Chinese, Latin, punctuation and emoji. Verify actual font scaling in WeChat on both OS families. |
+
+- `system-editorial` is reserved for 「往年今日」, milestone titles and digest headings. Use a local Chinese serif such as Source Han Serif only when the renderer can supply the needed Chinese glyphs at the requested weight without a download. Otherwise use `system-ui` with the same heading size, stronger weight and generous spacing. A Latin serif alone does not establish Chinese coverage.
+- `system-ui` covers entry text, form fields, navigation, tags and controls. Resolve unavailable weights to the nearest supported system weight. Keep Chinese tracking neutral.
+- `system-numeric` uses system tabular digits where available. Fall back to local monospaced digits or align values in a column. Use a local monospace for recovery codes when available. Render Chinese units with `system-ui`. Keep codes fully readable and group them visually without changing the underlying value.
+
+The numeric tokens below are baseline design values. Apply the platform mapping in Layout & Spacing. Line heights are minimum targets, with room for actual glyph metrics and accessibility scaling. Use `display-lg-mobile` in compact layouts. Keep body text at `body-lg` for writing and reading, and reserve 12-unit labels for secondary metadata.
+
+```yaml
+typography:
+  display-lg:
+    fontFamily: "system-editorial"
+    fontSize: 40
+    fontWeight: 700
+    lineHeight: 48
+    letterSpacing: 0
+  display-lg-mobile:
+    fontFamily: "system-editorial"
+    fontSize: 28
+    fontWeight: 700
+    lineHeight: 36
+    letterSpacing: 0
+  headline-lg:
+    fontFamily: "system-editorial"
+    fontSize: 32
+    fontWeight: 700
+    lineHeight: 40
+    letterSpacing: 0
+  headline-md:
+    fontFamily: "system-editorial"
+    fontSize: 24
+    fontWeight: 700
+    lineHeight: 32
+    letterSpacing: 0
+  title-lg:
+    fontFamily: "system-ui"
+    fontSize: 20
+    fontWeight: 700
+    lineHeight: 28
+    letterSpacing: 0
+  title-md:
+    fontFamily: "system-ui"
+    fontSize: 16
+    fontWeight: 700
+    lineHeight: 24
+    letterSpacing: 0
+  body-lg:
+    fontFamily: "system-ui"
+    fontSize: 16
+    fontWeight: 400
+    lineHeight: 24
+    letterSpacing: 0
+  body-md:
+    fontFamily: "system-ui"
+    fontSize: 14
+    fontWeight: 400
+    lineHeight: 21
+    letterSpacing: 0
+  label-md:
+    fontFamily: "system-ui"
+    fontSize: 12
+    fontWeight: 700
+    lineHeight: 16
+    letterSpacing: 0
+  label-sm:
+    fontFamily: "system-ui"
+    fontSize: 12
+    fontWeight: 400
+    lineHeight: 16
+    letterSpacing: 0
+  mono-md:
+    fontFamily: "system-numeric"
+    fontSize: 13
+    fontWeight: 500
+    lineHeight: 18
+    letterSpacing: 0
+```
+
+## Layout & Spacing
+
+The grid uses a 4 / 8 rhythm. All spacing, radii, type sizes and line heights below are unitless design values. Resolve once at the platform boundary.
+
+| Platform | Layout | Text size and line height | Minimum touch target for this product |
+|---|---|---|---|
+| Android | dp | sp, with system scaling | [48 × 48 dp](https://developer.android.com/develop/ui/compose/accessibility/api-defaults) |
+| iOS | pt | pt, scaled with the appropriate text style | 48 × 48 pt |
+| WeChat Mini Program | logical px, with rpx for fluid proportions | logical px with host text scaling where supported | 48 × 48 logical px after conversion |
+
+Use the available window width after safe insets. At widths below 600, use four fluid columns, 16-unit margins and 12–16-unit gutters. At 600 and above, use 8–12 columns and cap the reading column at 720. Never size text or hit areas directly from raw display pixels.
+
+- Compact navigation reads **今天 · 时间轴 · ＋ · 脉络 · 到期**. The central action announces 「记一条」 and opens the editor while preserving the selected destination. Place 「我的」 in the top bar. A wide navigation rail keeps the same four destinations and a separate capture action.
+- Reserve safe space for the bottom bar, keyboard and WeChat capsule. Keep capture within thumb reach. Let text wrap and controls stack at larger sizes. Expand the hit box of small icons without overlap. A removable filter chip has a separately labeled remove action.
+- On short screens, show the active OCR crop above its editable text, with a way back to the full page. Keep 「保存这条」 reachable above the keyboard.
+
+```yaml
+spacing:
+  gutter-xs: 4
+  gutter-sm: 8
+  gutter-md: 12
+  gutter-lg: 16
+  gutter-xl: 24
+  section: 32
+  page-margin: 16
+```
+
+## Elevation & Depth
+
+Use **Material Design 3 tonal surface layers** to distinguish four levels.
+
+- **Level 0 (Canvas):** `surface` (`#FAF9FD` / `#121316`) forms the quiet reading ground.
+- **Level 1 (Standard Entry Cards):** `surface-container-lowest` (`#FFFFFF` in light) or `surface-container-low` with a subtle one-unit `outline-variant` hairline when needed for dense lists.
+- **Level 2 (Pinned Memories & AI Summaries):** `surface-container` / `surface-container-high` visually groups "On This Day" cards and AI-organized event chains without harsh borders.
+- **Level 3 (Floating Capture FAB & Bottom Sheets):** Use `primary` for the FAB and `surface-container-high` for sheets. Set shadow offsets to (0, 4), blur radius to 16 and color to `rgba(19, 52, 91, 0.12)`.
+
+## Shapes
+
+Corner radii follow Material Design 3's balanced geometric scale—soft enough to feel personal and approachable, structured enough for dense filtering and lists.
+
+```yaml
+rounded:
+  sm: 6
+  DEFAULT: 12
+  md: 16
+  lg: 20
+  xl: 28
+  full: 9999
+```
+
+- **Small (`6`):** Date badges, inline OCR confidence highlights, and compact status tags.
+- **Default (`12`):** Standard event cards, filter chips, and input fields.
+- **Large (`20`) / Extra-Large (`28`):** "On This Day" hero cards, Private Vault unlock panels, and modal bottom sheets.
+- **Full (`9999`):** Primary pill buttons, quick-filter capsules, and avatar/person chips.
+
+## Product Components
+
+| Component | Visual hierarchy | States and actions |
+|---|---|---|
+| `EntryCard` | Date, original words, then objects and tags. Place generated text in a separate region labeled 「AI 整理」. | Open the original. Show 「待同步」 separately from 「整理中」. Offer 「续记」 without changing the original. |
+| `MemoryCard` | Year and original excerpt, with an ochre time marker. | Open the source or 「续记今天的变化」. Offer 「不再回顾这条」. Omit the section when empty. |
+| `TimelineNode` | Aligned date column and a quiet connector. Preserve date precision. | Show 「日期未定」 or 「年份待定」 when applicable. At large sizes move the date above the text. |
+| `EventChainCard` | Chain title, visible node count and known date range. | Open the chain, 「为什么在一起」 or 「管理事件链」. Exclude hidden or inaccessible sources from previews. |
+| `DigestItem` | Period heading, milestone and source link. Show generated text separately from quoted text. | Open the original, add a milestone or 「从本期移除」. Collapse repeated entries with a visible expansion action. |
+| `DeadlineCard` | Object and action, target date and status, then configured and actual intervals. | Lead with 「确认完成」 and 「稍后提醒」. Stack actions if needed. Completion requires a date and a successful save. |
+| `CaptureSheet` | Date and privacy visible above the editor, followed by optional attributes. | Show the destination before typing. Keep 「保存」 accessible. Offer 「识别纸质笔记」 on phones only. |
+| `OCRReviewPanel` | Original crop, editable text, date evidence and explicit privacy choice. | Pair uncertain text with a label. Allow split, merge and per-item confirmation. Use the full screen when space is tight. |
+| `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore only after authorization. |
+
+## Motion & Micro-interaction
+
+Motion is **calm, purposeful, and non-distracting**, respecting the host’s reduced-motion setting. For reduced motion skip spatial transitions and show the final state immediately.
+
+- **Immediate feedback (`100ms`):** Buttons and chips acknowledge input immediately. Show pending state until the operation succeeds.
+- **Surface transitions (`250ms`–`300ms`):** Bottom sheets (quick capture, OCR verification) enter with MD3 emphasized deceleration (`cubic-bezier(0.2, 0, 0, 1)`) and exit crisply (`180ms`, `cubic-bezier(0.3, 0, 1, 1)`).
+- **Privacy transitions:** Cover sensitive content synchronously (0 ms) on lock or loss of foreground visibility, before a task preview can expose it. No fades, blur-only masks or delayed callbacks.
+
+```yaml
+motion:
+  privacy-cover:
+    duration: 0ms
+    delay: 0ms
+  state-change:
+    duration: 100ms
+    delay: 0ms
+    timingFunction: ease-out
+  surface-enter:
+    duration: 280ms
+    delay: 0ms
+    timingFunction: cubic-bezier(0.2, 0, 0, 1)
+  surface-exit:
+    duration: 180ms
+    delay: 0ms
+    timingFunction: cubic-bezier(0.3, 0, 1, 1)
+```
+
+## Voice & Content Strategy
+
+- **Tone:** Direct, quiet, and respectful—like a well-organized personal ledger. Never chatty, never patronizing, and never fabricates emotional greetings or unrequested AI commentary.
+- **Terminology:** Use consistent Chinese terms across all three platforms: 「今天」「时间轴」「脉络」「到期」「私密区」「AI 整理」. 「脉络」 contains 「事件链」 and 「大事记」. 「到期」 opens 「到期清单」. Use 《大世记》 for the product.
+- **Action Labels:** Name the exact outcome (e.g., 「确认完成」「稍后提醒」「移入私密区」「保留原话」, never 「确定」 or 「提交」 alone).
+- **Dates & Numbers:** Use Gregorian dates. Display exact dates as `YYYY-MM-DD` in editors and confirmations, with readable Chinese dates in headings. Preserve partial dates. Show countdowns as explicit day counts (`还有 3 天` / `已逾期 1 天`), and intervals with both target and actual history (`设定 90 天 · 上次间隔 94 天`).
+- **Empty & Privacy States:** When a section has no content, collapse it cleanly or state the plain fact with a direct action such as 「查看以后的计划」. Locked private areas never display counts, previews, or hints.

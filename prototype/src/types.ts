@@ -1,0 +1,36 @@
+export type Entry = {
+  id: string
+  date: string
+  time: string
+  text: string
+  tags: string[]
+  object: string
+  action: string
+  important?: boolean
+  hidden?: boolean
+  private?: boolean
+  title?: string
+  source?: string
+  pending?: boolean
+}
+export type Chain = { id: string; name: string; ids: string[]; hidden?: boolean; private?: boolean }
+export type Unit = '天' | '周' | '个月' | '年'
+export type Plan = {
+  id: string
+  title: string
+  due: string
+  mode: '一次' | '固定' | '滚动'
+  n: number
+  unit: Unit
+  anchor: string
+  source?: string
+  object: string
+  action: string
+  private?: boolean
+  done?: boolean
+  snooze?: string
+  completed?: string[]
+  advance?: number
+  clock?: string
+}
+export type Data = { entries: Entry[]; plans: Plan[]; chains: Chain[] }
