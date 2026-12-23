@@ -163,8 +163,42 @@ def run(browser, client, store, width, login):
         if login == "reopen":
             pg.get_by_text("第二端更新净水器滤芯", exact=True).first.wait_for()
             assert len(read()["data"]["entries"]) == 1
-            finish()
             print("reverse sync OK")
+            entry_id = read()["data"]["entries"][0]["id"]
+            click("第二端更新净水器滤芯")
+            click("移入私密区")
+            click("移入私密区")
+            pg.get_by_role("button", name="我的", exact=True).wait_for()
+            assert not read()["data"]["entries"]
+            assert "第二端更新净水器滤芯" in store["vault"]
+            assert "第二端更新净水器滤芯" not in store["ordinary"]
+            button("我的")
+            click("账号与同步")
+            click("验证并继续私密同步")
+            click("验证并继续")
+            pg.get_by_text("这台设备已授权", exact=True).wait_for()
+            pg.get_by_text("重试私密同步", exact=True).wait_for(state="hidden")
+            pg.wait_for_timeout(1100)
+            assert not read()["meta"].get("transfers")
+            assert any(
+                any(c.get("privacyTransfer") and c["id"] == entry_id for c in batch)
+                and any(c["kind"] == "vault" for c in batch)
+                for batch in (r["body"].get("changes", []) for r in requests if r["op"] == "sync")
+            )
+            finish()
+            print("verified private conversion OK")
+            return
+        if login == "after_move":
+            pg.get_by_role("button", name="我的", exact=True).wait_for()
+            pg.wait_for_timeout(1800)
+            assert not read()["data"]["entries"]
+            assert "第二端更新净水器滤芯" not in store["ordinary"]
+            button("我的")
+            click("私密区")
+            click("验证并打开")
+            pg.get_by_text("第二端更新净水器滤芯", exact=True).first.wait_for()
+            finish()
+            print("private only after second client refresh OK")
             return
         if login == "first":
             button("记一条")
@@ -246,15 +280,17 @@ def run(browser, client, store, width, login):
         if login == "first":
             recovery.append(pg.locator("[data-layer=active] code").first.inner_text())
             pw.fill(recovery[0])
-            click("确认并启用私密同步")
+            click("预览要同步的私密资料")
         else:
             pw.fill("wrong")
-            click("解密并合入此设备")
+            click("解密并预览资料")
             pg.get_by_text("恢复码不匹配", exact=False).wait_for()
             assert "私密测试" not in store.get("vault", "")
             pw.fill(recovery[0])
-            click("解密并合入此设备")
-        pg.wait_for_timeout(1200)
+            click("解密并预览资料")
+        click("确认所选资料并同步")
+        pg.get_by_text("私密资料已加密同步", exact=True).wait_for()
+        pg.wait_for_timeout(420)
         assert "私密测试" in store.get("vault", "")
         assert recovery[0] not in store["ordinary"]
         button("我的")
@@ -309,7 +345,9 @@ if __name__ == "__main__":
             first = {}
             run(browser, client, first, 440, "first")
             clock[0] += 100
-            run(browser, client, {}, 393, "next")
+            second = {}
+            run(browser, client, second, 393, "next")
             run(browser, client, first, 440, "reopen")
+            run(browser, client, second, 393, "after_move")
         browser.close()
         print("OK", len(requests))

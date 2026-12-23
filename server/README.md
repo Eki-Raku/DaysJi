@@ -10,6 +10,8 @@ FastAPI 与 SQLite 提供 F09–F12 的账号、设备、普通同步、私密�
 python3.12 -m venv server/.venv
 server/.venv/bin/python -m pip install -r server/requirements.txt
 
+# 可选，仅启用 DaysJi 项目的 Google 测试登录
+source server/google-test.env.example
 export DAYSJI_ALLOWED_ORIGINS='http://localhost:5173,http://127.0.0.1:5173'
 server/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --no-proxy-headers
 ```
@@ -28,21 +30,35 @@ server/.venv/bin/python -m unittest discover -s server/tests -v
 | --- | --- |
 | `DAYSJI_DB_PATH` | SQLite 路径，默认 `server/.data/daysji.sqlite3` |
 | `DAYSJI_ALLOWED_ORIGINS` | 逗号分隔的具体网页 Origin，默认无跨域放行 |
-| `DAYSJI_SMTP_HOST`、`DAYSJI_SMTP_FROM` | SMTP 主机与发件邮箱，缺项时发码和登录会返回 503 |
+| `DAYSJI_GOOGLE_WEB_CLIENT_ID` | Android 原生登录要求的服务端客户端 ID，作为凭证的目标受众 |
+| `DAYSJI_GOOGLE_ANDROID_CLIENT_ID` | 已登记包名和调试证书对应的 Android 客户端 ID，验证签发给哪个客户端 |
+| `DAYSJI_GOOGLE_IOS_CLIENT_ID` | iOS 客户端 ID，须与 `ios/project.yml` 的前缀和回调配置对应 |
+| `DAYSJI_SMTP_HOST`、`DAYSJI_SMTP_FROM` | SMTP 主机与发件邮箱，缺项时邮箱登录不可用，Google 登录独立配置 |
 | `DAYSJI_SMTP_TLS`、`DAYSJI_SMTP_PORT` | `starttls` 默认 587，`ssl` 默认 465，校验服务器证书 |
 | `DAYSJI_SMTP_USER`、`DAYSJI_SMTP_PASSWORD` | 邮件服务要求认证时成对设置 |
 | `DAYSJI_AI_BASE_URL`、`DAYSJI_AI_API_KEY`、`DAYSJI_AI_MODEL` | OpenAI-compatible 服务的 HTTPS 基地址、访问凭证、模型名。服务在基地址后追加 `/chat/completions` |
 | `DAYSJI_AI_PROVIDER`、`DAYSJI_AI_RETENTION` | 客户端展示的真实提供方和留存、删除说明。AI 配置缺项时 `me.configured` 为 `false` |
 
-验证码 10 分钟有效，验证成功后仅可使用一次，每码最多尝试 5 次。发码按邮箱设 60 秒间隔和每小时 5 次上限，同时按来源地址限制发码与验证。进程重启后需要重新取码。登录、注册与找回共用邮箱验证。每次登录建立一个有效期 30 天的设备会话，撤销设备或退出立即使相应令牌失效。注销需以当前会话重新取码，成功后在一个事务中删除账号、设备、会话、同步项目、操作记录和 AI 结果。
+验证码 10 分钟有效，验证成功后仅可使用一次，每码最多尝试 5 次。发码按邮箱设 60 秒间隔和每小时 5 次上限，同时按来源地址限制发码与验证。进程重启后需要重新取码。邮箱账号首次登录即注册。每次登录建立一个有效期 30 天的设备会话，撤销设备或退出立即使相应令牌失效。注销邮箱账号需以当前会话重新取码，成功后在一个事务中删除账号、设备、会话、同步项目、操作记录和 AI 结果。
+
+## Google 测试登录
+
+[DaysJi 的 OAuth 客户端](https://console.cloud.google.com/auth/clients?project=daysji)供「大世记」测试使用。示例文件只包含公开 ID。服务端和两端均不需要 Web 客户端密钥。更换项目或签名时，应同步更新 Android 的 `GoogleAuth.WEB_CLIENT_ID`、iOS 的 `DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX` 和服务端环境变量。
+
+1. 手机通过 `auth/google/challenge` 提交 `platform`、`device`，取回 `clientId` 和有效期 5 分钟的一次性 `nonce`。Android 用 Credential Manager，iOS 用系统认证会话和 PKCE。只请求身份和邮箱。
+2. 原生宿主向 `auth/google` 提交相同的平台和设备名、挑战值及 `idToken`。服务端用 Google 验证库校验凭证，按 `sub` 认定账号。相同邮箱已有其他登录方式时停止合并。登录成功返回大世记会话及 `provider: google`。
+3. 注销 Google 账号要带当前会话和新挑战，通过 `account/delete/google` 再次验证同一身份。Google 登录不会授予私密区访问权。
+
+本地测试用隔离证书及测试声明验证服务端逻辑。真实授权还需要 Google 测试用户、对应平台签名和可达的账号服务。不要在日志中记录授权码、令牌或恢复凭据。
 
 ## 客户端对接
 
-全部接口为 `POST /v1/<op>`，请求体为 JSON。`auth/code`、`auth/login` 公开，其余使用 `Authorization: Bearer <token>`。无参数操作发送 `{}`。错误响应是非 2xx 和 `{ "error": "中文提示" }`。
+全部接口为 `POST /v1/<op>`，请求体为 JSON。`auth/code`、`auth/login`、`auth/google/challenge`、`auth/google` 公开，其余使用 `Authorization: Bearer <token>`。无参数操作发送 `{}`。错误响应是非 2xx 和 `{ "error": "中文提示" }`。
 
 - **账号和设备** — `auth/code` 接受 `email`，`auth/login` 接受 `email`、`code`、`device`。登录返回 `token`、`userId`、`email`、`deviceId`。`me` 返回当前账号、设备列表和 AI 授权及配置说明。`devices/revoke` 接受 `id`，`account/delete` 接受新验证码 `code`。
-- **同步** — `sync` 返回当前账号完整的 `items` 及 `conflicts`。传 `changes` 时，每项要求 `kind`、`id`、`base`、`opId`、`deleted`、`value`。新建使用 `base: 0`，删除使用 `value: null`。相同操作重复提交只确认原写入。版本不匹配时返回 HTTP 200、当前冲突项和当前完整清单，整批不写。已删 ID 持久保留删除标记，重新添加需使用新 ID。数据库保留操作、设备、版本和时间元数据，API 只提供当前内容和删除标记。一次提交最多 1000 项，HTTP 请求体最多 8 MiB。
-- **私密同步** — `vault` 与 `envelope` 仅接受 `{ "ciphertext": "标准 Base64" }`。使用客户端生成的随机标识，约定的 `root` 可用。恢复码、原始密钥、密文验证及解锁由客户端处理。服务端可观察账号归属、随机标识、版本、写入时间和密文大小。普通转私密时客户端可在同一批内提交密文、普通项删除及引用修改。被删除记录的明文和 AI 结果随该批撤下。
+- **同步** — `sync` 返回本设备有权读取的 `items` 及 `conflicts`。传 `changes` 时，每项要求 `kind`、`id`、`base`、`opId`、`deleted`、`value`。新建使用 `base: 0`，删除使用 `value: null`。相同操作重复提交只确认原写入。版本不匹配时返回 HTTP 200、当前冲突项和当前完整清单，整批不写。已删 ID 持久保留删除标记，重新添加需使用新 ID。数据库保留操作、设备、版本和时间元数据，API 只提供当前内容和删除标记。一次提交最多 1000 项，HTTP 请求体最多 8 MiB。
+- **私密同步**　首次登记需同时上传 `registerVault`、加密的 `vault/root` 和恢复信封 `envelope/root`。服务端保存独立随机授权凭据的摘要。恢复码和内容密钥只在端内使用。未授权设备可读取恢复信封及本设备的邀请信封，解开后通过 `vaultProof` 申请授权。临时凭据由已授权设备随邀请提交 `inviteProof`，绑定目标设备，10 分钟内单次有效。撤销后重新登录需要再次授权。旧格式私密区在端内解锁后升级登记。
+- **普通转私密**　`privacyTransfer: true` 只能用于撤下普通记录，必须和已授权设备的新版私密密文同批提交。冲突时整批回滚，成功后清除普通原文、历史及关联 AI 任务。收到迁移标记的设备需停止展示旧副本。客户端核对密文与删除回执后才清除待确认状态。
 - **历史版本**　向 `sync` 单独提交 `{"history":"普通记录 ID"}`，按时间倒序返回当前账号这条记录最近 30 个已被替换的版本。删除原文时同一事务清除旧版本。私密记录不存明文历史。
 - **AI 整理** — 使用 `ai/consent` 的 `enabled` 改变授权，`ai/run` 以 `id`、`version` 显式提交已同步的普通条目。客户端负责选择新写条目或用户指定的历史条目。配置完整后才可开启授权，提供方、模型、服务地址或留存说明改变后需要重新授权。后台队列独立于保存，最多发送 1200 字经标识遮蔽的正文片段。`ai/results` 返回 `pending`、`failed` 或 `ready`，可用结果的标签、对象、动作、摘句及事实状态带同版本的逐字证据，原文中的时间表述由摘句和证据保留。撤回停止排队任务并阻止在途结果发布，`ai/clear` 清除已发布和未完成的整理。修改、删除或转私密会使相关版本的任务和结果立即失效。已传到提供方的数据按配置展示的保留规则处理。
 

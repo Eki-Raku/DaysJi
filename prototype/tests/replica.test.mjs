@@ -8,7 +8,7 @@ import { derivedChains, revise } from '../src/insights.ts'
 const hooks = registerHooks({
   resolve(name, ctx, next) {
     return next(
-      /^\.\/(?:replica|model|offlineRules|reviewRules|planRules)$/.test(name) ? name + '.ts' : name,
+      /^\.\/(?:replica|syncReview|model|offlineRules|reviewRules|planRules)$/.test(name) ? name + '.ts' : name,
       ctx,
     )
   },

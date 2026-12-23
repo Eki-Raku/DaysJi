@@ -4,6 +4,7 @@ export type Photo = {
   boxes?: { x: number; y: number; width: number; height: number }[]
 }
 type Calls = {
+  googleAuth: [{ device: string; token?: string }, import('./replica').Session | null]
   exportRecords: [{ text: string; private: boolean }, null]
   load: [undefined, { ordinary: string | null }]
   save: [{ ordinary: string; vault?: string }, null]

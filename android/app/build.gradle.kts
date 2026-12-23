@@ -89,6 +89,10 @@ androidComponents.onVariants { variant ->
 
 dependencies {
     implementation("androidx.core:core:1.18.0")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

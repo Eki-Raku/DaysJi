@@ -1,5 +1,6 @@
 import { digestRows, reviewable } from './reviewRules'
 import { add, zonedTime } from './model'
+import { factClauses, inferAction, isFactEntry } from './planRules'
 import type { Data, Entry, Plan } from './types'
 
 export type ReminderPrefs = {
@@ -60,6 +61,43 @@ export function planTime(plan: Plan, delivery: string, timeZone?: string): numbe
   return localTime(add(plan.due, -advance), plan.clock || delivery, timeZone)
 }
 
+export function reviewTime(day: string, pref: ReminderPrefs): number {
+  return localTime(day, pref.delivery, pref.timeZone)
+}
+
+export function planReminderEligible(plan: Plan, privateEntries: ReadonlySet<string>): boolean {
+  return !plan.done && !plan.private && !(plan.source && privateEntries.has(plan.source)) &&
+    !plan.completed?.some((id) => privateEntries.has(id))
+}
+
+export function reviewEntries(entries: Entry[], pref: ReminderPrefs, now: Date) {
+  const today = zonedTime(now, pref.timeZone).slice(0, 10)
+  return entries.filter(
+    (entry) =>
+      reviewable(entry, today, false) &&
+      (entry.date < today ||
+        (entry.date === today && !(localTime(entry.date, entry.time, pref.timeZone) > +now))),
+  )
+}
+
+export function reviewSelection(entries: Entry[], pref: ReminderPrefs, day: string) {
+  const visible = entries
+    .filter((entry) => reviewable(entry, day, false) && entry.date < day)
+    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
+  const memories = pref.memory
+    ? visible.filter((entry) => isDay(entry.date) && entry.date.slice(4) === day.slice(4))
+    : []
+  const previous = add(day, -1)
+  const periods = [
+    pref.month && day.endsWith('-01') ? previous.slice(0, 7) : '',
+    pref.year && day.endsWith('-01-01') ? previous.slice(0, 4) : '',
+  ].filter(Boolean).flatMap((period) => {
+    const rows = digestRows(visible, period, day, pref.omitted, false).filter((row) => row.selected)
+    return rows.length ? [{ period, rows }] : []
+  })
+  return { memories, periods }
+}
+
 function nextAnniversary(
   date: string,
   currentYear: number,
@@ -83,7 +121,7 @@ export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route:
   if (pref.due) {
     const privateEntries = new Set(data.entries.filter((entry) => entry.private).map((entry) => entry.id))
     for (const plan of data.plans) {
-      if (plan.done || plan.private || (plan.source && privateEntries.has(plan.source))) continue
+      if (!planReminderEligible(plan, privateEntries)) continue
       const at = planTime(plan, pref.delivery, pref.timeZone)
       if (at > after) due.set(plan.id, at)
     }
@@ -100,12 +138,7 @@ export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route:
     (pref.memory || pref.month || pref.year)
   ) {
     const today = zonedTime(now, pref.timeZone).slice(0, 10)
-    const entries = data.entries.filter(
-      (entry) =>
-        reviewable(entry, today, false) &&
-        (entry.date < today ||
-          (entry.date === today && !(localTime(entry.date, entry.time, pref.timeZone) > after))),
-    )
+    const entries = reviewEntries(data.entries, pref, now)
     const reviewDays = new Set<string>()
     if (pref.memory) {
       for (const entry of entries) {
@@ -222,17 +255,19 @@ function chainName(group: string): string {
 }
 
 // 签名没有隐私状态。私密编辑应传空候选，普通编辑也只从普通记录复用字段。
-export function inferFields(text: string, items: Entry[]): { object: string; tags: string[] } {
+export function inferFields(text: string, items: Entry[]): { object: string; tags: string[]; action: string } {
+  const action = inferAction(text)
+  const facts = factClauses(text).join('，')
   const tags = new Set<string>()
   if (purifier.test(text)) ['维护', '净水器'].forEach((tag) => tags.add(tag))
   if (housing.test(text)) tags.add('住房')
   if (family.test(text)) ['家庭', '成长'].forEach((tag) => tags.add(tag))
   if (/跑步|慢跑/.test(text)) tags.add('运动')
   if (/旅行|旅游|看海/.test(text)) tags.add('旅行')
-  if (!canAssociate(text)) return { object: '', tags: [...tags] }
+  if (!facts || !canAssociate(facts)) return { object: '', tags: [...tags], action }
 
-  const stated = statedGroups(text)
-  if (!stated || stated.length) return { object: stated?.[0] ?? '', tags: [...tags] }
+  const stated = statedGroups(facts)
+  if (!stated || stated.length) return { object: stated?.[0] ?? '', tags: [...tags], action }
 
   const matches = items.filter((item) => {
     const object = item.object.trim()
@@ -244,7 +279,7 @@ export function inferFields(text: string, items: Entry[]): { object: string; tag
       object &&
       !genericObjects.has(object) &&
       (object !== '女儿' || family.test(text)) &&
-      text.includes(object)
+      facts.includes(object)
     )
   })
   const objects = new Set(matches.map((item) => item.object.trim()))
@@ -252,17 +287,18 @@ export function inferFields(text: string, items: Entry[]): { object: string; tag
   if (object) {
     for (const item of matches) item.tags.forEach((tag) => tags.add(tag))
   }
-  return { object, tags: [...tags] }
+  return { object, tags: [...tags], action }
 }
 
 function entryGroups(entry: Entry): string[] {
-  if (entry.pending || !isDay(entry.date) || !canAssociate(entry.text)) return []
-  const stated = statedGroups(entry.text)
+  const facts = factClauses(entry.text).join('，')
+  if (!facts || !isFactEntry(entry) || !isDay(entry.date) || !canAssociate(facts)) return []
+  const stated = statedGroups(facts)
   if (!stated) return []
   const object = entry.object.trim() || stated[0] || (family.test(entry.text) ? '女儿' : '')
   if (!object || genericObjects.has(object)) return []
-  // 清楚写在同一处房子里的安装可以同时延续房屋和设备的链。
-  if (stated.length) return stated.includes(object) ? stated : []
+  // 明确填写的对象优先，安装原文与对象一致时也可延续房屋的链。
+  if (stated.includes(object)) return stated
   return [object]
 }
 

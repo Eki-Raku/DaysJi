@@ -69,6 +69,9 @@ class Settings:
     allowed_origins: tuple[str, ...] = ()
     smtp: SMTP | None = None
     model: Model | None = None
+    google_web_client_id: str = ""
+    google_ios_client_id: str = ""
+    google_android_client_id: str = ""
 
     @classmethod
     def from_env(cls):
@@ -100,4 +103,12 @@ class Settings:
         )
         if "*" in origins:
             raise ValueError("请配置具体的跨域来源")
-        return cls(Path(get("DAYSJI_DB_PATH", str(cls.database))), origins, smtp, model)
+        return cls(
+            Path(get("DAYSJI_DB_PATH", str(cls.database))),
+            origins,
+            smtp,
+            model,
+            google_web_client_id=get("DAYSJI_GOOGLE_WEB_CLIENT_ID", "").strip(),
+            google_ios_client_id=get("DAYSJI_GOOGLE_IOS_CLIENT_ID", "").strip(),
+            google_android_client_id=get("DAYSJI_GOOGLE_ANDROID_CLIENT_ID", "").strip(),
+        )

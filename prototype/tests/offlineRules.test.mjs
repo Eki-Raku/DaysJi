@@ -213,6 +213,15 @@ test('五条房子样例按对象入链，安装记录同时属于安家和设�
     ['E', 'D', 'C'],
   )
   assert.equal(data.entries.find(({ id }) => id === 'D').object, '')
+  assert.deepEqual(
+    data.entries.filter(({ text }) => text.includes('净水器')).map(({ id }) => id).sort(),
+    ['C', 'D', 'E'],
+  )
+  assert.deepEqual(
+    data.entries.filter(({ object, action }) => object === '河畔路厨房净水器' && action === '换芯').map(({ id }) => id),
+    ['E'],
+  )
+  assert.deepEqual(data.entries.map(({ action }) => action).reverse(), ['看房', '签约', '安装', '换芯', '换芯'])
   assert.deepEqual(data.plans, [])
 })
 
@@ -238,11 +247,28 @@ test('否定、尚未发生与不同所有人可保留分类，未写地点或�
   assert.equal(inferFields('河畔路新家的厨房装好了净水器', data.entries).object, '河畔路厨房净水器')
   assert.equal(inferFields('早上在公园跑步', data.entries).object, '')
   const typed = entry('personal', '2026-01-03', '写完了《旧书店》', { object: '旧书店', tags: ['阅读'] })
-  assert.deepEqual(inferFields('今天又想起《旧书店》', [typed]), { object: '旧书店', tags: ['阅读'] })
+  assert.deepEqual(inferFields('今天又想起《旧书店》', [typed]), {
+    object: '旧书店',
+    tags: ['阅读'],
+    action: '',
+  })
   assert.deepEqual(inferFields('今天又想起《旧书店》', [{ ...typed, private: true }]), {
     object: '',
     tags: [],
+    action: '',
   })
+})
+
+test('动作取自已经发生的原文，收货与修漏水分别归类', () => {
+  for (const [text, action] of [
+    ['河畔路厨房净水器换了滤芯，90 天后再换', '换芯'],
+    ['收到滤芯，打算下个月换芯', '收货'],
+    ['净水器接头修好了漏水', '修漏水'],
+    ['净水器换芯失败了', ''],
+    ['90 天后换芯', ''],
+    ['预约了净水器换芯', ''],
+  ]) assert.equal(inferFields(text, []).action, action, text)
+  assert.equal(inferFields('河畔路厨房净水器换了滤芯，打算 90 天后再换', []).object, '河畔路厨房净水器')
 })
 
 test('只处理新记录，尊重隐藏链、人工改名与移出，普通区和私密区独立', () => {

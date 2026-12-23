@@ -1,11 +1,56 @@
-import { add, diff, nextDue } from './model'
-import type { Entry, Plan, Unit } from './types'
+import { add, diff, nextDue } from './model.ts'
+import type { Data, Entry, Plan, Unit } from './types'
 
 export type RescheduleScope = 'current' | 'rule'
 
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
-const nonFactPattern =
-  /没(?:有|能)?(?:换|修|完成|做|办|签|还|上油|保养|弄完|搞定)|尚未|还没|未完成|已取消|取消了(?:计划|提醒|换芯|保养|维修|预约|签约|看房|搬家|安装)?|打算|准备(?:去|要|换|修|做|办|签|买|搬|装|还|保养)|计划(?:要|去|下|换|修|做|办|签|买|搬|装)|拟于|可能会?|或许|也许|(?:明天|下周|下个月|改天|下次)再(?:换|修|做|办|签|买|还|弄)/
+const negativeOutcome =
+  /(?:没(?:有|能|法)?|尚?未(?:能)?)(?:换|修|完成|做|办|签|还|上油|保养|弄完|搞定|去看|看房|入住|装|搬|交付|成功)|尚未|还没|取消(?:了|计划|提醒|换芯|保养|维修|预约|签约|看房|搬家|安装)|失败|延期|推迟|告吹|不成功/
+const intention =
+  /打算|拟于|可能|或许|也许|(?:准备|计划|需要|想要?|该|待|决定)(?:着|要|去|下|换|修|做|办|签|买|搬|装|还|保养)|(?:预约|提醒)(?:了)?.{0,12}(?:换芯|换滤芯|修漏水|签约|搬家|安装)/
+const futureAction =
+  /(?:明天|后天|下周|下个?月|明年|改天|以后|下次|过\s*[\d一二两三四五六七八九十]+\s*(?:天|周|月|年)|[\d一二两三四五六七八九十]+\s*(?:天|周|个?月|年)后).*?(?:换|修|做|办|签|买|还|搬|装|保养|弄)/
+const failedFollowup = /^(?:但(?:是)?|结果|后来|最后|仍然|还是|却|可惜|尝试后)*(?:没(?:有|能)?(?:成功|换成|修好|装好|完成)|未成功|失败了?|告吹了?)/
+const deferredFollowup = /^(?:先(?:放着|等等|搁着|记一下)|(?:下次|改天|以后)再|记一下|待定|待确认|到时再说)/
+const actions: [string, RegExp][] = [
+  ['换芯', /(?:更换|换)(?:好|完|下|上|了|过|又|新|一次|一[个只套支枚]|净水器|的|\s)*(?:滤[芯心]|芯)|滤[芯心](?:已经|已)?(?:更换|换)(?:好了|好|过|完了|了)/],
+  ['安装', /(?:安装|装)(?:好|完|上|了)*(?:厨房)?净水器|安装(?:好了|好|完了|完|了)|装好了/],
+  ['修漏水', /(?:修|处理|解决)(?:理|复|好|了)*(?:净水器|接头|的)*漏水|换(?:好|了)?(?:密封圈|垫圈)/],
+  ['收货', /收(?:到|了)(?:新|的|一[个只套支枚]|\s)*(?:滤[芯心]|净水器|包裹|货物|快递)|滤[芯心](?:已经|已)?(?:到货|到了)|收货|签收|到货/],
+  ['看房', /看房|(?:去看|看过|看了)(?:了)?[^，。；]{0,20}(?:房子|新房|住房)/],
+  ['签约', /签下|签了(?:约|合同)|签约/],
+  ['搬家', /搬家|搬进|搬到/],
+  ['入住', /入住|住进/],
+  ['还书', /还书|(?:归还|还了)[^，。；]{0,16}(?:书|图书)/],
+  ['保养', /保养|上(?:了)?油/],
+]
+
+export function factClauses(text: string): string[] {
+  const parts = text
+    .split(/[，。！？；,.!?;\n]+|(?:并|然后|再|又|还)(?=给|帮|替|为)/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const facts: string[] = []
+  for (const part of parts) {
+    if (failedFollowup.test(part)) facts.pop()
+    else if (
+      !negativeOutcome.test(part) &&
+      !intention.test(part) &&
+      !futureAction.test(part) &&
+      !deferredFollowup.test(part)
+    ) facts.push(part)
+  }
+  return facts
+}
+
+function mentionedActions(text: string): string[] {
+  return actions.filter(([, pattern]) => pattern.test(text)).map(([action]) => action)
+}
+
+export function inferAction(text: string): string {
+  const names = mentionedActions(factClauses(text).join('，'))
+  return names.length === 1 ? names[0] : ''
+}
 
 export function isIsoDay(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
@@ -36,19 +81,50 @@ export function matchesObject(planObject: string, entryObject: string): boolean 
   return target.some((item) => actual.includes(item))
 }
 
-export function isFactEntry(entry: Pick<Entry, 'text' | 'pending'>): boolean {
-  if (entry.pending) return false
-  return !nonFactPattern.test(entry.text)
+export function isGeneratedCompletion(entry: Pick<Entry, 'text'> & Partial<Pick<Entry, 'tags'>>): boolean {
+  return !!entry.tags?.includes('完成') && /^完成了「[^」]+」。$/.test(entry.text)
+}
+
+export function isFactEntry(entry: Pick<Entry, 'text' | 'pending'> & Partial<Pick<Entry, 'tags'>>): boolean {
+  return !entry.pending && (!entry.text.trim() || isGeneratedCompletion(entry) || factClauses(entry.text).length > 0)
+}
+
+function matchesPlanActivity(plan: Plan, entry: Entry): boolean {
+  if (!entry.text.trim() || !isFactEntry(entry)) return false
+  const wantedObject = plan.object.trim()
+  const recordedObject = entry.object.trim()
+  if (wantedObject && recordedObject && !matchesObject(wantedObject, recordedObject)) return false
+
+  const configuredAction = plan.action.trim()
+  const planActions = mentionedActions(configuredAction || plan.title)
+  const wantedAction = planActions.length === 1 ? planActions[0] : configuredAction
+  const action = inferAction(entry.action) || entry.action.trim()
+  if (wantedAction && action && action !== wantedAction) return false
+  if (entry.text === `完成了「${plan.title}」。` && entry.tags.includes('完成')) return true
+
+  const clauses = factClauses(entry.text)
+  const targets = splitObjects(wantedObject)
+  const mentionsTarget = (clause: string) => targets.some((object) => clause.includes(object))
+  // If the raw text names the target, use only those clauses to bind the action to it.
+  const namedTarget = clauses.filter(mentionsTarget)
+  if (wantedObject && !recordedObject && !namedTarget.length) return false
+  const relevant = namedTarget.length ? namedTarget : clauses
+  if (!wantedAction) return true
+  const knownAction = actions.some(([name]) => name === wantedAction)
+  return relevant.some((clause) => {
+    const names = mentionedActions(clause)
+    if (names.length) return names.includes(wantedAction) || (!knownAction && clause.includes(wantedAction))
+    if (clause.includes(wantedAction)) return true
+    return action === wantedAction &&
+      /^(?:完成了「|(?:今天|刚刚|已经|终于)?(?:做完了|办妥了|搞定了|处理好了|完成了)$)/.test(clause)
+  })
 }
 
 export function isCompletionCandidate(plan: Plan, entry: Entry, actualDate: string): boolean {
   if (!isIsoDay(actualDate) || entry.date !== actualDate) return false
   if (!!entry.private !== !!plan.private) return false
-  if (plan.completed?.includes(entry.id)) return false
-  if (!isFactEntry(entry)) return false
-  if (plan.object.trim() && entry.object.trim() && !matchesObject(plan.object, entry.object)) return false
-  if (plan.action.trim() && entry.action.trim() && entry.action.trim() !== plan.action.trim()) return false
-  return true
+  if (plan.source === entry.id || plan.completed?.includes(entry.id)) return false
+  return matchesPlanActivity(plan, entry)
 }
 
 export function getCompletionCandidates(plan: Plan, entries: Entry[], actualDate: string): Entry[] {
@@ -57,19 +133,11 @@ export function getCompletionCandidates(plan: Plan, entries: Entry[], actualDate
 
 export function isBeforeLatestCompletion(plan: Plan, entries: Entry[], actualDate: string): boolean {
   if (plan.mode !== '滚动' || !isIsoDay(actualDate)) return false
-  return entries.some(
-    (item) =>
-      !!item.private === !!plan.private &&
-      !!plan.completed?.includes(item.id) &&
-      isIsoDay(item.date) &&
-      item.date > actualDate,
-  )
+  return planIntervalEntries(plan, entries).some((item) => item.date > actualDate)
 }
 
 export function planIntervalEntries(plan: Plan, entries: Entry[]): Entry[] {
   const completedIds = new Set(plan.completed || [])
-  const wantObject = plan.object.trim()
-  const wantAction = plan.action.trim()
   const seen = new Set<string>()
   const result: Entry[] = []
 
@@ -80,15 +148,7 @@ export function planIntervalEntries(plan: Plan, entries: Entry[]): Entry[] {
     if (!inCompleted && !isSource) continue
     if (!!entry.private !== !!plan.private) continue
     if (!isIsoDay(entry.date)) continue
-    if (!isFactEntry(entry)) continue
-
-    if (isSource && !inCompleted) {
-      if (wantObject && !matchesObject(wantObject, entry.object)) continue
-      if (wantAction && entry.action.trim() !== wantAction) continue
-    } else {
-      if (wantObject && entry.object.trim() && !matchesObject(wantObject, entry.object)) continue
-      if (wantAction && entry.action.trim() && entry.action.trim() !== wantAction) continue
-    }
+    if (!matchesPlanActivity(plan, entry)) continue
 
     seen.add(entry.id)
     result.push(entry)
@@ -224,6 +284,50 @@ export function buildCompletionEntry(plan: Plan, actualDate: string, id: string)
   }
 }
 
+export function applyPlanCompletion(
+  data: Data,
+  plan: Plan,
+  actualDate: string,
+  recordId: string,
+  newId: string,
+) {
+  if (plan.done || !data.plans.includes(plan) || !isIsoDay(actualDate) || (!recordId && !newId)) {
+    throw Error('内容已更新')
+  }
+  if (isBeforeLatestCompletion(plan, data.entries, actualDate)) {
+    throw Error('完成日早于上一次完成，请补记为历史记录')
+  }
+  const existing = data.entries.find((entry) => entry.id === (recordId || newId))
+  if ((recordId || existing) && (!existing || !isCompletionCandidate(plan, existing, actualDate))) {
+    throw Error('内容已更新')
+  }
+  const entry = existing || buildCompletionEntry(plan, actualDate, newId)
+  const next = {
+    ...plan,
+    due: nextDue(plan, actualDate),
+    done: plan.mode === '一次',
+    snooze: undefined,
+    completed: [...(plan.completed || []), entry.id],
+  }
+  return {
+    entry,
+    plan: next,
+    data: {
+      ...data,
+      entries: existing ? data.entries : [entry, ...data.entries],
+      plans: data.plans.map((item) => (item === plan ? next : item)),
+      chains: data.chains.map((chain) =>
+        !!chain.private === !!plan.private &&
+        plan.source &&
+        chain.ids.includes(plan.source) &&
+        !chain.ids.includes(entry.id)
+          ? { ...chain, ids: [...chain.ids, entry.id] }
+          : chain,
+      ),
+    },
+  }
+}
+
 export function validatePlanForm(input: {
   title: string
   mode: Plan['mode']
@@ -334,7 +438,7 @@ export function getTodaySections(input: { date: string; today: string; entries: 
       (entry) =>
         !entry.hidden &&
         isFactEntry(entry) &&
-        entry.date.length === 10 &&
+        isIsoDay(entry.date) &&
         entry.date < date &&
         entry.date.slice(4) === date.slice(4),
     )

@@ -2,6 +2,7 @@ import { History } from './Account'
 import { Suggestion } from './AiService'
 import { isNative } from './native'
 import { inferFields } from './offlineRules'
+import { fingerprint } from './replica'
 import Spot, { autoKind, isMotif, motifLabels, motifs, type Motif } from './Spot'
 import { useState, useEffect, useRef, useLayoutEffect, type KeyboardEvent } from 'react'
 import {
@@ -31,30 +32,26 @@ import {
   canSaveComposer,
   createComposerSnapshot,
   formatEntryDateLabel,
+  getDatePrecision,
+  getEditDatePlanImpacts,
   getLeaveAction,
   hasManualMetadata,
   hasMeaningfulText,
   isEmptyLegacyDraft,
+  isFutureEntryDate,
   isSnapshotDirty,
+  isUnoccurredText,
+  mergeInferredFields,
   parseTags,
   resolveDetailMotif,
+  switchDatePrecision,
   type ComposerEntry,
+  type EntryDatePrecision,
   type LeaveAction,
   type PlanMoveMode,
 } from './composerLogic'
-import Ocr from './Ocr'
+import Ocr, { type OcrHandle } from './Ocr'
 import './composer.css'
-
-function infer(text: string, items: Entry[]) {
-  const matched = items.find((e) => e.object && text.includes(e.object))
-  if (matched) return { object: matched.object, tags: matched.tags }
-  if (/净水器|滤芯/.test(text)) return { object: '河畔路厨房净水器', tags: ['维护', '净水器'] }
-  if (/跑步|慢跑/.test(text)) return { object: '沿江跑步', tags: ['运动'] }
-  if (/女儿/.test(text)) return { object: '女儿', tags: ['家庭', '成长'] }
-  if (/搬家|新房|看房/.test(text)) return { object: '河畔路的家', tags: ['住房'] }
-  if (/旅行|旅游|看海/.test(text)) return { object: '', tags: ['旅行'] }
-  return { object: '', tags: [] }
-}
 
 function useOverlayFocus(
   open: boolean,
@@ -293,10 +290,14 @@ function Write({ l }: { l: Layer }) {
       initRef.current.tags,
       initRef.current.chain,
       initRef.current.remind,
+      getDatePrecision(initRef.current.entry.date),
     ),
   )
 
   const [e, set] = useState<ComposerEntry>(initRef.current.entry)
+  const [precision, setPrecision] = useState<EntryDatePrecision>(
+    getDatePrecision(initRef.current.entry.date),
+  )
   const [extra, expand] = useState(initRef.current.extra)
   const [tags, setTags] = useState(initRef.current.tags)
   const [chain, join] = useState(initRef.current.chain)
@@ -313,6 +314,7 @@ function Write({ l }: { l: Layer }) {
   const planDialogRef = useRef<HTMLDivElement>(null)
   const savingRef = useRef(false)
   const cleanedLegacyRef = useRef(false)
+  const touchedFieldsRef = useRef({ tags: false, object: false, action: false })
 
   useKeyboardInset(composerRef)
   useOverlayFocus(!!leaveMode, leaveDialogRef)
@@ -346,15 +348,36 @@ function Write({ l }: { l: Layer }) {
   const previewMotif = e.icon && isMotif(e.icon) ? e.icon : autoPreview
   const hasText = hasMeaningfulText(e.text)
   const canSubmit = canSaveComposer(e.text, e.date)
-  const dirty = isSnapshotDirty(createComposerSnapshot(e, tags, chain, remind), initialSnapshotRef.current)
+  const dirty = isSnapshotDirty(
+    createComposerSnapshot(e, tags, chain, remind, precision),
+    initialSnapshotRef.current,
+  )
 
   const linkedEditPlans = editing
     ? plans.filter((p) => p.source === editing.id || p.completed?.includes(editing.id))
     : []
+  const editNextPending = isFutureEntryDate(e.date.trim(), today) || isUnoccurredText(e.text.trim())
+  const editPlanImpacts =
+    editing && editPlanConfirm
+      ? getEditDatePlanImpacts({
+          editing,
+          nextDate: e.date.trim(),
+          nextText: e.text.trim(),
+          nextPending: editNextPending,
+          plans,
+          entries,
+        })
+      : []
+  const hasBlockedPlanImpact = editPlanImpacts.some((impact) => Boolean(impact.blockedReason))
 
   const patch = (o: Partial<ComposerEntry>) => {
     set((curr) => ({ ...curr, ...o }))
     if (saveError) setSaveError('')
+  }
+
+  const handlePrecisionChange = (nextPrecision: EntryDatePrecision) => {
+    setPrecision(nextPrecision)
+    patch({ date: switchDatePrecision(e.date, nextPrecision) })
   }
 
   const executeSave = async () => {
@@ -375,16 +398,32 @@ function Write({ l }: { l: Layer }) {
         }
       }
 
-      const attrs = (isNative ? inferFields : infer)(text, !changed ? entries : [])
+      const isUnoccurred = isUnoccurredText(text)
+      const isFuture = isFutureEntryDate(dateValue, today)
+      const attrs: { object: string; tags: string[]; action?: string } = inferFields(
+        text,
+        !changed ? entries : [],
+      )
+      const merged = mergeInferredFields({
+        object: e.object,
+        action: e.action,
+        tags: parsedTags,
+        touched: touchedFieldsRef.current,
+        inferred: attrs,
+        isEditing: Boolean(editing),
+        enabled: Boolean(pref.ai || e.private),
+        isUnoccurred: isUnoccurred || isFuture,
+      })
+
       const next: ComposerEntry = {
         ...e,
         date: dateValue,
-        pending: dateValue > today || /后来没|打算|可能要|计划下/.test(text),
+        pending: isFuture || isUnoccurred,
         title: editing && text === editing.text ? editing.title : undefined,
         text,
-        tags: parsedTags,
-        object: e.object.trim(),
-        action: e.action.trim(),
+        tags: merged.tags,
+        object: merged.object,
+        action: merged.action,
         icon: e.icon && isMotif(e.icon) ? e.icon : undefined,
       }
       delete next.draftChain
@@ -392,15 +431,21 @@ function Write({ l }: { l: Layer }) {
       if (!next.icon) delete next.icon
 
       let link = chain
-      if ((pref.ai || e.private) && !editing && !extra && !parsedTags.length && !next.object) {
-        next.tags = attrs.tags
-        next.object = attrs.object
-        if (!isNative && !changed && attrs.object) {
-          link =
-            chains.find(
-              (c) => !c.hidden && entries.some((a) => a.object === attrs.object && c.ids.includes(a.id)),
-            )?.id || ''
-        }
+      if (
+        (pref.ai || e.private) &&
+        !editing &&
+        !extra &&
+        !isUnoccurred &&
+        !isFuture &&
+        !changed &&
+        !isNative &&
+        merged.object &&
+        !link
+      ) {
+        link =
+          chains.find(
+            (c) => !c.hidden && entries.some((a) => a.object === merged.object && c.ids.includes(a.id)),
+          )?.id || ''
       }
       if (changed) next.source = undefined
 
@@ -571,17 +616,36 @@ function Write({ l }: { l: Layer }) {
         <div className="composer-scroll">
           <div className="composer-meta">
             <div className="composer-meta-left">
-              <label className="datebtn">
-                <CalendarDays size={18} />
-                {formatEntryDateLabel(e.date, today)}
-                <ChevronDown size={16} />
-                <input
-                  type="date"
-                  aria-label="发生日期"
-                  value={e.date.length === 10 ? e.date : ''}
-                  onChange={(ev) => patch({ date: ev.target.value })}
-                />
-              </label>
+              {precision === 'pending' ? (
+                <span className="composer-date-static" aria-label="发生日期：年份待定">
+                  <CalendarDays size={18} />
+                  {formatEntryDateLabel(e.date, today)}
+                </span>
+              ) : precision === 'month' ? (
+                <label className="datebtn">
+                  <CalendarDays size={18} />
+                  {formatEntryDateLabel(e.date, today)}
+                  <ChevronDown size={16} />
+                  <input
+                    type="month"
+                    aria-label="发生年月"
+                    value={/^\d{4}-(?:0[1-9]|1[0-2])$/.test(e.date) ? e.date : ''}
+                    onChange={(ev) => patch({ date: ev.target.value })}
+                  />
+                </label>
+              ) : (
+                <label className="datebtn">
+                  <CalendarDays size={18} />
+                  {formatEntryDateLabel(e.date, today)}
+                  <ChevronDown size={16} />
+                  <input
+                    type="date"
+                    aria-label="发生日期"
+                    value={e.date.length === 10 ? e.date : ''}
+                    onChange={(ev) => patch({ date: ev.target.value })}
+                  />
+                </label>
+              )}
               <button
                 ref={iconBtnRef}
                 type="button"
@@ -606,7 +670,38 @@ function Write({ l }: { l: Layer }) {
             )}
           </div>
 
-          {e.date !== today && <div className="hint">将记录在 {e.date || '所选日期'}</div>}
+          <div className="composer-precision" role="group" aria-label="日期精度">
+            {(
+              [
+                ['day', '具体日'],
+                ['month', '仅年月'],
+                ['pending', '年份待定'],
+              ] as const
+            ).map(([modeKey, label]) => (
+              <button
+                key={modeKey}
+                type="button"
+                aria-pressed={precision === modeKey}
+                onClick={() => handlePrecisionChange(modeKey)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {e.date !== today && (
+            <div className="hint">
+              {precision === 'pending'
+                ? e.date === '待定'
+                  ? '年份待定，不计入具体日、间隔或自动提醒'
+                  : `将记录在 ${formatEntryDateLabel(e.date, today)}`
+                : precision === 'month'
+                  ? e.date
+                    ? `将记录在 ${e.date}（日期未定，不计入具体日或提醒）`
+                    : '请选择年月'
+                  : `将记录在 ${e.date || '所选具体日期'}`}
+            </div>
+          )}
           {chain && (
             <button type="button" className="pill" onClick={() => join('')}>
               加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」 ×
@@ -667,6 +762,7 @@ function Write({ l }: { l: Layer }) {
                   value={tags}
                   placeholder="用顿号或逗号分隔"
                   onChange={(ev) => {
+                    touchedFieldsRef.current.tags = true
                     setTags(ev.target.value)
                     if (saveError) setSaveError('')
                   }}
@@ -677,7 +773,10 @@ function Write({ l }: { l: Layer }) {
                   对象
                   <input
                     value={e.object}
-                    onChange={(ev) => patch({ object: ev.target.value })}
+                    onChange={(ev) => {
+                      touchedFieldsRef.current.object = true
+                      patch({ object: ev.target.value })
+                    }}
                     placeholder="多项用顿号分隔"
                   />
                 </label>
@@ -685,7 +784,10 @@ function Write({ l }: { l: Layer }) {
                   动作
                   <input
                     value={e.action}
-                    onChange={(ev) => patch({ action: ev.target.value })}
+                    onChange={(ev) => {
+                      touchedFieldsRef.current.action = true
+                      patch({ action: ev.target.value })
+                    }}
                     placeholder="例如换芯"
                   />
                 </label>
@@ -879,19 +981,66 @@ function Write({ l }: { l: Layer }) {
               </div>
               <div className="composer-dialog-body">
                 <p>
-                  发生日期将从 <strong>{editing?.date || '未定'}</strong> 改为{' '}
-                  <strong>{e.date.trim()}</strong>。
+                  发生日期将从{' '}
+                  <strong>{formatEntryDateLabel(editing?.date || '', today)}</strong> 改为{' '}
+                  <strong>{formatEntryDateLabel(e.date.trim(), today)}</strong>。
                 </p>
-                <div className="note">
-                  <strong>关联计划</strong>
-                  <p>{linkedEditPlans.map((p) => `${p.title}（${p.due}）`).join('、')}</p>
-                  <small>保存后请前往「提醒」页核对受影响的期次、间隔与下次日期。</small>
+                <div className="composer-plan-impacts">
+                  {editPlanImpacts.map((impact) => (
+                    <div
+                      key={impact.planId}
+                      className={`composer-plan-impact${impact.blockedReason ? ' composer-plan-impact--blocked' : ''}`}
+                    >
+                      <strong>
+                        {impact.title}
+                        {' · '}
+                        {impact.role === 'completed' ? '完成记录' : '计划依据'}
+                      </strong>
+                      <dl>
+                        <dt>受影响期次</dt>
+                        <dd>{impact.periodLabel}</dd>
+                        <dt>间隔</dt>
+                        <dd>
+                          {impact.previousIntervalDays !== impact.nextIntervalDays &&
+                          !impact.blockedReason ? (
+                            <>
+                              {impact.previousIntervalLabel}
+                              {' → '}
+                              <span className="composer-impact-change">{impact.nextIntervalLabel}</span>
+                            </>
+                          ) : (
+                            impact.nextIntervalLabel
+                          )}
+                        </dd>
+                        <dt>下次日期</dt>
+                        <dd>
+                          {impact.blockedReason ? (
+                            '请先修正日期或正文'
+                          ) : impact.nextDue !== impact.previousDue ? (
+                            <>
+                              {impact.previousDue}
+                              {' → '}
+                              <span className="composer-impact-change">{impact.nextDue}</span>
+                            </>
+                          ) : (
+                            `${impact.previousDue}（不变）`
+                          )}
+                        </dd>
+                      </dl>
+                      {impact.blockedReason && (
+                        <p className="composer-impact-blocked" role="alert">
+                          {impact.blockedReason}
+                        </p>
+                      )}
+                      {!impact.blockedReason && impact.note && <small>{impact.note}</small>}
+                    </div>
+                  ))}
                 </div>
                 <div className="confirm-stack">
                   <button
                     type="button"
                     className="primary"
-                    disabled={saving}
+                    disabled={saving || hasBlockedPlanImpact}
                     onClick={() => void executeSave()}
                   >
                     {saving ? '保存中…' : '确认保存修改'}
@@ -936,7 +1085,37 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
   const [planMove, setPlanMove] = useState<PlanMoveMode>('move')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
+  const [recordDirty, setRecordDirty] = useState<boolean | null>(null)
   const busyRef = useRef(false)
+
+  const syncVersion = app.journal.meta?.versions['entry/' + e.id]
+  const hasEntryConflict = Boolean(
+    app.journal.meta?.conflicts.some((r) => r.kind === 'entry' && r.id === e.id),
+  )
+
+  useEffect(() => {
+    if (e.private || !app.journal.session) {
+      setRecordDirty(null)
+      return
+    }
+    let cancelled = false
+    const ordinaryIds = new Set(entries.filter((item) => !item.private).map((item) => item.id))
+    const { draftRemind: _dr, draftChain: _dc, ...rest } = e
+    const rowValue = {
+      ...rest,
+      source: rest.source && ordinaryIds.has(rest.source) ? rest.source : undefined,
+    }
+    void fingerprint(rowValue)
+      .then((hash) => {
+        if (!cancelled) setRecordDirty(!syncVersion || syncVersion.hash !== hash)
+      })
+      .catch(() => {
+        if (!cancelled) setRecordDirty(Boolean(app.journal.meta?.dirty))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [e, entries, syncVersion?.hash, app.journal.session, app.journal.meta?.dirty])
 
   const attached = plans.filter((p) => p.source === e.id || p.completed?.includes(e.id))
   const completedAttached = plans.filter((p) => p.completed?.includes(e.id))
@@ -1000,7 +1179,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
       notify(
         app.journal.session
           ? toPrivate
-            ? '已移入私密区，普通区待同步。解锁后将同步私密记录。'
+            ? navigator.onLine === false ? '本机已加密，待联网后验证私密同步' : '本机已加密，请在账号与同步中确认云端转换'
             : '已转为普通，等待同步'
           : toPrivate
             ? '已移入私密区'
@@ -1267,15 +1446,28 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
           </div>
           <p className="original">{e.text}</p>
           {!e.private && app.journal.session && (
-            <small>
-              {app.journal.meta?.conflicts.some((r) => r.id === e.id)
-                ? '有冲突'
-                : app.network.error
-                  ? '同步失败'
-                  : app.journal.meta?.dirty
-                    ? '待同步'
-                    : '已同步'}
-            </small>
+            <div className="composer-sync-status">
+              <small>
+                {hasEntryConflict
+                  ? '有冲突'
+                  : recordDirty === false
+                    ? '已同步'
+                    : recordDirty === true
+                      ? app.network.running
+                        ? '同步中…'
+                        : app.network.error
+                          ? '同步失败'
+                          : '待同步'
+                      : !syncVersion
+                        ? '待同步'
+                        : '同步状态核对中'}
+              </small>
+              {!hasEntryConflict && recordDirty && app.network.error && !app.network.running && (
+                <button type="button" className="link" onClick={() => void app.network.sync()}>
+                  重试同步
+                </button>
+              )}
+            </div>
           )}
           {!e.private && app.journal.session && <History key={e.id} entry={e} />}
           {!e.private &&
@@ -1396,10 +1588,15 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
   const app = useApp()
   const { entries, pop, notify } = app
   const { save: saveEntry } = app
+  const ocrRef = useRef<OcrHandle>(null)
   if (l.page === 'ocr')
     return (
-      <Sheet title="校对纸质笔记">
+      <Sheet
+        title="校对纸质笔记"
+        onClose={() => (ocrRef.current ? ocrRef.current.requestClose() : pop())}
+      >
         <Ocr
+          ref={ocrRef}
           entries={entries}
           onSave={async (e) => {
             if (!(await saveEntry(e))) throw new Error('保存未完成，请重试')

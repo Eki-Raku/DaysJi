@@ -1,4 +1,4 @@
-import type { Data, Entry } from './types'
+import type { Plan } from './types'
 import { native } from './native'
 import { blank, join, partition, type Journal } from './journal'
 import {
@@ -6,17 +6,24 @@ import {
   type Response,
   type Row,
   type Profile,
+  type Replica,
   type Digest,
   type Change,
   completionConflict,
   canonical,
+  fingerprint,
+  keyOf,
+  versionOf,
   publicRows,
   reconcile,
   hydrate,
   fresh,
   settle,
 } from './replica'
-import { openSealed, encryptedChange, mergeSecret, type SealedBook } from './vaultSync'
+import {
+  recoveryCode, authorizedSecret, openSealed, encryptedChange, mergeSecret, reviewSecret, resolveSecret, type SealedBook,
+} from './vaultSync'
+import { bookRows, importReview, mergeImport, rowsBook, type Decisions } from './syncReview'
 
 export function request<T>(op: string, body: object = {}, login?: Session) {
   return native('cloud', { op, body, token: login?.token }) as Promise<T>
@@ -26,43 +33,80 @@ function shelf(s: Journal) {
   const { data, pref, drafts, providers, meta } = partition(s, false)
   return { data, pref, drafts, providers, meta }
 }
-function combine(a: Data, b: Data) {
-  const both = <T extends { id: string }>(old: T[], next: T[]) => [
-    ...old,
-    ...next.filter((e) => !old.some((n) => n.id === e.id)),
-  ]
-  return {
-    entries: both(a.entries, b.entries),
-    plans: both(a.plans, b.plans),
-    chains: both(a.chains, b.chains),
-  }
+export function previewImport(s: Journal, login: Session, remote: Row[]) {
+  const account = s.shelves?.[login.userId] || blank()
+  const cached = getRows(account).filter((row) => row.kind !== 'preferences')
+  const local = getRows(s).filter((row) => row.kind !== 'preferences')
+  const server = remote.filter((row) => ['entry', 'plan', 'chain'].includes(row.kind))
+  const known = new Map(cached.map((row) => [keyOf(row), row]))
+  const serverKeys = new Set(server.map(keyOf))
+  const target = [...server, ...cached.filter((row) => !serverKeys.has(keyOf(row)))]
+  return { local, server, target, known, reviews: importReview(local, target) }
 }
 
-export function signIn(s: Journal, session: Session, merge: boolean): Journal {
+export async function prepareImport(s: Journal, login: Session, remote: Row[], decisions: Decisions) {
+  const preview = previewImport(s, login, remote)
+  const account = s.shelves?.[login.userId] || blank()
+  const source = await fingerprint(shelf(s))
+  const versions = { ...account.meta?.versions }
+  const merged = mergeImport(preview.local, preview.target, preview.reviews, decisions)
+  const touched = new Set(preview.local.map(keyOf))
+  const cloudRows = new Map(preview.server.map((row) => [keyOf(row), row]))
+  for (const [key, cached] of preview.known) {
+    const cloud = cloudRows.get(key)
+    if (cloud && canonical(cached.value) !== canonical(cloud.value) &&
+        (account.meta?.versions[key]?.hash !== await fingerprint(cached.value))) touched.delete(key)
+  }
+  for (const item of preview.reviews) {
+    const row = item.remote!
+    if (row.version > 0 && decisions[item.key] !== 'both' && !row.deleted) {
+      const current = preview.known.get(keyOf(row))
+      const previous = account.meta?.versions[keyOf(row)]
+      if (current && canonical(current.value) !== canonical(row.value) &&
+          (!previous || previous.hash !== await fingerprint(current.value))) {
+        // An unsynced account edit remains the local side of the regular conflict.
+        touched.delete(keyOf(row))
+      } else {
+        versions[keyOf(row)] = await versionOf(row)
+        touched.add(keyOf(row))
+      }
+    }
+  }
+  const rows = new Map(preview.known)
+  for (const row of merged) {
+    const key = keyOf(row)
+    if (!row.deleted && (touched.has(key) || row.version === 0)) rows.set(key, row)
+  }
+  return { rows: [...rows.values()], source, versions }
+}
+
+export function signIn(s: Journal, session: Session, merge: boolean, prepared?: Awaited<ReturnType<typeof prepareImport>>): Journal {
   if (s.session) throw Error('请先退出当前账号')
   const shelves = { ...s.shelves }
   const guest = shelf(s)
   const account = shelves[session.userId] || blank()
   delete shelves[session.userId]
-  shelves.local = merge
-    ? {
-        ...guest,
-        data: blank().data,
-        drafts: [],
-        pref: { ...guest.pref, omitted: [] },
-        providers: guest.providers && { ...guest.providers, results: [], queue: [] },
-      }
-    : guest
+  shelves.local = guest
   const first = account.meta === undefined
-  const pref = first && merge ? guest.pref : account.pref
+  const importNow = merge && !account.meta?.importing
+  const pref = first && importNow ? guest.pref : account.pref
   const deviceIds = pref.deviceIds || [session.deviceId]
+  const data = importNow
+    ? hydrate(prepared?.rows ?? mergeImport(
+        getRows(guest).filter((row) => row.kind !== 'preferences'),
+        getRows(account).filter((row) => row.kind !== 'preferences'),
+        previewImport(s, session, []).reviews, {},
+      ), account.data, account.pref).data
+    : account.data
   return {
     ...account,
     shelves,
     session,
-    meta: { ...(account.meta || fresh()), dirty: true },
-    data: merge ? combine(account.data, guest.data) : account.data,
-    drafts: merge ? [...account.drafts, ...guest.drafts] : account.drafts,
+    meta: { ...(account.meta || fresh()), dirty: true,
+      ...(importNow ? { importing: prepared?.source ?? 'retained', versions: prepared?.versions ?? account.meta?.versions ?? {} } : {}),
+    },
+    data,
+    drafts: importNow ? [...account.drafts, ...guest.drafts.filter((row) => !account.drafts.some((e) => e.id === row.id))] : account.drafts,
     pref: {
       ...pref,
       deviceIds,
@@ -81,7 +125,7 @@ export function signOut(s: Journal, deleted = false): Journal {
 }
 
 export const getRows = (s: Journal) => publicRows(s.data, s.pref)
-function privateBook(s: Journal): SealedBook {
+export function privateBook(s: Journal): SealedBook {
   const { data, pref } = partition(s, true)
   return { data, omitted: pref.omitted }
 }
@@ -89,7 +133,11 @@ export function withPrivate(s: Journal, book: SealedBook) {
   const b = partition(s, true)
   return join(partition(s, false), { ...b, data: book.data, pref: { ...b.pref, omitted: book.omitted } })
 }
-export async function syncBook(start: Journal, valid: () => boolean) {
+export async function syncBook(
+  start: Journal,
+  valid: () => boolean,
+  progress?: (confirmed: number, total: number) => void,
+) {
   const user = start.session!
   let meta = start.meta || fresh()
   const check = () => {
@@ -101,50 +149,134 @@ export async function syncBook(start: Journal, valid: () => boolean) {
     check()
     return value
   }
-  if (meta.optOut) {
-    await send('ai/consent', { enabled: false })
-    meta = { ...meta, optOut: false, cloud: false, queue: [] }
-  }
   const profile = await send<Profile>('me')
   if (profile.userId !== user.userId || profile.deviceId !== user.deviceId) throw Error('请重新登录')
+  const sec = authorizedSecret(start.secret, user.deviceId, profile.vaultAuthorized)
+  let next = start.secret && !sec ? { ...start, secret: undefined } : start
+  if (meta.optOut) {
+    await send('ai/consent', { enabled: false })
+    profile.ai = false
+    meta = { ...meta, optOut: false, cloud: false, queue: [] }
+    next = { ...next, meta }
+  }
+  const transfers = Object.keys(meta.transfers || {})
   let remote = (await send<Response>('sync')).items
-  let next = start
+  const moved = new Map(remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer)
+    .map((r) => [r.id, r]))
+  const suppress = new Set([
+    ...start.data.entries.filter((e) => !e.private).map((e) => e.id),
+    ...meta.removed.map((e) => e.id),
+    ...meta.conflicts.filter((r) => r.kind === 'entry').map((r) => r.id),
+  ].filter((id) => moved.has(id)))
+  if (suppress.size) {
+    const versions = { ...meta.versions }
+    for (const id of suppress) versions['entry/' + id] = await versionOf(moved.get(id)!)
+    const clean = hydrate(getRows(start).filter((r) => r.kind !== 'entry' || !suppress.has(r.id)), start.data, start.pref)
+    // Apply the privacy boundary before unrelated uploads or inference can fail.
+    return {
+      ...next, ...clean,
+      meta: {
+        ...meta, versions, dirty: true, modified: Date.now(),
+        removed: meta.removed.filter((e) => !suppress.has(e.id)),
+        conflicts: meta.conflicts.filter((r) => r.kind !== 'entry' || !suppress.has(r.id)),
+        queue: meta.queue?.filter((id) => !suppress.has(id)),
+        results: meta.results?.filter((r) => !suppress.has(r.id)),
+      },
+    }
+  }
+  if (transfers.length && !sec) return next
   const rows = getRows(start)
-  let result = await reconcile(rows, remote, meta, user.deviceId)
-  const changes: Change[] = [...result.changes]
+  const plan = () => reconcile(rows, remote, meta, user.deviceId)
+  let result: Omit<Awaited<ReturnType<typeof plan>>, 'meta'> & { meta: Replica } = await plan()
   const version = remote.find((r) => r.kind === 'vault' && r.id === 'root')
-  if (start.secret) {
-    const sec = start.secret
-    let book = privateBook(start)
+  let sealed: Change | undefined
+  let book: SealedBook | undefined
+  if (sec) {
+    book = privateBook(start)
     let prev = sec.previous
-    if (version && version.version !== sec.version) {
+    if (!version || version.deleted || version.version < sec.version)
+      throw Error('私密同步版本异常，已保留本机资料')
+    if (version.version !== sec.version || transfers.length) {
       const incoming = await openSealed<SealedBook>(version, sec.key, user.userId)
       const merged = mergeSecret(sec.previous, book, incoming)
       if (!merged)
-        return { ...start, secret: { ...sec, conflict: { book: incoming, version: version.version } } }
+        return { ...next, secret: { ...sec, conflict: { book: incoming, version: version.version } } }
       prev = incoming
       book = merged
     }
-    if (!prev || canonical(prev) !== canonical(book))
-      changes.push(await encryptedChange('vault', user.userId, version?.version || 0, book, sec.key))
-    next = withPrivate(start, book)
-    next.secret = { key: sec.key, version: version?.version || 0, previous: book }
+    if (transfers.length || !prev || canonical(prev) !== canonical(book))
+      sealed = await encryptedChange('vault', user.userId, version.version, book, sec.key)
+    next = withPrivate(next, book)
+    next.secret = { key: sec.key, deviceId: user.deviceId, version: version.version, previous: book }
   }
-  if (changes.length) {
-    if (changes.length > 1000) throw Error('本批变更超过同步上限，请分批导入')
+  async function push(changes: Change[]) {
     const response = await send<Response>('sync', { changes })
     if (response.conflicts.length) throw Error('另一台设备刚刚更新，请重试同步')
     remote = response.items
-    result = await reconcile(rows, remote, meta, user.deviceId)
-    if (result.changes.length) throw Error('部分记录待确认，请重新同步')
+    const confirmed = new Map(remote.map((row) => [keyOf(row), row]))
+    for (const change of changes) {
+      const row = confirmed.get(keyOf(change))
+      if (!row || row.version < change.base || row.deleted !== change.deleted || canonical(row.value) !== canonical(change.value) ||
+          (change.privacyTransfer && !row.privacyTransfer))
+        throw Error('部分记录待确认，请重新同步')
+    }
+    result = await plan()
+  }
+  if (transfers.length) {
+    const privateIds = new Set(book?.data.entries.filter((e) => e.private).map((e) => e.id))
+    if (transfers.some((id) => !privateIds.has(start.transferTargets?.[id] ?? ''))) throw Error('私密版本尚未确认，普通记录保留在云端')
+    const ids = new Set(transfers)
+    const outgoing = result.changes.filter((r) => r.kind === 'entry' && ids.has(r.id))
+    const already = remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer)
+    if (transfers.some((id) => !outgoing.some((r) => r.id === id) && !already.some((r) => r.id === id)))
+      throw Error('云端尚未确认迁入私密区，请重试同步')
+    const changes: Change[] = await Promise.all(outgoing.map(async (r) => ({
+      ...r, privacyTransfer: true, opId: await fingerprint([r.opId, 'privacyTransfer']),
+    })))
+    const related = new Set(remote.filter((r) => {
+      const value = r.value as { source?: string; completed?: string[]; ids?: string[]; omitted?: string[] } | null
+      return value && (
+        (value.source && ids.has(value.source)) ||
+        [...(value.completed || []), ...(value.ids || [])].some((id) => ids.has(id)) ||
+        value.omitted?.some((item) => ids.has(item.replace(/^\d{4}(-\d{2})?-/, '')))
+      )
+    }).map(keyOf))
+    changes.push(...result.changes.filter((r) => related.has(keyOf(r)) && !ids.has(r.id)))
+    // A move must never commit ordinary deletion apart from the encrypted copy.
+    if (sealed) changes.unshift(sealed)
+    if (changes.length > 1000) throw Error('此次转换关联过多，请先分批处理，云端普通记录尚未撤下')
+    if (changes.length) await push(changes)
+    sealed = undefined
+    meta = { ...meta, transfers: undefined }
+    next = { ...next, transferTargets: undefined }
+  }
+  if (sealed) await push([sealed])
+  const total = result.changes.length
+  let confirmed = 0
+  progress?.(confirmed, total)
+  while (result.changes.length) {
+    const batch = result.changes.slice(0, 1000)
+    await push(batch)
+    confirmed += batch.length
+    progress?.(confirmed, total)
   }
   if (next.secret)
     next.secret.version = remote.find((r) => r.kind === 'vault' && r.id === 'root')?.version || 0
   const merged = hydrate(result.merged, next.data, next.pref)
+  for (const row of [...result.meta.conflicts]) {
+    if (row.kind !== 'plan') continue
+    const pair = completionConflict(result.meta, merged.data, row, remote)
+    if (!pair || pair.here.date !== pair.there.date) continue
+    const fields = ({ completed, ...rest }: Plan) => rest
+    if (canonical(fields(pair.plan)) !== canonical(fields(pair.remote))) continue
+    result.meta = (await settle(result.meta, row, true, result.merged)).meta
+    merged.data.plans = merged.data.plans.map((p) => p.id === row.id ? pair.remote : p)
+  }
   meta = {
     ...result.meta,
-    dirty: false,
-    synced: Date.now(),
+    transfers: meta.transfers,
+    dirty: !!result.meta.conflicts.length || result.meta.legacyMissing,
+    synced: result.meta.legacyMissing ? start.meta?.synced : Date.now(),
     cloud: profile.ai,
     queue: profile.ai && !start.providers?.allowed ? meta.queue : [],
   }
@@ -166,8 +298,13 @@ export async function syncBook(start: Journal, valid: () => boolean) {
     queue.delete(id)
   }
   meta.queue = [...queue]
-  const suggestions = await send<{ items: Digest[] }>('ai/results')
-  meta.results = suggestions.items.filter(
+  let suggestions = meta.results ?? []
+  try {
+    suggestions = (await send<{ items: Digest[] }>('ai/results')).items
+  } catch {
+    check()
+  }
+  meta.results = suggestions.filter(
     (r) =>
       meta.versions['entry/' + r.id]?.version === r.version &&
       !meta.conflicts.some((c) => c.kind === 'entry' && c.id === r.id) &&
@@ -176,13 +313,26 @@ export async function syncBook(start: Journal, valid: () => boolean) {
   const releaseCopies = next.releaseCopies?.filter(
     (copy) => !meta.versions['entry/' + copy.id]?.hash || meta.conflicts.some((c) => c.id === copy.id),
   )
-  return { ...next, ...merged, meta, releaseCopies }
+  let shelves = next.shelves
+  if (meta.importing && !meta.conflicts.length && !meta.removed.length && !meta.legacyMissing) {
+    const guest = shelves?.local
+    if (guest && await fingerprint(guest) === meta.importing) {
+      shelves = { ...shelves, local: {
+        ...guest, data: blank().data, drafts: [], pref: { ...guest.pref, omitted: [] },
+        providers: guest.providers && { ...guest.providers, results: [], queue: [] },
+      } }
+    }
+    meta.importing = undefined
+  }
+  return { ...next, ...merged, meta, releaseCopies, shelves }
 }
 
 export async function resolveConflict(s: Journal, row: Row, useRemote: boolean, editText?: string) {
   const pair = completionConflict(s.meta!, s.data, row)
   let result = await settle(s.meta!, row, useRemote, getRows(s))
-  if (pair) result = await settle(result.meta, pair.row, useRemote, result.rows)
+  if (pair && keyOf(pair.row) !== keyOf(row)) result = await settle(result.meta, pair.row, useRemote, result.rows)
+  if (pair?.entryConflict && keyOf(pair.entryConflict) !== keyOf(row))
+    result = await settle(result.meta, pair.entryConflict, useRemote, result.rows)
   const merged = hydrate(result.rows, s.data, s.pref)
   if (editText && row.kind === 'entry') {
     merged.data.entries = merged.data.entries.map((e) => (e.id === row.id ? { ...e, text: editText } : e))
@@ -190,60 +340,95 @@ export async function resolveConflict(s: Journal, row: Row, useRemote: boolean, 
   return { ...s, ...merged, meta: result.meta }
 }
 
-export async function enableVault(s: Journal, code: string, create: boolean, importGuest: boolean) {
+export async function previewVault(s: Journal, code: string, create: boolean, importGuest: boolean) {
   const session = s.session!
   const remote = await request<Response>('sync', {}, session)
   const envelope = remote.items.find((r) => r.kind === 'envelope' && r.id === 'root')
-  const vault = remote.items.find((r) => r.kind === 'vault' && r.id === 'root')
+  let vault = remote.items.find((r) => r.kind === 'vault' && r.id === 'root')
   if (create && (envelope || vault)) throw Error('已有私密区，请输入原恢复码')
-  if (!create && (!envelope || !vault)) throw Error('此账号还没有可恢复的私密区')
   const user = session.userId
   let key: string
   let invitation: Row | undefined
-  if (create) key = await importKey()
-  else {
+  let registration: string | undefined
+  if (create) {
+    key = await importKey()
+    registration = recoveryCode()
+  } else {
+    type Access = { key: string; proof: string; until?: number }
+    let recovered: Access | string
     try {
-      key = await openSealed<string>(envelope!, code, user)
+      if (!envelope) throw Error('请核对恢复码')
+      recovered = await openSealed<Access | string>(envelope, code, user)
     } catch (error) {
       invitation = remote.items.find((r) => r.kind === 'envelope' && r.id === session.deviceId)
       if (!invitation) throw error
-      const temp = await openSealed<{ until: number; key: string }>(invitation, code, user)
-      if (temp.until < Date.now()) throw Error('授权码已过期')
-      key = temp.key
+      const temp = await openSealed<Access>(invitation, code, user)
+      if (!temp.until || temp.until < Date.now()) throw Error('授权码已过期')
+      recovered = temp
     }
+    if (typeof recovered === 'string') {
+      // Upgrade an existing recovery envelope only after opening it locally.
+      key = recovered
+      registration = recoveryCode()
+    } else {
+      key = recovered.key
+      if (!recovered.proof) throw Error('请使用恢复码重新验证')
+      const unlocked = await request<Response>('sync', { vaultProof: recovered.proof }, session)
+      vault = unlocked.items.find((r) => r.kind === 'vault' && r.id === 'root')
+    }
+    if (!vault || vault.deleted) throw Error('未找到可恢复的私密资料，已保留本机记录')
   }
-  let local = privateBook(s)
+  const local = privateBook(s)
   const shelves = { ...s.privateShelves }
-  if (importGuest && shelves.local) {
-    const guest = shelves.local
-    local = {
-      data: combine(local.data, guest.data),
-      omitted: [...new Set([...local.omitted, ...guest.pref.omitted])],
-    }
-    shelves.local = { ...guest, data: blank().data }
-  }
   const incoming = vault ? await openSealed<SealedBook>(vault, key, user) : undefined
-  const book = incoming ? mergeSecret(undefined, local, incoming) : local
-  if (!book) throw Error('本机与云端存在不同版本，已保留原始资料')
+  const guest = importGuest ? shelves.local : undefined
+  const guestRows = guest ? bookRows(guest.data) : []
+  const localRows = bookRows(local.data)
+  const first = importReview(guestRows, localRows).filter((item) => !item.similar)
+  const combineGuest = (decisions: Decisions): SealedBook => ({
+    data: rowsBook(mergeImport(guestRows, localRows, first, decisions)),
+    omitted: [...new Set([...local.omitted, ...(guest?.pref.omitted || [])])],
+  })
+  const review = (decisions: Decisions) => {
+    const current = combineGuest(decisions)
+    return reviewSecret(undefined, current, incoming ?? { data: blank().data, omitted: [] })
+  }
+  return { key, registration, envelope, invitation, vault, incoming, first, review, shelves, hasGuest: !!guest }
+}
+
+export async function enableVault(
+  s: Journal, code: string, create: boolean, importGuest: boolean,
+  preview?: Awaited<ReturnType<typeof previewVault>>,
+  first: Decisions = {}, choices: Decisions = {}, valid = () => true,
+) {
+  const session = s.session!
+  const { key, registration, envelope, invitation, vault, incoming, review, shelves, hasGuest } =
+    preview ?? await previewVault(s, code, create, importGuest)
+  const book = resolveSecret(review(first), choices)
   const changes: Change[] = []
   if (invitation)
     changes.push(
       await encryptedChange(
-        'envelope',
-        user,
-        invitation.version,
-        { expired: true },
-        await importKey(),
-        invitation.id,
+        'envelope', session.userId, invitation.version, { expired: true }, await importKey(), invitation.id,
       ),
     )
-  if (create) changes.push(await encryptedChange('envelope', user, 0, key, code))
-  if (!incoming || canonical(incoming) !== canonical(book))
-    changes.push(await encryptedChange('vault', user, vault?.version || 0, book, key))
-  const saved = changes.length ? await request<Response>('sync', { changes }, session) : remote
-  const version = saved.items.find((r) => r.kind === 'vault' && r.id === 'root')?.version
-  if (saved.conflicts.length || !version) throw Error('资料已变化，请重新确认')
-  return { ...withPrivate(s, book), privateShelves: shelves, secret: { key, version, previous: book } }
+  if (registration) changes.push(await encryptedChange('envelope', session.userId, envelope?.version || 0, { key, proof: registration }, code))
+  if (registration || !incoming || canonical(incoming) !== canonical(book))
+    changes.push(await encryptedChange('vault', session.userId, vault?.version || 0, book, key))
+  if (!valid()) throw Error('资料已变化，请重新确认')
+  const saved = await request<Response>('sync', { changes, registerVault: registration }, session)
+  const row = saved.items.find((r) => r.kind === 'vault' && r.id === 'root')
+  if (saved.conflicts.length || !row || canonical(await openSealed<SealedBook>(row, key, session.userId)) !== canonical(book))
+    throw Error('资料已变化，请重新确认')
+  const profile = await request<Profile>('me', {}, session)
+  if (profile.userId !== session.userId || profile.deviceId !== session.deviceId || !profile.vaultAuthorized)
+    throw Error('私密设备授权尚未确认，已保留原资料')
+  if (!valid()) throw Error('资料已变化，请重新确认')
+  if (hasGuest) shelves.local = { ...shelves.local, data: blank().data, pref: { ...shelves.local.pref, omitted: [] } }
+  return {
+    ...withPrivate(s, book), privateShelves: shelves,
+    secret: { key, deviceId: session.deviceId, version: row.version, previous: book },
+  }
 }
 async function importKey() {
   const raw = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'])

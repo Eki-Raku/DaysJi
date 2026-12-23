@@ -28,6 +28,19 @@ class CloudEndpointTest {
     }
 
     @Test
+    fun googleRoutesAreOnlyAvailableToNativeCode() {
+        val base = "https://example.org/v1"
+        for (operation in listOf("auth/google/challenge", "auth/google", "account/delete/google")) {
+            assertThrows(BridgeFailure::class.java) { Cloud.endpoint(base, operation, true) }
+            assertEquals("$base/$operation", Cloud.endpoint(base, operation, false, nativeOnly = true).toString())
+        }
+        assertThrows(BridgeFailure::class.java) { Cloud.endpoint(base, "auth/login", true, nativeOnly = true) }
+        assertEquals("未配置云端服务地址", assertThrows(BridgeFailure::class.java) {
+            Cloud.endpoint("", "auth/google/challenge", true, nativeOnly = true)
+        }.message)
+    }
+
+    @Test
     fun allowsHttpOnlyForTheTwoDebugAddresses() {
         for (host in listOf("127.0.0.1", "10.0.2.2")) {
             val base = "http://$host:8080/v1"

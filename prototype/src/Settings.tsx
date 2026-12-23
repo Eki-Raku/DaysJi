@@ -14,7 +14,7 @@ import {
   Info,
 } from 'lucide-react'
 import { useApp, type Layer } from './store'
-import { Account, Recovery } from './Account'
+import { Account, DeviceNotifications, Recovery } from './Account'
 import { CloudConsent, Providers } from './AiService'
 import { UserRound, Cloud, Settings2 } from 'lucide-react'
 import { Row, Sheet, Toggle, Segment } from './ui'
@@ -64,6 +64,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
     return (
       <Sheet title="通知偏好">
         <div className="stack">
+          <DeviceNotifications />
           <div>
             {(
               [
@@ -89,14 +90,21 @@ export function Settings({ layer: l }: { layer: Layer }) {
           </label>
           {isNative ? (
             <>
-              {!enabled && (
+              {journal.scheduleFailed ? (
+                <div className="note">
+                  <p role="alert">系统提醒未能更新，已保存的记录不受影响。</p>
+                  <button className="soft full" onClick={() => schedule()}>重试更新提醒</button>
+                </div>
+              ) : !enabled && (
                 <button className="primary full" onClick={() => schedule(true)}>
                   允许系统通知
                 </button>
               )}
               <p className="hint">
-                {enabled
-                  ? '系统通知已开启，仅提醒普通记录，锁屏隐藏内容。'
+                {journal.session && journal.pref.deviceIds && !journal.pref.deviceIds.includes(journal.session.deviceId)
+                  ? '这台手机不接收通知，仍可在应用中查看提醒。'
+                  : enabled
+                    ? '系统通知已开启，仅提醒普通记录，锁屏隐藏内容。'
                   : '只提醒普通记录，锁屏时隐藏内容。如已拒绝通知权限，可在系统设置中开启。'}
               </p>
             </>

@@ -9,6 +9,7 @@
     "allowSyntheticDefaultImports": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": ["src"]

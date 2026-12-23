@@ -3,17 +3,22 @@ import { useEffect, useState } from 'react'
 import { Sheet, Row, Toggle } from './ui'
 import { useApp } from './store'
 import { useOperation } from './operation'
+import { native } from './native'
 import { uid } from './model'
 import {
   fresh,
+  canonical,
   completionConflict,
   type Profile,
   type Row as Item,
   type Session,
   type Response,
 } from './replica'
-import { request, signIn, signOut, enableVault, resolveConflict, withPrivate, getRows } from './sync'
-import { recoveryCode, encryptedChange } from './vaultSync'
+import {
+  request, signIn, signOut, previewImport, prepareImport, previewVault, enableVault, resolveConflict, withPrivate, privateBook as withPrivateBook, getRows,
+} from './sync'
+import type { Decisions, Review } from './syncReview'
+import { recoveryCode, encryptedChange, reviewSecret, resolveSecret } from './vaultSync'
 import { Cloud, KeyRound, RefreshCw, Smartphone, ShieldCheck } from 'lucide-react'
 
 function useProfile() {
@@ -42,12 +47,27 @@ function Login() {
   const [email, mail] = useState('')
   const [code, enter] = useState('')
   const [login, verified] = useState<Session>()
-  const [count, preview] = useState<number>()
+  const [remote, preview] = useState<Item[]>([])
+  const [decisions, decide] = useState<Decisions>({})
+  const comparison = login && previewImport(journal.get(), login, remote)
+  const resuming = !!(login && journal.shelves?.[login.userId]?.meta?.importing)
   const [device, name] = useState(/Android/.test(navigator.userAgent) ? 'Android 手机' : 'iPhone')
   const { busy, run, status } = useOperation()
+  const verify = async (user: Session) => {
+    const { items } = await request<Response>('sync', {}, user)
+    preview(items)
+    decide({})
+    verified(user)
+  }
   const connect = (merge: boolean) =>
     run(async () => {
-      if (!login || !(await journal.change((s) => signIn(s, login, merge)))) return
+      if (!login) return
+      const before = journal.get()
+      const prepared = merge && !resuming ? await prepareImport(before, login, remote, decisions) : undefined
+      if (!(await journal.change((s) => {
+        if (s !== before) throw Error('本机资料已变化，请重新核对')
+        return signIn(s, login, merge, prepared)
+      }))) return
       clear()
       notify('已登录，正在核对云端记录')
     })
@@ -60,14 +80,17 @@ function Login() {
             <h2>把本机记录并入此账号？</h2>
             <strong>{login.email}</strong>
             <p>
-              本机有 {journal.data.entries.filter((e) => !e.private).length} 条普通记录，云端有 {count}{' '}
-              条。并入后，普通记录、计划和关联会在已登录设备间同步。相似记录会分开保留。
+              本机有 {journal.data.entries.filter((e) => !e.private).length} 条普通记录，云端有 {remote.filter((r) => r.kind === 'entry' && !r.deleted).length}{' '}
+              条。并入后，普通记录、计划和关联会在已登录设备间同步。
             </p>
             <p className="hint">
               私密区需单独授权，草稿仅留本机，历史记录不会自动发送给 AI。若暂不并入，退出后仍可回到本机资料。
             </p>
-            <button className="primary full" disabled={busy} onClick={() => connect(true)}>
-              合入此账号
+            {!resuming && comparison && <ReviewChoices reviews={comparison.reviews} choices={decisions} choose={decide} />}
+            <button className="primary full"
+              disabled={busy || (!resuming && !!comparison?.reviews.some(({ key }) => !decisions[key]))}
+              onClick={() => connect(true)}>
+              {resuming ? '继续上次合入' : '合入此账号'}
             </button>
             <button className="soft full" disabled={busy} onClick={() => connect(false)}>
               暂不合入，进入账号
@@ -76,7 +99,15 @@ function Login() {
         ) : (
           <>
             <h2>在两台手机上接着记</h2>
-            <p>首次验证邮箱后会自动创建账号。离线时也能记录。</p>
+            <p>首次登录会创建账号。离线时也能记录。</p>
+            <button className="soft full" disabled={busy || !device.trim()}
+              onClick={() => run(async () => {
+                const user = await native('googleAuth', {device: device.trim()})
+                if (!user?.token) throw Error('登录未完成，请重试')
+                await verify({...user, provider: 'google'})
+              })}>
+              使用 Google 账号登录
+            </button>
             <label>
               邮箱
               <input
@@ -124,9 +155,7 @@ function Login() {
                     code,
                     device: device.trim(),
                   })
-                  const { items } = await request<Response>('sync', {}, user)
-                  preview(items.filter((row) => row.kind === 'entry' && !row.deleted).length)
-                  verified(user)
+                  await verify(user)
                 })
               }
             >
@@ -149,6 +178,31 @@ function label(row?: Item) {
     '偏好设置已变化'
   )
 }
+function ReviewChoices({ reviews, choices, choose }: {
+  reviews: Review[]
+  choices: Decisions
+  choose: (choices: Decisions) => void
+}) {
+  return reviews.map(({ key, local, remote, similar }) => (
+    <section className="note stack" key={key}>
+      <strong>{similar ? '疑似重复记录' : '同一标识有不同版本'}</strong>
+      <small>本机来源</small>
+      <p>{label(local)}</p>
+      <small>已有资料</small>
+      <p>{label(remote)}</p>
+      <select aria-label="选择保留的版本" value={choices[key] || ''}
+        onChange={(e) => choose({ ...choices, [key]: e.target.value as Decisions[string] })}>
+        <option value="" disabled>请选择处理方式</option>
+        {(!similar || !remote?.value) && <option value="local">保留本机版本</option>}
+        {(!similar || !local?.value) && <option value="remote">保留已有版本</option>}
+        {local?.value && remote?.value && <option value="both">保留两份</option>}
+        {local?.kind === 'entry' && remote?.kind === 'entry' && remote.value && local.value &&
+          <option value="merge">合并原文</option>}
+      </select>
+    </section>
+  ))
+}
+
 function Conflict({ row }: { row: Item }) {
   const { journal, network } = useApp()
   const [text, edit] = useState('')
@@ -164,18 +218,18 @@ function Conflict({ row }: { row: Item }) {
   }
   return (
     <section className="note stack">
-      <h3>{pair ? '同一期有两个完成日期' : '两台设备都修改了这项内容'}</h3>
+      <h3>{pair ? '核对同一期的完成记录' : '两台设备都修改了这项内容'}</h3>
       <small>
         本机 · {journal.session?.deviceId.slice(-5)}{' '}
         {source.meta?.modified && new Date(source.meta.modified).toLocaleString()}
       </small>
-      <p>{label(own)}</p>
-      {pair && <small>本机下次提醒 · {pair.plan.due}</small>}
+      <p>{pair ? [pair.here.date, pair.here.text].join(' · ') : label(own)}</p>
+      {pair && <small>本机下期 · {pair.plan.due || '无'}</small>}
       <small>
         云端 · {row.device?.slice(-5)} {row.timestamp && new Date(row.timestamp * 1000).toLocaleString()}
       </small>
-      <p>{label(row)}</p>
-      {pair && <small>云端下次提醒 · {pair.remote.due}。确认后仅保留所选完成日和对应下期。</small>}
+      <p>{pair ? [pair.there.date, pair.there.text].join(' · ') : label(row)}</p>
+      {pair && <small>云端下期 · {pair.remote.due || '无'}。确认后仅保留所选完成日和对应下期。</small>}
       {row.kind === 'plan' && <p className="hint">解决冲突前，这项计划的系统通知会暂时停用。</p>}
       <div className="actions">
         <button className="soft" disabled={busy} onClick={() => resolve(false)}>
@@ -216,7 +270,10 @@ function SignedIn() {
   const quit = async (remove: boolean) => {
     if (remove && !(await journal.unlock())) throw Error('注销前需验证本人身份')
     try {
-      if (remove) await request('account/delete', { code }, user)
+      if (remove && user.provider === 'google') {
+        await native('googleAuth', { device: /Android/.test(navigator.userAgent) ? 'Android 手机' : 'iPhone', token: user.token })
+        if (!journal.isUnlocked() && !(await journal.unlock())) throw Error('账号已注销，请验证后清理本机资料')
+      } else if (remove) await request('account/delete', { code }, user)
       else await request('logout', {}, user).catch(() => {})
       const saved = await journal.change((s) => {
         if (s.session?.userId !== user.userId) throw Error('登录状态已变化')
@@ -235,11 +292,19 @@ function SignedIn() {
         <h2>{user.email}</h2>
         <p>
           {network.running
-            ? '正在同步…'
+            ? network.progress || '正在同步…'
             : network.error ||
               failure ||
-              (meta.conflicts.length ? '有冲突' : meta.dirty ? '待同步' : '已同步')}
+              (meta.conflicts.length || meta.removed.length ? '有冲突' :
+                Object.keys(meta.transfers || {}).length ? '迁入私密区待确认，请解锁私密区后重试' :
+                meta.legacyMissing ? '旧版移除记录待核对' : meta.dirty ? '待同步' : meta.synced ? '已同步' : '待同步')}
         </p>
+        {!!Object.keys(meta.transfers || {}).length && (
+          <div className="note">
+            <p>本机已加密。同步完成前，其他设备仍可能看到普通原文。</p>
+            <button className="link" onClick={() => push({ page: 'recovery' })}>验证并继续私密同步</button>
+          </div>
+        )}
         <small>{meta.synced ? '上次同步 · ' + new Date(meta.synced).toLocaleString() : '尚无同步记录'}</small>
         <button className="primary full" disabled={network.running} onClick={network.sync}>
           <RefreshCw size={17} />
@@ -248,8 +313,8 @@ function SignedIn() {
         {meta.conflicts
           .filter(
             (c) =>
-              c.kind !== 'plan' ||
-              !meta.conflicts.some((e) => completionConflict(meta, journal.data, e)?.row.id === c.id),
+              c.kind !== 'entry' ||
+              !completionConflict(meta, journal.data, c),
           )
           .map((c) => (
             <Conflict key={c.kind + c.id} row={c} />
@@ -317,19 +382,7 @@ function SignedIn() {
             )}
           </div>
         ))}
-        <Toggle
-          label="在这台手机接收通知"
-          checked={journal.pref.deviceIds?.includes(user.deviceId) ?? false}
-          onClick={() => {
-            const list = journal.pref.deviceIds || []
-            void journal.field(
-              'deviceIds',
-              list.includes(user.deviceId)
-                ? list.filter((i) => i !== user.deviceId)
-                : [...list, user.deviceId],
-            )
-          }}
-        />
+        <DeviceNotifications />
         <label>
           账号时区
           <input value={zone} placeholder="Asia/Shanghai" onChange={(e) => select(e.target.value)} />
@@ -374,6 +427,7 @@ function SignedIn() {
             <button className="soft" onClick={() => push({ page: 'export' })}>
               导出记录
             </button>
+            {user.provider === 'google' ? <p>注销前需要再次使用同一个 Google 账号验证。</p> : <>
             <button
               className="soft"
               disabled={busy}
@@ -392,9 +446,10 @@ function SignedIn() {
               value={code}
               onChange={(e) => enter(e.target.value)}
             />
+            </>}
             <button
               className="soft danger"
-              disabled={!code || busy}
+              disabled={(user.provider !== 'google' && !code) || busy}
               onClick={() =>
                 ask(
                   '永久注销账号？',
@@ -414,11 +469,29 @@ function SignedIn() {
   )
 }
 
+export function DeviceNotifications() {
+  const { journal } = useApp()
+  const id = journal.session?.deviceId
+  if (!id) return null
+  const list = journal.pref.deviceIds ?? [id]
+  const checked = list.includes(id)
+  return (
+    <Toggle
+      label="在这台手机接收通知"
+      checked={checked}
+      onClick={async () => {
+        const saved = await journal.field('deviceIds', checked ? list.filter((i) => i !== id) : [...list, id])
+        if (saved && !checked && !journal.enabled) void journal.schedule(true)
+      }}
+    />
+  )
+}
+
 export function Account() {
   return useApp().journal.session ? <SignedIn /> : <Login />
 }
 export function Recovery() {
-  const { journal, push, notify, clear } = useApp()
+  const { journal, network, push, notify, clear } = useApp()
   const user = journal.session
   const [ready, show] = useState(false)
   const [create, mode] = useState(false)
@@ -428,41 +501,49 @@ export function Recovery() {
   const [include, choose] = useState(false)
   const [other, devices] = useState<Profile['devices']>([])
   const { run, status, busy } = useOperation()
-  const secret = journal.secret
+  const secret = journal.secret?.deviceId === user?.deviceId ? journal.secret : undefined
+  const [authorization, setAuthorization] = useState(false)
+  const [restore, setRestore] = useState<{
+    source: ReturnType<typeof journal.get>
+    preview: Awaited<ReturnType<typeof previewVault>>
+  }>()
+  const [first, setFirst] = useState<Decisions>({})
+  const [choices, setChoices] = useState<Decisions>({})
+  const firstReady = !!restore && restore.preview.first.every(({ key }) => first[key])
+  const restoring = firstReady ? restore.preview.review(first) : undefined
+  const source = journal.get()
+  const local = withPrivateBook(source)
+  const conflict = secret?.conflict
+  const review = conflict ? reviewSecret(secret.previous, local, conflict.book) : undefined
+  const unlocked = journal.isUnlocked()
   useEffect(
     () => () => {
       if (ready) journal.lock()
     },
     [ready],
   )
-  function resolve(remote: boolean) {
+  useEffect(() => {
+    if (unlocked) return
+    setRestore(undefined)
+    setFirst({})
+    setChoices({})
+    enter('')
+    reveal('')
+    show(false)
+    setAuthorization(false)
+  }, [unlocked])
+  function resolve() {
+    if (!review || !conflict || !secret) return
     void run(async () => {
-      const conflict = secret?.conflict
-      if (!conflict || !secret) return
-      if (
-        await journal.change((s) => ({
-          ...withPrivate(
-            s,
-            remote
-              ? conflict.book
-              : {
-                  data: {
-                    entries: s.data.entries.filter((e) => e.private),
-                    plans: s.data.plans.filter((p) => p.private),
-                    chains: s.data.chains.filter((c) => c.private),
-                  },
-                  omitted: s.pref.omitted.filter((k) =>
-                    s.data.entries.some((e) => e.private && k.endsWith('-' + e.id)),
-                  ),
-                },
-          ),
-          secret: { key: secret.key, version: conflict.version, previous: conflict.book },
-          meta: { ...(s.meta || fresh()), dirty: true },
-        }))
-      ) {
-        notify('已选择版本，解锁后继续同步')
-        clear()
-      }
+      const book = resolveSecret(review, choices)
+      if (await journal.change((s) => {
+        if (s !== source) throw Error('资料已变化，请重新确认')
+        return {
+          ...withPrivate(s, book),
+          secret: { ...secret, version: conflict.version, previous: conflict.book, conflict: undefined },
+          meta: { ...(s.meta || fresh()), dirty: true, modified: Date.now() },
+        }
+      })) notify('已选择版本，等待同步确认')
     })
   }
   return (
@@ -471,7 +552,7 @@ export function Recovery() {
         <KeyRound size={32} />
         {!user ? (
           <Row onClick={() => push({ page: 'account' })}>先登录同一账号</Row>
-        ) : !ready ? (
+        ) : !ready || !unlocked ? (
           <>
             <p>先通过本机验证，再查看或设置私密同步。只有已授权的设备可以读取内容。</p>
             <p className="hint">
@@ -483,41 +564,40 @@ export function Recovery() {
               onClick={() =>
                 run(async () => {
                   if (!(await journal.unlock())) throw Error('未通过设备验证')
-                  show(true)
                   const info = await request<Profile>('me', {}, user)
-                  devices(info.devices.filter((d) => d.id !== user.deviceId))
                   const response = await request<Response>('sync', {}, user)
+                  if (!journal.isUnlocked() || journal.get().session !== user) return
+                  setAuthorization(info.userId === user.userId && info.deviceId === user.deviceId && info.vaultAuthorized === true)
+                  devices(info.devices.filter((d) => d.id !== user.deviceId))
                   const existing = response.items.some((r) => r.kind === 'envelope' && r.id === 'root')
                   mode(!existing)
                   if (!existing) reveal(recoveryCode())
+                  show(true)
                 })
               }
             >
               验证并继续
             </button>
           </>
-        ) : secret ? (
+        ) : secret && authorization ? (
           <>
             <h2>这台设备已授权</h2>
             <p>私密资料在解锁后同步。离开私密区即锁定。</p>
-            {secret.conflict && (
+            {!!Object.keys(journal.meta?.transfers || {}).length && (
+              <div className="note">
+                <p>本机已加密，其他设备的普通原文尚未确认撤下。</p>
+                {network.error && <p role="alert">{network.error}</p>}
+                <button className="soft" disabled={network.running || !!conflict} onClick={network.sync}>
+                  {network.running ? '正在同步…' : '重试私密同步'}
+                </button>
+              </div>
+            )}
+            {review && (
               <section className="stack note">
                 <h3>两端私密资料有冲突</h3>
-                <p>
-                  本机 ·{' '}
-                  {journal.data.entries
-                    .filter((e) => e.private)
-                    .map((e) => e.text)
-                    .join('、')}
-                </p>
-                <p>云端 · {secret.conflict.book.data.entries.map((e) => e.text).join('、')}</p>
-                <p>选择将替换另一版本的整份私密资料，包括计划与关联。</p>
-                <button className="soft" onClick={() => resolve(false)}>
-                  采用本机资料
-                </button>
-                <button className="soft" onClick={() => resolve(true)}>
-                  采用云端资料
-                </button>
+                <ReviewChoices reviews={review.reviews} choices={choices} choose={setChoices} />
+                <button className="soft" disabled={busy || review.reviews.some(({ key }) => !choices[key])}
+                  onClick={resolve}>确认所选版本</button>
               </section>
             )}
             {other.map((d) => (
@@ -538,11 +618,12 @@ export function Recovery() {
                 onClick={() =>
                   run(async () => {
                     const now = journal.get()
-                    if (!now.secret) throw Error('请重新解锁')
+                    if (!journal.isUnlocked() || now.secret?.deviceId !== user.deviceId || !authorization)
+                      throw Error('请重新验证本机授权')
                     const target = await request<Response>('sync', {}, user)
                     const previous = target.items.find((r) => r.kind === 'envelope' && r.id === pair)
                     const oneTime = recoveryCode()
-                    const data = { key: now.secret.key, until: Date.now() + 600000 }
+                    const data = { key: now.secret.key, proof: recoveryCode(), until: Date.now() + 600000 }
                     const change = await encryptedChange(
                       'envelope',
                       user.userId,
@@ -552,8 +633,9 @@ export function Recovery() {
                       pair,
                     )
                     if (now !== journal.get()) throw Error('请重新确认授权')
-                    const saved = await request<Response>('sync', { changes: [change] }, user)
+                    const saved = await request<Response>('sync', { changes: [change], inviteProof: data.proof }, user)
                     if (saved.conflicts.length) throw Error('设备状态已更新，请重试')
+                    if (!journal.isUnlocked() || journal.get().session !== user) return
                     reveal(oneTime)
                     return '在目标手机输入下方授权码，10 分钟内有效'
                   })
@@ -584,36 +666,73 @@ export function Recovery() {
                 type="password"
                 autoComplete="off"
                 value={code}
-                onChange={(e) => enter(e.target.value.trim())}
+                onChange={(e) => {
+                  enter(e.target.value.trim())
+                  setRestore(undefined)
+                }}
               />
             </label>
             {(journal.privateShelves?.local?.data.entries.length || 0) > 0 && (
               <Toggle
                 label={'同时合入本机私密记录（' + journal.privateShelves!.local.data.entries.length + ' 条）'}
                 checked={include}
-                onClick={() => choose(!include)}
+                onClick={() => { choose(!include); setRestore(undefined) }}
               />
+            )}
+            {restore && <ReviewChoices reviews={restore.preview.first} choices={first}
+              choose={(values) => { setFirst(values); setChoices({}) }} />}
+            {restoring && (
+              <>
+                <p>可直接合入 {restoring.rows.length} 项，另有 {restoring.reviews.length} 项需要核对。</p>
+                <ReviewChoices reviews={restoring.reviews} choices={choices} choose={setChoices} />
+              </>
             )}
             <button
               className="primary full"
-              disabled={busy || !code || (create && code !== generated)}
+              disabled={busy || !code || (create && code !== generated) ||
+                (!!restore && (!restoring || restoring.reviews.some(({ key }) => !choices[key])))}
               onClick={() =>
                 run(async () => {
                   const before = journal.get()
-                  const restored = await enableVault(before, code, create, include)
-                  if (
-                    !(await journal.change((s) => {
-                      if (s !== before) throw Error('资料已变化，请重试')
-                      return restored
-                    }))
-                  )
+                  if (!restore) {
+                    const result = await previewVault(before, code, create, include)
+                    if (!journal.isUnlocked() || journal.get().session !== user) return
+                    setFirst({})
+                    setChoices({})
+                    setRestore({ source: before, preview: result })
                     return
+                  }
+                  if (restore.source.session !== before.session ||
+                      canonical(withPrivateBook(restore.source)) !== canonical(withPrivateBook(before))) {
+                    setRestore(undefined)
+                    throw Error('私密资料已变化，请重新预览')
+                  }
+                  const valid = () => journal.isUnlocked() && journal.get().session === user &&
+                    canonical(withPrivateBook(before)) === canonical(withPrivateBook(journal.get()))
+                  const restored = await enableVault(before, code, create, include, restore.preview, first, choices, valid)
+                  if (!(await journal.change((s) => {
+                    if (s !== before) throw Error('资料已变化，请重试')
+                    return restored
+                  }))) return
+                  if (Object.keys(restored.meta?.transfers || {}).length) {
+                    setAuthorization(true)
+                    setRestore(undefined)
+                    enter('')
+                    reveal('')
+                    await network.sync()
+                    const current = journal.get()
+                    if (!journal.isUnlocked() || current.session !== user) return
+                    if (Object.keys(current.meta?.transfers || {}).length) {
+                      notify('私密副本已保存，普通原文仍待撤下')
+                      return
+                    }
+                  }
                   clear()
                   notify('私密资料已加密同步')
                 })
               }
             >
-              {create ? '确认并启用私密同步' : '解密并合入此设备'}
+              {restore ? '确认所选资料并同步' : create ? '预览要同步的私密资料' : '解密并预览资料'}
             </button>
           </>
         )}

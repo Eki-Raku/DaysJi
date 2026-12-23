@@ -4,6 +4,19 @@
 <dict>
     <key>DaysJiAPIURL</key>
     <string>$(DAYSJI_API_URL)</string>
+    <key>DaysJiGoogleClientID</key>
+    <string>$(DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX).apps.googleusercontent.com</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>com.googleusercontent.apps.$(DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX)</string>
+            </array>
+        </dict>
+    </array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key>

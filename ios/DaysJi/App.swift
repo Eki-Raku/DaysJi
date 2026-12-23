@@ -96,6 +96,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private let veil = UIView()
     private let store = LocalStore()
     private let reminders = Reminders()
+    private let googleAuth = GoogleAuth()
     private var backgrounded = false
     private var pageReady = false
     private var pageGeneration = 0
@@ -161,6 +162,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         pageReady = false
         pageGeneration += 1
+        googleAuth.cancelPresentation()
         lastAppearance = nil
         invalidateExportAuthorization()
         cancelRecordExport("已取消导出")
@@ -358,6 +360,14 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 try exportRecords(id, args)
             case "cloud":
                 let value = try await Cloud.post(args)
+                if generation == pageGeneration { reply(id, value: value) }
+            case "googleAuth":
+                let value = try await googleAuth.run(args, presentationWindow: {
+                    guard generation == self.pageGeneration, self.pageReady, !self.backgrounded,
+                          self.presentedViewController == nil, let window = self.viewIfLoaded?.window,
+                          window.windowScene?.activationState == .foregroundActive else { return nil }
+                    return window
+                }, isCurrent: { generation == self.pageGeneration })
                 if generation == pageGeneration { reply(id, value: value) }
             case "notifications":
                 guard let items = args["items"] as? [[String: Any]], let request = args["request"] as? Bool

@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import Field, StringConstraints
+from pydantic import Field, SecretStr, StringConstraints
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -16,9 +16,13 @@ from .ai import AI
 from .auth import APIError, Auth, require_session, revoke_device
 from .config import Settings
 from .db import Database
+from .google_login import GoogleLogin, Platform
 from .sync import Identifier, Input, SyncRequest, history, sync
+from .vault_access import SCHEMA as VAULT_SCHEMA
+from .vault_access import authorized
 
 Code = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
+DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=80)]
 Authorization = Annotated[str | None, Header()]
 BODY_LIMIT = 8 * 1024 * 1024
 
@@ -29,7 +33,17 @@ class EmailRequest(Input):
 
 class LoginRequest(EmailRequest):
     code: Code
-    device: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    device: DeviceName
+
+
+class GoogleChallengeRequest(Input):
+    platform: Platform
+    device: DeviceName
+
+
+class GoogleCredentialRequest(GoogleChallengeRequest):
+    nonce: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    idToken: Annotated[SecretStr, Field(min_length=1, max_length=8192)]
 
 
 class DeleteRequest(Input):
@@ -111,11 +125,12 @@ def create_app(
     settings = settings or Settings.from_env()
     db = Database(settings.database)
     auth = Auth(db, deliver or (settings.smtp.deliver if settings.smtp else None), now)
+    google = GoogleLogin(db, settings, now)
     ai = AI(db, settings.model, now, complete)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        db.initialize()
+        db.initialize(VAULT_SCHEMA)
         stopped = Event()
         worker = Thread(target=ai.work, args=(stopped,), name="daysji-ai", daemon=True)
         if start_worker:
@@ -167,6 +182,16 @@ def create_app(
     def login(body: LoginRequest, request: Request):
         return auth.login(body.email, body.code, body.device, client_address(request))
 
+    @app.post("/v1/auth/google/challenge")
+    def google_challenge(body: GoogleChallengeRequest, request: Request):
+        return google.challenge(body.platform, body.device, client_address(request))
+
+    @app.post("/v1/auth/google")
+    def google_login(body: GoogleCredentialRequest, request: Request):
+        return google.login(
+            body.platform, body.device, body.nonce, body.idToken.get_secret_value(), client_address(request)
+        )
+
     @app.post("/v1/me")
     def me(body: Input, authorization: Authorization = None):
         with db.transaction(write=False) as conn:
@@ -182,6 +207,7 @@ def create_app(
                 "email": session.email,
                 "deviceId": session.device,
                 "devices": [dict(device) for device in devices],
+                "vaultAuthorized": authorized(conn, session),
                 "ai": ai.authorized(session),
                 "provider": settings.model.provider if settings.model else "",
                 "retention": settings.model.retention if settings.model else "",
@@ -200,6 +226,14 @@ def create_app(
         auth.delete_account(authorization, body.code, client_address(request))
         return {}
 
+    @app.post("/v1/account/delete/google")
+    def google_delete(body: GoogleCredentialRequest, request: Request, authorization: Authorization = None):
+        google.delete_account(
+            authorization, body.platform, body.device, body.nonce, body.idToken.get_secret_value(),
+            client_address(request),
+        )
+        return {}
+
     @app.post("/v1/devices/revoke")
     def revoke(body: DeviceRequest, authorization: Authorization = None):
         with db.transaction() as conn:
@@ -209,14 +243,14 @@ def create_app(
 
     @app.post("/v1/sync")
     def synchronize(body: SyncRequest, authorization: Authorization = None):
-        with db.transaction(write=bool(body.changes)) as conn:
+        with db.transaction(write=bool(body.changes or body.vaultProof)) as conn:
             current = now()
             session = require_session(conn, authorization, current)
             if body.history is not None:
                 if body.changes:
                     raise APIError(400, "查询历史版本时不能同时写入")
                 return history(conn, session, body.history)
-            return sync(conn, session, body.changes, current)
+            return sync(conn, session, body, current)
 
     @app.post("/v1/ai/consent")
     def ai_consent(body: ConsentRequest, authorization: Authorization = None):

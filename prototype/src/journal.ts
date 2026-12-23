@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Data, Entry } from './types'
-import { fresh, type Session, type Replica } from './replica'
+import { fresh, publicRows, recordDeletions, type Session, type Replica } from './replica'
 import type { Secret } from './vaultSync'
 import type { ProviderState } from './provider'
 import { seed } from './model'
@@ -29,12 +29,14 @@ type PrivateShelf = Pick<Shelf, 'data' | 'pref' | 'drafts'> & {
   secret?: Secret
   importDraft?: string
   releaseCopies?: Release[]
+  transferTargets?: Record<string, string>
 }
 export type Journal = Shelf & {
   session?: Session
   shelves?: Record<string, Shelf>
   secret?: Secret
   releaseCopies?: Release[]
+  transferTargets?: Record<string, string>
   importDraft?: string
   privateShelves?: Record<string, PrivateShelf>
 }
@@ -90,7 +92,7 @@ export function partition(state: Journal, priv: boolean): Journal {
   const chains = data.chains.filter(include).map((c) => ({ ...c, ids: c.ids.filter((id) => ids.has(id)) }))
   const omitted = pref.omitted.filter((k) => ids.has(k.replace(/^\d{4}(-\d{2})?-/, '')))
   const extra = priv
-    ? { secret, privateShelves, importDraft, releaseCopies: state.releaseCopies }
+    ? { secret, privateShelves, importDraft, releaseCopies: state.releaseCopies, transferTargets: state.transferTargets }
     : { session, shelves, meta, providers }
   return {
     ...extra,
@@ -120,8 +122,9 @@ function pack(state: Journal) {
 export function join(a: Journal, b: Journal): Journal {
   return {
     ...a,
-    secret: b.secret,
+    secret: a.session && b.secret?.deviceId === a.session.deviceId ? b.secret : undefined,
     releaseCopies: b.releaseCopies,
+    transferTargets: b.transferTargets,
     importDraft: b.importDraft,
     privateShelves: b.privateShelves,
     data: {
@@ -163,18 +166,29 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
   }
 
   const revision = useRef(0)
-  async function schedule(request = false) {
-    if (!isNative) return
-    try {
-      const version = ++revision.current
-      const items = await upcoming(partition(current.current, false), new Date())
+  const scheduling = useRef(Promise.resolve())
+  const [scheduleFailed, setScheduleFailed] = useState(false)
+  function schedule(request = false) {
+    if (!isNative) return Promise.resolve()
+    const version = ++revision.current
+    // Host calls replace all alarms. Finish older calls before applying a newer snapshot.
+    scheduling.current = scheduling.current.then(async () => {
       if (version !== revision.current && !request) return
-      const result = await native('notifications', { request, items })
-      setEnabled(result.enabled)
-      if (request && !result.enabled) notify('请在系统设置中允许大世记发送通知')
-    } catch {
-      notify('系统提醒未能更新，请检查通知设置')
-    }
+      try {
+        const items = await upcoming(partition(current.current, false), new Date())
+        if (version !== revision.current && !request) return
+        const result = await native('notifications', { request, items })
+        if (request && !result.enabled) notify('请在系统设置中允许大世记发送通知')
+        if (version !== revision.current) return
+        setEnabled(result.enabled)
+        setScheduleFailed(false)
+      } catch {
+        if (version !== revision.current) return
+        setScheduleFailed(true)
+        notify('系统提醒未能更新，可在通知偏好中重试')
+      }
+    })
+    return scheduling.current
   }
 
   useEffect(() => {
@@ -258,12 +272,25 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           const visible = new Set(next.data.entries.filter((e) => !e.private).map((e) => e.id))
           if (meta.cloud && !meta.optOut && !next.providers?.allowed)
             for (const e of next.data.entries) if (!e.private && !old.has(e.id)) queue.add(e.id)
+          const deletions = recordDeletions(meta, publicRows(base.data, base.pref), publicRows(next.data, next.pref))
+          const moved = base.data.entries.filter((e) => !e.private && !visible.has(e.id))
+          const newPrivate = next.data.entries.filter((e) => e.private && !old.has(e.id))
+          // The editor assigns a new ID during its single-record cross-partition save.
+          const targets = { ...base.transferTargets, ...next.transferTargets }
+          if (needsVault && moved.length === 1 && newPrivate.length === 1)
+            targets[moved[0].id] = newPrivate[0].id
+          const transfers = { ...meta.transfers }
+          for (const id of Object.keys(targets))
+            if (deletions?.['entry/' + id]) transfers[id] = true
           const same = (id: string) =>
             visible.has(id) && next.data.entries.find((e) => e.id === id)?.text === old.get(id)?.text
           next = {
             ...next,
+            transferTargets: Object.keys(targets).length ? targets : undefined,
             meta: {
               ...meta,
+              deletions,
+              transfers,
               modified: Date.now(),
               dirty: true,
               queue: [...queue].filter((id) => visible.has(id)),
@@ -318,7 +345,8 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           void native('lock').catch(() => {})
         }
         show(ephemeral || switching ? ordinary : next)
-        if (next.data !== base.data || next.pref !== base.pref) void schedule()
+        if (next.data !== base.data || next.pref !== base.pref || next.meta?.conflicts !== base.meta?.conflicts)
+          void schedule()
       } finally {
         if (ephemeral) await native('lock')
       }
@@ -365,6 +393,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
     setDraft,
     reset,
     enabled,
+    scheduleFailed,
     schedule,
     readImport,
     saveImport,

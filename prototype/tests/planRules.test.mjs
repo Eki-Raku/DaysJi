@@ -12,6 +12,7 @@ const hooks = registerHooks({
   },
 })
 const {
+  applyPlanCompletion,
   buildCompletionEntry,
   buildSavedPlan,
   completionRecordId,
@@ -196,6 +197,53 @@ test('完成候选过滤待确认、否定、意向、冲突及私密分区隔�
     isBeforeLatestCompletion(makePlan({ completed: ['c1'] }), [makeEntry('c1', '2026-04-05')], '2026-04-05'),
     false,
   )
+})
+
+test('候选与提交共用事实校验，失效原文不写完成，实际换芯才滚动 90 天', () => {
+  const actual = '2026-04-05'
+  const source = makeEntry('jan', '2026-01-01')
+  const plan = makePlan({ source: source.id })
+  const entry = makeEntry('apr', actual, { object: '', action: '', text: '河畔路厨房净水器换了滤芯，90 天后再换' })
+  const counterexamples = [
+    '收到滤芯',
+    '90 天后换芯',
+    '净水器换芯失败了',
+    '河畔路厨房净水器换芯，结果没成功',
+    '河畔路厨房净水器的接头漏水了',
+    '河畔路厨房净水器修漏水',
+    '河畔路厨房净水器修漏水，并给爸妈家的净水器换芯',
+    '给爸妈家的净水器换芯',
+  ].map((text, i) => makeEntry(String(i), actual, { text, object: '', action: '' }))
+  const stale = { ...entry, text: '收到滤芯', action: '换芯', object: plan.object }
+  const data = { plans: [plan], entries: [source, entry, ...counterexamples], chains: [] }
+  assert.deepEqual(getCompletionCandidates(plan, [...data.entries, stale], actual), [entry])
+  assert.throws(
+    () => applyPlanCompletion({ ...data, entries: [source, stale] }, plan, actual, entry.id, ''),
+    /内容已更新/,
+  )
+  assert.throws(
+    () => applyPlanCompletion({ ...data, entries: [source] }, plan, actual, entry.id, ''),
+    /内容已更新/,
+  )
+  assert.equal(data.plans[0].due, '2026-04-01')
+  const done = applyPlanCompletion(data, plan, actual, entry.id, '')
+  assert.equal(done.plan.due, '2026-07-04')
+  assert.deepEqual(done.plan.completed, [entry.id])
+  assert.equal(done.data.entries, data.entries)
+  assert.equal(getPlanInterval(done.plan, done.data.entries).days, 94)
+  assert.throws(() => applyPlanCompletion(done.data, plan, actual, entry.id, ''), /内容已更新/)
+  assert.equal(getPlanInterval({ ...plan, completed: [stale.id] }, [source, stale]).days, null)
+})
+
+test('旧计划没有动作字段时按计划名校验，显式新建的完成记录仍可记入间隔', () => {
+  const plan = makePlan({ title: '90 天后换芯', action: '', source: 'jan' })
+  const source = makeEntry('jan', '2026-01-01')
+  const received = makeEntry('received', '2026-04-05', { text: '收到滤芯', action: '' })
+  const data = { plans: [plan], entries: [source, received], chains: [] }
+  assert.deepEqual(getCompletionCandidates(plan, data.entries, received.date), [])
+  const result = applyPlanCompletion(data, plan, received.date, '', 'generated')
+  assert.deepEqual(result.plan.completed, ['generated'])
+  assert.equal(getPlanInterval(result.plan, result.data.entries).days, 94)
 })
 
 test('跨机确定性完成记录 ID：不含明文、有无 crypto.subtle 一致、同日一致异日可冲突', async () => {

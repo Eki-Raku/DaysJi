@@ -1,67 +1,114 @@
-import { digestRows, reviewable } from './reviewRules'
-import { candidates, planTime } from './offlineRules'
+import { candidates, planReminderEligible, planTime, reviewEntries, reviewSelection, reviewTime } from './offlineRules'
+import { isIsoDay } from './planRules'
 import { fingerprint } from './replica'
-import { add } from './model'
 import type { Journal } from './journal'
+import type { Entry, Plan } from './types'
+
 const receiver = (s: Journal) =>
   !s.session || !s.pref.deviceIds || s.pref.deviceIds.includes(s.session.deviceId)
-async function identifier(s: Journal, route: string, at: number) {
-  const hash = await fingerprint([s.session?.userId || 'local', route, at])
-  return route.startsWith('plan/') ? 'p' + hash : 'r' + route.slice(-10).replaceAll('-', '') + hash
+
+function identifier(s: Journal, at: number, contents: unknown) {
+  return fingerprint([
+    'daysji-reminder-v2',
+    s.session?.userId ?? null,
+    s.session?.deviceId ?? null,
+    s.pref.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+    at,
+    contents,
+  ])
 }
+
 function eligiblePlans(s: Journal) {
-  const blocked = new Set(s.meta?.conflicts.filter((r) => r.kind === 'plan').map((r) => r.id))
+  const conflicts = s.meta?.conflicts || []
+  const blocked = new Set(conflicts.filter((r) => r.kind === 'plan').map((r) => r.id))
+  const blockedEntries = new Set(conflicts.filter((r) => r.kind === 'entry').map((r) => r.id))
+  const privateEntries = new Set(s.data.entries.filter((entry) => entry.private).map((entry) => entry.id))
   return s.data.plans.filter(
     (p) =>
+      planReminderEligible(p, privateEntries) &&
       !blocked.has(p.id) &&
-      !p.completed?.some((id) => s.meta?.conflicts.some((r) => r.kind === 'entry' && r.id === id)),
+      !(p.source && blockedEntries.has(p.source)) &&
+      !p.completed?.some((id) => blockedEntries.has(id)),
   )
 }
+
+function entryVersion(s: Journal, entry: Entry) {
+  // The ordinary scheduling snapshot strips partition-specific references and draft fields.
+  const { source, draftRemind, draftChain, ...content } = entry
+  return [s.meta?.versions?.['entry/' + entry.id]?.version ?? null, content]
+}
+
+async function planIdentifier(s: Journal, p: Plan, at: number, entries: Map<string, Entry>) {
+  const source = p.source ? entries.get(p.source) : undefined
+  const completed = p.completed?.flatMap((id) => {
+    const entry = entries.get(id)
+    return entry ? [entry] : []
+  })
+  return 'p' + await identifier(s, at, [
+    'plan',
+    s.meta?.versions?.['plan/' + p.id]?.version ?? null,
+    { ...p, source: source?.id, completed: completed?.map((entry) => entry.id) },
+    source ? entryVersion(s, source) : null,
+    completed?.map((entry) => entryVersion(s, entry)) ?? null,
+  ])
+}
+
+async function reviewIdentifier(s: Journal, day: string, at: number, selection: ReturnType<typeof reviewSelection>) {
+  const { memories, periods } = selection
+  const hash = await identifier(s, at, [
+    'review',
+    day,
+    memories.map((entry) => entryVersion(s, entry)),
+    periods.map(({ period, rows }) => [period, rows.map(({ entry, reason }) => [entryVersion(s, entry), reason])]),
+  ])
+  return 'r' + day.replaceAll('-', '') + hash
+}
+
+const ordinaryEntries = (s: Journal) =>
+  new Map(s.data.entries.filter((entry) => !entry.private).map((entry) => [entry.id, entry]))
+
 export async function upcoming(s: Journal, now: Date) {
   if (!receiver(s)) return []
+  const plans = eligiblePlans(s)
+  const byRoute = new Map(plans.map((p) => ['plan/' + p.id, p]))
+  const entries = ordinaryEntries(s)
+  const items = candidates({ ...s.data, plans }, s.pref, now)
+  const forReview = items.some(({ route }) => route.startsWith('review/'))
+    ? reviewEntries(s.data.entries, s.pref, now)
+    : []
   return Promise.all(
-    candidates({ ...s.data, plans: eligiblePlans(s) }, s.pref, now).map(async ({ route, at }) => ({
-      id: await identifier(s, route, at),
-      at,
-    })),
+    items.map(async ({ route, at }) => {
+      const plan = byRoute.get(route)
+      if (plan) return { id: await planIdentifier(s, plan, at, entries), at }
+      const day = route.slice('review/'.length)
+      return { id: await reviewIdentifier(s, day, at, reviewSelection(forReview, s.pref, day)), at }
+    }),
   )
 }
 export function review(s: Journal, date: string) {
-  const { memory, month, year } = s.pref
-  const entries = s.data.entries
-    .filter((e) => reviewable(e, date, false) && e.date < date)
-    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
-  const memories = memory
-    ? entries.filter((e) => e.date.length === 10 && e.date.slice(4) === date.slice(4))
-    : []
-  const previous = add(date, -1)
-  const periods = [
-    month && date.endsWith('-01') ? previous.slice(0, 7) : '',
-    year && date.endsWith('-01-01') ? previous.slice(0, 4) : '',
-  ].filter((p) => p && digestRows(entries, p, date, s.pref.omitted, false).some((r) => r.selected))
-  return { periods, memories }
+  const { periods, memories } = reviewSelection(s.data.entries, s.pref, date)
+  return { periods: periods.map(({ period }) => period), memories }
 }
+
 export async function destination(s: Journal, id: string) {
   if (!receiver(s)) return
-  if (id[0] === 'p' && s.pref.due) {
-    const eligible = eligiblePlans(s).filter((p) => !p.done && !p.private)
-    const index = (
-      await Promise.all(
-        eligible.map((p) => identifier(s, 'plan/' + p.id, planTime(p, s.pref.delivery, s.pref.timeZone))),
-      )
-    ).indexOf(id)
-    if (index !== -1) return { page: 'plan' as const, id: eligible[index].id }
+  if (/^p[a-f0-9]{64}$/.test(id) && s.pref.due) {
+    const entries = ordinaryEntries(s)
+    for (const p of eligiblePlans(s)) {
+      const at = planTime(p, s.pref.delivery, s.pref.timeZone)
+      if (Number.isFinite(at) && (await planIdentifier(s, p, at, entries)) === id) {
+        return { page: 'plan' as const, id: p.id }
+      }
+    }
   } else if (/^r\d{8}[a-f0-9]{64}$/.test(id)) {
     const day = id.slice(1, 5) + '-' + id.slice(5, 7) + '-' + id.slice(7, 9)
-    const { periods, memories } = review(s, day)
-    if (!(periods.length || memories.length)) return
-    const item = candidates(
-      { entries: s.data.entries, plans: [], chains: [] },
-      s.pref,
-      new Date(Date.parse(day + 'T00:00Z') - 86400000),
-    ).find((r) => r.route === 'review/' + day)
-    if (!item || (await identifier(s, item.route, item.at)) !== id) return
-    if (periods.length === 1 && !memories.length) return { page: 'digest' as const, date: periods[0] }
+    if (!isIsoDay(day)) return
+    const selection = reviewSelection(s.data.entries, s.pref, day)
+    const { periods, memories } = selection
+    const at = reviewTime(day, s.pref)
+    if (!(periods.length || memories.length) || !Number.isFinite(at)) return
+    if ((await reviewIdentifier(s, day, at, selection)) !== id) return
+    if (periods.length === 1 && !memories.length) return { page: 'digest' as const, date: periods[0].period }
     return { page: 'notifications' as const, date: day }
   }
 }

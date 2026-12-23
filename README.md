@@ -9,11 +9,13 @@ Android 和 iOS 共享 React 19、TypeScript 和 CSS，Android 用 Kotlin 和 We
 | 目的 | 操作 | 需要注意 |
 | --- | --- | --- |
 | 在本机记事 | 构建后直接打开，无需登录 | 未同步的资料会随卸载或清除数据丢失 |
-| 两端接着记 | 按[服务端说明](server/README.md)配置邮件，构建两端时传入同一个服务的 `DAYSJI_API_URL`，从「我的 → 账号与同步」登录 | 首次登录可选择是否合入本机普通资料。私密同步需在账号页单独验证并保存恢复码 |
+| 两端接着记 | 按[服务端说明](server/README.md)配置 Google 测试登录或邮箱验证码，构建两端时传入同一个服务的 `DAYSJI_API_URL`，从「我的 → 账号与同步」登录 | 首次登录可选择是否合入本机普通资料。私密同步需在账号页单独验证并保存恢复码 |
 | 使用自己的文字模型 | 在「我的 → AI 服务」添加 HTTPS 渠道和密钥，获取模型列表或手填模型名 | 配置留在当前设备。先核对服务商和费用，再到「云端 AI」授权。更换服务地址需要重填密钥 |
 | 让两端共享整理结果 | 服务端配置模型与留存说明，登录后在「云端 AI」开启账号服务 | 新授权只处理新增普通记录。历史记录由本人选取，私密内容始终在手机处理 |
 
 默认构建没有预设账号服务、邮件或推理密钥。仅调试包支持本机回环地址，例如 Android 模拟器用 `http://10.0.2.2:8000/v1`，iOS 模拟器用 `http://127.0.0.1:8000/v1`。真实环境使用 HTTPS。请勿将密钥放进构建参数或提交到仓库。
+
+使用 DaysJi 测试项目时，先在启动服务端的终端执行 `source server/google-test.env.example`。Android Debug 需匹配已登记的包名和签名证书，iOS 需匹配已登记的应用标识。测试账号由 Google Auth Platform 管理。密钥和用户令牌均无需填入客户端。
 
 iOS 开发签名到期后，请使用原团队和同一应用标识重新签名并覆盖安装。
 
@@ -42,14 +44,15 @@ xcrun devicectl device install app --device "$DEVICE" ios/build/Build/Products/D
 
 ## 试用与验证
 
-用开发依赖和已安装的 Playwright Chromium 运行以下检查。联调脚本只在内存中模拟手机接口、收件箱和模型，使用临时 SQLite 验证账号与双向同步。测试结束即清理，不能据此判断真机识别、系统通知、邮件送达或外部模型效果。
+用已安装 `server/requirements.txt` 和 Playwright 的 Python 环境运行以下检查。界面回归使用 Chromium 和 WebKit。联调脚本只在内存中模拟手机接口、收件箱和模型，使用临时 SQLite 验证账号与双向同步。测试结束即清理，不能据此判断真机识别、系统通知、邮件送达或外部模型效果。
 
 ```sh
 python3 -m unittest discover -s server/tests -v
+python3 prototype/tests/mobile_ui.py chromium webkit
 PYTHONPATH=. python3 prototype/tests/mobile_integration.py
 ```
 
 - 真机只验证覆盖安装、启动和首页显示。会生成记录、照片或其他测试数据的操作仅在 Mac 上与目标机参数匹配的专用模拟器中执行。
-- Android 模拟器安装后运行 `python3 android/test_home.py "$EMULATOR_SERIAL"`，验证冷启动后能读到首页和底部导航。iOS 在 Xcode 中选择专用模拟器运行 `DaysJiUITests`。
+- Android 模拟器安装后运行 `python3 android/test_home.py "$EMULATOR_SERIAL"`，验证冷启动后能读到首页和底部导航。iOS 在 Xcode 中选择专用模拟器运行 `DaysJiUITests`。命令行构建模拟器时可用 `-sdk iphonesimulator CODE_SIGN_IDENTITY=-` 本地签名。关闭签名会导致钥匙串写入失败，无法验证重启读回。
 - 纸页识别后逐条核对日期、正文和可见范围。私密区从「我的」打开。普通记录的系统提醒在「我的 → 通知偏好」授权，最多安排 48 条，实际送达时间受系统调度影响。
 - 浏览器预览包含样例数据，认证等能力仅作演示，请勿录入隐私信息。

@@ -1,6 +1,8 @@
 import {
+  forwardRef,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -71,7 +73,18 @@ import {
   type RawBox,
 } from './ocrGeometry'
 import { cropNormalizedRegion, generateSamplePaperAsset, perspectiveWarpImage, rotateImage } from './ocrImage'
+import {
+  buildOcrProgressSignature,
+  canProbePrivateDuplicate,
+  findDuplicateInScopedEntries,
+  getOcrExitAction,
+  type OcrDuplicateMatch,
+} from './composerLogic'
 import './ocr.css'
+
+export type OcrHandle = {
+  requestClose: () => void
+}
 
 type ItemStatus = 'pending' | 'saved' | 'skipped'
 type VisibilityChoice = 'ordinary' | 'private' | null
@@ -112,10 +125,7 @@ type MemorySession = {
   savedFingerprints: string[]
 }
 
-type DuplicateMatch = {
-  kind: 'exact' | 'similar' | 'same-day'
-  entry: Entry
-}
+type DuplicateMatch = OcrDuplicateMatch
 
 type PendingRegion = {
   box: NormalizedBox
@@ -264,15 +274,14 @@ function getImportStore(app: ReturnType<typeof useApp>): ImportStore {
   return (app?.journal ?? {}) as ImportStore
 }
 
-export default function Ocr({
-  onSave,
-  onClose,
-  entries,
-}: {
-  onSave: (e: Entry) => Promise<void> | void
-  onClose: () => void
-  entries: Entry[]
-}) {
+const Ocr = forwardRef<
+  OcrHandle,
+  {
+    onSave: (e: Entry) => Promise<void> | void
+    onClose: () => void
+    entries: Entry[]
+  }
+>(function Ocr({ onSave, onClose, entries }, ref) {
   const app = useApp()
   const importStore = getImportStore(app)
   const hasProtectedImport =
@@ -280,6 +289,7 @@ export default function Ocr({
   const vaultUnlocked = Boolean(app?.vault)
 
   const [sampleAsset] = useState(() => (isNative ? null : generateSamplePaperAsset(SAMPLE_LINES, '2019 年')))
+  const [initialSampleItems] = useState<DraftItem[]>(() => (isNative ? [] : createSampleDraft()))
 
   const [image, setImage] = useState<string | null>(() => (isNative ? null : (sampleAsset?.image ?? null)))
   const [originalImage, setOriginalImage] = useState<string | null>(() =>
@@ -297,7 +307,7 @@ export default function Ocr({
     !isNative && sampleAsset ? sampleAsset.boxes : [],
   )
   const [headerYear, setHeaderYear] = useState<number | null>(() => (isNative ? null : 2019))
-  const [items, setItems] = useState<DraftItem[]>(() => (isNative ? [] : createSampleDraft()))
+  const [items, setItems] = useState<DraftItem[]>(() => initialSampleItems)
   const [activeId, setActiveId] = useState<string>(() => (isNative ? '' : ''))
   const [expandedMeta, setExpandedMeta] = useState<Record<string, boolean>>({})
   const [showPaper, setShowPaper] = useState(true)
@@ -319,7 +329,11 @@ export default function Ocr({
   const [corruptDraft, setCorruptDraft] = useState(false)
   const [cleanupFailed, setCleanupFailed] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false)
   const [resumeHint, setResumeHint] = useState('')
+  // 仅在用户主动通过认证后暂存本次对目标私密区的查重命中；锁定时立即销毁
+  const [verifiedPrivateDup, setVerifiedPrivateDup] = useState<Record<string, DuplicateMatch>>({})
+  const [checkingPrivateId, setCheckingPrivateId] = useState<string | null>(null)
 
   // 框选补录状态
   const [selectMode, setSelectMode] = useState(false)
@@ -343,9 +357,21 @@ export default function Ocr({
   const savedIdsRef = useRef<Set<string>>(new Set())
   const savedFingerprintsRef = useRef<Set<string>>(new Set())
   const draftPersistedRef = useRef(false)
+  const persistedSignatureRef = useRef<string | null>(
+    isNative
+      ? null
+      : buildOcrProgressSignature({
+          image: sampleAsset?.image ?? null,
+          headerYear: 2019,
+          items: initialSampleItems,
+        }),
+  )
+  const authedByOcrRef = useRef(false)
   const inFlightIdsRef = useRef<Set<string>>(new Set())
   const pinchRef = useRef<{ distance: number; startZoom: number } | null>(null)
   const lockedRef = useRef(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const exitDialogRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const fullscreenViewportRef = useRef<HTMLDivElement | null>(null)
@@ -361,6 +387,17 @@ export default function Ocr({
   const pendingItems = useMemo(() => items.filter((i) => i.status === 'pending'), [items])
   const savedCount = useMemo(() => items.filter((i) => i.status === 'saved').length, [items])
   const skippedCount = useMemo(() => items.filter((i) => i.status === 'skipped').length, [items])
+
+  const progressSignature = useMemo(
+    () => buildOcrProgressSignature({ image, headerYear, items }),
+    [image, headerYear, items],
+  )
+  const hasUnsavedProgress = useMemo(() => {
+    const dirty = progressSignature !== persistedSignatureRef.current
+    if (!dirty) return false
+    if (pendingItems.length > 0) return true
+    return isNative && Boolean(image) && savedCount === 0 && skippedCount === 0
+  }, [progressSignature, pendingItems.length, image, savedCount, skippedCount])
 
   const normalizedBoxes = useMemo(
     () => normalizeBoxes(rawBoxes, imageSize.width, imageSize.height),
@@ -386,11 +423,13 @@ export default function Ocr({
   const wipeAll = useCallback(() => {
     sessionVersionRef.current += 1
     lockedRef.current = true
+    authedByOcrRef.current = false
     clearMemorySession()
     savedIdsRef.current.clear()
     savedFingerprintsRef.current.clear()
     inFlightIdsRef.current.clear()
     draftPersistedRef.current = false
+    persistedSignatureRef.current = null
     pinchRef.current = null
     adjustDragRef.current = null
     setImage(null)
@@ -409,6 +448,7 @@ export default function Ocr({
     setScanError('')
     setConfirmRescan(null)
     setSavingId(null)
+    setCheckingPrivateId(null)
     setItemError(null)
     setFeedback('')
     setDraftActionBusy(null)
@@ -416,6 +456,8 @@ export default function Ocr({
     setCorruptDraft(false)
     setCleanupFailed(false)
     setConfirmDiscard(false)
+    setExitConfirmOpen(false)
+    setVerifiedPrivateDup({})
     setResumeHint('')
     setSelectMode(false)
     setDragStart(null)
@@ -428,6 +470,16 @@ export default function Ocr({
     setAdjustBusy(false)
   }, [])
 
+  // 若仅为查重私密目标而临时解锁，退出校对页时立即重新锁定
+  useEffect(() => {
+    return () => {
+      if (authedByOcrRef.current && !vaultUnlocked) {
+        authedByOcrRef.current = false
+        app?.journal?.lock?.()
+      }
+    }
+  }, [app, vaultUnlocked])
+
   // 监听原生锁定/后台事件，立即销毁内存原图、裁片与草稿
   useEffect(() => {
     const handleLock = () => {
@@ -437,23 +489,54 @@ export default function Ocr({
     return () => window.removeEventListener('daysji-lock', handleLock)
   }, [wipeAll])
 
-  // Escape 关闭弹窗 / 全屏 / 框选模式
+  // Escape 捕获阶段拦截：先关闭内层弹窗/全屏/框选，绝不意外穿透到外层 Sheet 关闭
   useEffect(() => {
-    if (!fullscreen && !adjustOpen && !selectMode && !pendingRegion) return
+    if (!exitConfirmOpen && !confirmDiscard && !confirmRescan && !fullscreen && !adjustOpen && !selectMode && !pendingRegion) {
+      return
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
       if (pendingRegion) setPendingRegion(null)
-      else if (adjustOpen) setAdjustOpen(false)
-      else if (fullscreen) setFullscreen(false)
+      else if (adjustOpen) {
+        if (!adjustBusy) setAdjustOpen(false)
+      } else if (fullscreen) setFullscreen(false)
       else if (selectMode) {
         setSelectMode(false)
         setDragStart(null)
         setDragCurrent(null)
+      } else if (exitConfirmOpen) {
+        if (!draftActionBusy) setExitConfirmOpen(false)
+      } else if (confirmDiscard) {
+        setConfirmDiscard(false)
+      } else if (confirmRescan) {
+        setConfirmRescan(null)
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [fullscreen, adjustOpen, selectMode, pendingRegion])
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [
+    exitConfirmOpen,
+    confirmDiscard,
+    confirmRescan,
+    fullscreen,
+    adjustOpen,
+    adjustBusy,
+    draftActionBusy,
+    selectMode,
+    pendingRegion,
+  ])
+
+  // 退出确认弹窗打开时聚焦「继续校对」
+  useEffect(() => {
+    if (!exitConfirmOpen) return
+    const timer = queueMicrotask(() => {
+      const btn = exitDialogRef.current?.querySelector<HTMLElement>('[data-dialog-focus]')
+      btn?.focus({ preventScroll: true })
+    })
+    return () => void timer
+  }, [exitConfirmOpen])
 
   // 获取条目关联的所有归一化坐标框
   const getItemBoxes = useCallback(
@@ -500,32 +583,95 @@ export default function Ocr({
     [items, scrollViewportToItem],
   )
 
+  const isPrivateProbeAllowed = canProbePrivateDuplicate({
+    vaultUnlocked,
+    journalUnlocked: Boolean(app?.journal?.isUnlocked?.()),
+  })
+
   const findDuplicate = useCallback(
     (item: DraftItem): DuplicateMatch | undefined => {
       if (item.visibility === null) return undefined
       if (item.precision === 'pending' || item.date === '待定' || !item.date) return undefined
       const wantPrivate = item.visibility === 'private'
-      // 仅在可见且已授权的目标区提示相似条目；普通区未解锁时不探测私密区
-      if (wantPrivate && isNative && !vaultUnlocked) return undefined
-
-      const scoped = entries.filter(
-        (entry) => Boolean(entry.private) === wantPrivate && entry.date === item.date,
-      )
-      const exact = scoped.find(
-        (entry) => entry.text.replace(/[\s\u3000]+/g, '') === item.text.replace(/[\s\u3000]+/g, ''),
-      )
-      if (exact) return { kind: 'exact', entry: exact }
-      const similar = scoped.find((entry) => isSimilarEntryText(entry.text, item.text))
-      if (similar) return { kind: 'similar', entry: similar }
-      if (scoped.length > 0) return { kind: 'same-day', entry: scoped[0] }
-      return undefined
+      // 绝不在锁定时探测私密目标区；仅在本人验证成功后使用已认证查重结果或已解锁列表
+      if (wantPrivate) {
+        if (!canProbePrivateDuplicate({ vaultUnlocked, journalUnlocked: Boolean(app?.journal?.isUnlocked?.()) })) {
+          return undefined
+        }
+        if (verifiedPrivateDup[item.id]) return verifiedPrivateDup[item.id]
+        const privatePool = vaultUnlocked
+          ? entries
+          : (app?.journal?.get?.()?.data?.entries ?? []).filter((entry) => Boolean(entry.private))
+        return findDuplicateInScopedEntries(item, privatePool, isSimilarEntryText)
+      }
+      return findDuplicateInScopedEntries(item, entries, isSimilarEntryText)
     },
-    [entries, vaultUnlocked],
+    [app, entries, vaultUnlocked, verifiedPrivateDup],
   )
+
+  const handleCheckPrivateDuplicate = async (item: DraftItem) => {
+    if (savingId || checkingPrivateId || item.visibility !== 'private') return
+    if (item.precision === 'pending' || item.date === '待定' || !item.date) return
+    const versionAtStart = sessionVersionRef.current
+    setCheckingPrivateId(item.id)
+    setItemError((prev) => (prev?.id === item.id ? null : prev))
+    try {
+      if (!vaultUnlocked && !app?.journal?.isUnlocked?.()) {
+        if (typeof app?.authenticate !== 'function') {
+          setFeedback('当前无法验证身份，未探测私密区')
+          return
+        }
+        const ok = await app.authenticate()
+        if (sessionVersionRef.current !== versionAtStart) return
+        if (!ok || !app?.journal?.isUnlocked?.()) {
+          setFeedback('未完成身份验证，未探测私密区')
+          return
+        }
+        authedByOcrRef.current = true
+      }
+      const privatePool = vaultUnlocked
+        ? entries
+        : (app?.journal?.get?.()?.data?.entries ?? []).filter((entry) => Boolean(entry.private))
+      const dup = findDuplicateInScopedEntries(item, privatePool, isSimilarEntryText)
+      if (dup) {
+        setVerifiedPrivateDup((prev) => ({ ...prev, [item.id]: dup }))
+        setFeedback('私密区存在相似或同日记录，请确认后保存或跳过')
+      } else {
+        setVerifiedPrivateDup((prev) => {
+          const next = { ...prev }
+          delete next[item.id]
+          return next
+        })
+        setFeedback('已查重私密区，未发现相似记录')
+      }
+    } catch {
+      if (sessionVersionRef.current === versionAtStart) {
+        setFeedback('未完成身份验证，未探测私密区')
+      }
+    } finally {
+      if (sessionVersionRef.current === versionAtStart) {
+        setCheckingPrivateId((curr) => (curr === item.id ? null : curr))
+      }
+    }
+  }
 
   const updateItem = (id: string, patch: Partial<DraftItem>) => {
     setFeedback('')
     setItemError((prev) => (prev?.id === id ? null : prev))
+    if (
+      patch.visibility === 'ordinary' ||
+      patch.visibility === null ||
+      patch.date !== undefined ||
+      patch.precision !== undefined ||
+      patch.text !== undefined
+    ) {
+      setVerifiedPrivateDup((prev) => {
+        if (!(id in prev)) return prev
+        const next = { ...prev }
+        delete next[id]
+        return next
+      })
+    }
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)))
   }
 
@@ -597,6 +743,8 @@ export default function Ocr({
         savedFingerprintsRef.current.clear()
       }
       inFlightIdsRef.current.clear()
+      persistedSignatureRef.current = null
+      setVerifiedPrivateDup({})
 
       const nextImg = result.image || null
       setImage(nextImg)
@@ -705,18 +853,22 @@ export default function Ocr({
         ])
         savedFingerprintsRef.current = new Set(draft.savedFingerprints)
         draftPersistedRef.current = true
+        const restoredItems: DraftItem[] = draft.items.map((it) => ({
+          ...it,
+          riskFlags: it.riskFlags as RiskFlag[] | undefined,
+        }))
+        persistedSignatureRef.current = buildOcrProgressSignature({
+          image: draft.image,
+          headerYear: draft.headerYear,
+          items: restoredItems,
+        })
         setImage(draft.image)
         setOriginalImage(draft.originalImage ?? draft.image)
         setImageSize({ width: 0, height: 0 })
         setSourceLines(draft.sourceLines)
         setRawBoxes(draft.rawBoxes ?? [])
         setHeaderYear(draft.headerYear)
-        setItems(
-          draft.items.map((it) => ({
-            ...it,
-            riskFlags: it.riskFlags as RiskFlag[] | undefined,
-          })),
-        )
+        setItems(restoredItems)
         const nextPending = draft.items.find((i) => i.status === 'pending')
         setActiveId(nextPending?.id ?? '')
         setShowPaper(true)
@@ -747,6 +899,11 @@ export default function Ocr({
       const s = cloneSession(memorySession)
       savedIdsRef.current = new Set(s.savedEntryIds)
       savedFingerprintsRef.current = new Set(s.savedFingerprints)
+      persistedSignatureRef.current = buildOcrProgressSignature({
+        image: s.image,
+        headerYear: s.headerYear,
+        items: s.items,
+      })
       setImage(s.image)
       setOriginalImage(s.originalImage)
       setSourceLines(s.sourceLines)
@@ -760,7 +917,7 @@ export default function Ocr({
     }
   }
 
-  // 显式「留作草稿」：优先加密写入账号私密区，失败时必须告知并允许继续校对或放弃
+  // 显式「留作草稿」：优先加密写入账号私密区，失败时必须告知并保留全部当前内容
   const handleSaveDraft = async () => {
     if (savingId || draftActionBusy) return
     setDraftSaveError('')
@@ -785,6 +942,8 @@ export default function Ocr({
           return
         }
         draftPersistedRef.current = true
+        persistedSignatureRef.current = progressSignature
+        setExitConfirmOpen(false)
         clearMemorySession()
         app?.notify?.('已加密留作草稿，下次可从识别入口续校')
         onClose()
@@ -798,9 +957,116 @@ export default function Ocr({
 
     // 浏览器演示降级：仅内存暂存，明确提示不持久化
     memorySession = cloneSession(currentPayload)
+    persistedSignatureRef.current = progressSignature
+    setExitConfirmOpen(false)
     app?.notify?.('网页演示草稿仅暂存当前页面，刷新后清空')
     onClose()
   }
+
+  const requestClose = useCallback(() => {
+    if (pendingRegion) {
+      setPendingRegion(null)
+      return
+    }
+    if (adjustOpen) {
+      if (!adjustBusy) setAdjustOpen(false)
+      return
+    }
+    if (fullscreen) {
+      setFullscreen(false)
+      return
+    }
+    if (selectMode) {
+      setSelectMode(false)
+      setDragStart(null)
+      setDragCurrent(null)
+      return
+    }
+    if (confirmRescan) {
+      setConfirmRescan(null)
+      return
+    }
+    if (confirmDiscard) {
+      setConfirmDiscard(false)
+      return
+    }
+    if (exitConfirmOpen) {
+      if (!draftActionBusy) setExitConfirmOpen(false)
+      return
+    }
+
+    const action = getOcrExitAction({
+      isBusy: Boolean(savingId || scanning || draftActionBusy || checkingPrivateId),
+      hasUnsavedProgress,
+    })
+    if (action === 'blocked-busy') {
+      setFeedback('正在处理中，请稍候')
+      return
+    }
+    if (action === 'confirm') {
+      setDraftSaveError('')
+      setExitConfirmOpen(true)
+      return
+    }
+    onClose()
+  }, [
+    pendingRegion,
+    adjustOpen,
+    adjustBusy,
+    fullscreen,
+    selectMode,
+    confirmRescan,
+    confirmDiscard,
+    exitConfirmOpen,
+    draftActionBusy,
+    savingId,
+    scanning,
+    checkingPrivateId,
+    hasUnsavedProgress,
+    onClose,
+  ])
+
+  const requestCloseRef = useRef(requestClose)
+  requestCloseRef.current = requestClose
+  useImperativeHandle(ref, () => ({ requestClose: () => requestCloseRef.current() }), [])
+
+  // 监听所在 Sheet 的左缘侧滑退出手势：有未保存进度时统一弹出退出确认
+  useEffect(() => {
+    const rootEl = rootRef.current
+    const sheetEl = rootEl?.closest<HTMLElement>('.sheet')
+    if (!sheetEl) return
+    let start: { id: number; x: number; y: number } | null = null
+    const onDown = (e: PointerEvent) => {
+      if (!e.isPrimary || e.button !== 0) return
+      if (adjustOpen || selectMode) return
+      const bounds = sheetEl.getBoundingClientRect()
+      if (e.clientX >= bounds.left && e.clientX <= bounds.left + 32) {
+        start = { id: e.pointerId, x: e.clientX, y: e.clientY }
+      }
+    }
+    const onUp = (e: PointerEvent) => {
+      if (!start || start.id !== e.pointerId) return
+      const dx = e.clientX - start.x
+      const dy = Math.abs(e.clientY - start.y)
+      start = null
+      if (dx >= 52 && dx > dy * 1.3) {
+        e.preventDefault()
+        e.stopPropagation()
+        requestCloseRef.current()
+      }
+    }
+    const onCancel = () => {
+      start = null
+    }
+    sheetEl.addEventListener('pointerdown', onDown, true)
+    sheetEl.addEventListener('pointerup', onUp, true)
+    sheetEl.addEventListener('pointercancel', onCancel, true)
+    return () => {
+      sheetEl.removeEventListener('pointerdown', onDown, true)
+      sheetEl.removeEventListener('pointerup', onUp, true)
+      sheetEl.removeEventListener('pointercancel', onCancel, true)
+    }
+  }, [adjustOpen, selectMode])
 
   const handleFinishCleanupIfNeeded = useCallback(
     async (nextItems: DraftItem[]) => {
@@ -984,6 +1250,57 @@ export default function Ocr({
       return
     }
 
+    const versionAtStart = sessionVersionRef.current
+
+    // 目标为私密区且当前处于锁定时：先验证身份，再按目标私密区查重，绝不在锁定时探测
+    if (
+      item.visibility === 'private' &&
+      !item.allowDuplicate &&
+      item.precision !== 'pending' &&
+      item.date !== '待定' &&
+      !canProbePrivateDuplicate({ vaultUnlocked, journalUnlocked: Boolean(app?.journal?.isUnlocked?.()) })
+    ) {
+      if (isNative && typeof app?.authenticate === 'function') {
+        setSavingId(item.id)
+        setItemError(null)
+        try {
+          const verified = await app.authenticate()
+          if (sessionVersionRef.current !== versionAtStart) return
+          if (!verified || !app?.journal?.isUnlocked?.()) {
+            const message = '未完成身份验证，条目仍待校对，未探测或写入私密区'
+            setItemError({ id: item.id, message })
+            setFeedback(message)
+            return
+          }
+          authedByOcrRef.current = true
+          const privatePool = (app?.journal?.get?.()?.data?.entries ?? []).filter((entry) =>
+            Boolean(entry.private),
+          )
+          const privDup = findDuplicateInScopedEntries(item, privatePool, isSimilarEntryText)
+          if (privDup) {
+            setVerifiedPrivateDup((prev) => ({ ...prev, [item.id]: privDup }))
+            const message =
+              privDup.kind === 'exact'
+                ? '私密区已有相同内容，请选择「保留同日不同事件」或「跳过重复」'
+                : '私密区已有同日或相似记录，请选择「保留同日不同事件」或「跳过重复」'
+            setItemError({ id: item.id, message })
+            setFeedback(message)
+            return
+          }
+        } catch {
+          if (sessionVersionRef.current !== versionAtStart) return
+          const message = '未完成身份验证，条目仍待校对，未探测或写入私密区'
+          setItemError({ id: item.id, message })
+          setFeedback(message)
+          return
+        } finally {
+          if (sessionVersionRef.current === versionAtStart) {
+            setSavingId((curr) => (curr === item.id ? null : curr))
+          }
+        }
+      }
+    }
+
     const dup = findDuplicate(item)
     if (dup && !item.allowDuplicate) {
       const message =
@@ -995,7 +1312,6 @@ export default function Ocr({
       return
     }
 
-    const versionAtStart = sessionVersionRef.current
     // 普通记录绝不携带整页链接、邻条文字或私密线索
     const entry: Entry = {
       id: item.id,
@@ -1056,7 +1372,8 @@ export default function Ocr({
   const executeDiscardAndClose = async (closeAfter: boolean) => {
     if (savingId || draftActionBusy) return
     setConfirmDiscard(false)
-    if (hasProtectedImport && importStore.saveImport) {
+    setExitConfirmOpen(false)
+    if (hasProtectedImport && importStore.saveImport && draftPersistedRef.current) {
       const ok = await clearProtectedDraftSafely()
       if (!ok) {
         setDraftSaveError('未能清除已保存的草稿，请重试清理。')
@@ -1072,6 +1389,7 @@ export default function Ocr({
       savedFingerprintsRef.current.clear()
       inFlightIdsRef.current.clear()
       draftPersistedRef.current = false
+      setVerifiedPrivateDup({})
       setItemError(null)
       setScanError('')
       setConfirmRescan(null)
@@ -1082,6 +1400,7 @@ export default function Ocr({
       setSelectMode(false)
       setPendingRegion(null)
       if (isNative) {
+        persistedSignatureRef.current = null
         setImage(null)
         setOriginalImage(null)
         setRawBoxes([])
@@ -1098,6 +1417,11 @@ export default function Ocr({
         setHeaderYear(2019)
         setSourceLines(SAMPLE_LINES.map((l) => l.text))
         const fresh = createSampleDraft()
+        persistedSignatureRef.current = buildOcrProgressSignature({
+          image: asset?.image ?? null,
+          headerYear: 2019,
+          items: fresh,
+        })
         setItems(fresh)
         setActiveId(fresh[0].id)
         setFeedback('已重置为样例')
@@ -2088,10 +2412,106 @@ export default function Ocr({
     )
   }
 
+  const renderExitDialog = () => {
+    if (!exitConfirmOpen) return null
+    const busy = Boolean(draftActionBusy)
+    return (
+      <div
+        className="ocr-exit-overlay"
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !busy) setExitConfirmOpen(false)
+        }}
+      >
+        <div
+          ref={exitDialogRef}
+          className="ocr-exit-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="尚未完成校对"
+          tabIndex={-1}
+        >
+          <div className="ocr-exit-head">
+            <h3>尚未完成校对</h3>
+            <button
+              type="button"
+              className="ocr-btn ocr-btn--icon"
+              aria-label="继续校对"
+              disabled={busy}
+              onClick={() => setExitConfirmOpen(false)}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="ocr-exit-body">
+            <p className="ocr-exit-desc">
+              {pendingItems.length > 0
+                ? `还有 ${pendingItems.length} 条未完成核对。离开前可先留作草稿；已经保存的记录不受影响。`
+                : '当前原图和调整尚未处理完成。离开前可先留作草稿。'}
+            </p>
+            {draftSaveError && (
+              <div className="ocr-error-box" role="alert">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>{draftSaveError}</span>
+              </div>
+            )}
+            <div className="ocr-exit-actions">
+              <button
+                type="button"
+                className="ocr-btn ocr-btn--primary"
+                disabled={busy}
+                onClick={() => void handleSaveDraft()}
+              >
+                <Save size={15} aria-hidden="true" />
+                <span>
+                  {draftActionBusy === 'saving'
+                    ? '正在保存草稿…'
+                    : draftSaveError
+                      ? '重试留作草稿'
+                      : hasProtectedImport
+                        ? '安全留作草稿'
+                        : '留作草稿'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ocr-btn ocr-btn--soft-danger"
+                disabled={busy}
+                onClick={() => {
+                  if (draftSaveError && draftPersistedRef.current) {
+                    wipeAll()
+                    onClose()
+                  } else {
+                    void executeDiscardAndClose(true)
+                  }
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>
+                  {draftSaveError && draftPersistedRef.current
+                    ? '放弃未保存改动（保留原草稿）'
+                    : '放弃进度并退出'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="ocr-btn"
+                data-dialog-focus
+                disabled={busy}
+                onClick={() => setExitConfirmOpen(false)}
+              >
+                继续校对
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // 原生端空态：禁止预塞样例，且不在普通区自动泄露是否存在加密草稿
   if (isNative && !image && items.length === 0) {
     return (
-      <div className="ocr-root">
+      <div className="ocr-root" ref={rootRef}>
         <section className="ocr-capture-card" aria-label="获取纸质笔记">
           <div className="ocr-capture-icon">
             <Camera size={28} aria-hidden="true" />
@@ -2173,7 +2593,7 @@ export default function Ocr({
   }
 
   return (
-    <div className="ocr-root" data-private-draft={hasSensitiveDraft ? '1' : undefined}>
+    <div className="ocr-root" ref={rootRef} data-private-draft={hasSensitiveDraft ? '1' : undefined}>
       <div className="ocr-meta-bar">
         {isNative ? (
           <div className="ocr-rescan-actions">
@@ -2611,11 +3031,30 @@ export default function Ocr({
                       <Lock size={12} aria-hidden="true" />
                       <span>
                         {isNative
-                          ? vaultUnlocked
-                            ? '将保存至私密区'
-                            : '保存时将验证本人身份写入私密区'
-                          : '网页演示不含加密，刷新后清空'}
+                          ? isPrivateProbeAllowed
+                            ? '已验证，将保存至私密区并按私密区查重'
+                            : '保存时将验证本人身份并按私密区查重，锁定时不探测'
+                          : isPrivateProbeAllowed
+                            ? '网页演示私密区已解锁，刷新后清空'
+                            : '网页演示不含加密，刷新后清空'}
                       </span>
+                      {isNative &&
+                        !isPrivateProbeAllowed &&
+                        item.precision !== 'pending' &&
+                        item.date !== '待定' &&
+                        item.date && (
+                          <button
+                            type="button"
+                            className="ocr-btn ocr-btn--link"
+                            disabled={busy || Boolean(checkingPrivateId)}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void handleCheckPrivateDuplicate(item)
+                            }}
+                          >
+                            {checkingPrivateId === item.id ? '验证中…' : '验证后查重'}
+                          </button>
+                        )}
                     </p>
                   )}
                 </div>
@@ -2822,6 +3261,9 @@ export default function Ocr({
 
       {renderFullscreenViewer()}
       {renderAdjustModal()}
+      {renderExitDialog()}
     </div>
   )
-}
+})
+
+export default Ocr

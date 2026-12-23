@@ -1,9 +1,11 @@
 import type { Data } from './types'
+import { bookRows, mergeImport, rowsBook, type Decisions, type Review } from './syncReview'
 import { canonical, fingerprint, type Change, type Row } from './replica'
 
 export type SealedBook = { data: Data; omitted: string[] }
 export type Secret = {
   key: string
+  deviceId?: string
   version: number
   previous?: SealedBook
   conflict?: { book: SealedBook; version: number }
@@ -66,46 +68,54 @@ export async function encryptedChange(
   return { kind, id, base, value, deleted: false, opId: await fingerprint(value) }
 }
 
-// Merge independent changes only. If either device edited the same item, require
-// an explicit decision on an unlocked client. Neither draft nor recovery key travels.
-export function mergeSecret(
-  previous: SealedBook | undefined,
-  local: SealedBook,
-  remote: SealedBook,
-): SealedBook | undefined {
-  const merged: SealedBook = { data: { entries: [], plans: [], chains: [] }, omitted: [] }
-  let conflict = false
-  for (const kind of ['entries', 'plans', 'chains'] as const) {
-    const before = new Map((previous?.data[kind] || []).map((o) => [o.id, o]))
-    const left = new Map(local.data[kind].map((o) => [o.id, o]))
-    const right = new Map(remote.data[kind].map((o) => [o.id, o]))
-    const target: { id: string }[] = merged.data[kind]
-    for (const id of new Set([...left.keys(), ...right.keys()])) {
-      const old = before.get(id),
-        a = left.get(id),
-        b = right.get(id)
-      if (old && (!a || !b)) {
-        if ((a || b) && canonical(a || b) !== canonical(old)) conflict = true
-        continue
-      }
-      if (
-        a &&
-        b &&
-        canonical(a) !== canonical(old) &&
-        canonical(b) !== canonical(old) &&
-        canonical(a) !== canonical(b)
-      )
-        conflict = true
-      const item = canonical(a) === canonical(old) ? b : a
-      if (item) {
-        if (!item.private) throw Error('私密分区校验失败')
-        target.push(item)
-      }
+export function authorizedSecret(secret: Secret | undefined, deviceId: string, authorized?: boolean) {
+  return secret?.deviceId === deviceId && authorized === true ? secret : undefined
+}
+
+// Unchanged items follow the changed side, while each concurrent edit is reviewed separately.
+export function reviewSecret(previous: SealedBook | undefined, local: SealedBook, remote: SealedBook) {
+  const key = (r: Row) => r.kind + '/' + r.id
+  const index = (b?: SealedBook) => new Map((b ? bookRows(b.data) : []).map((r) => [key(r), r]))
+  const before = index(previous), left = index(local), right = index(remote)
+  const rows: Row[] = []
+  const reviews: Review[] = []
+  for (const id of new Set([...left.keys(), ...right.keys()])) {
+    const old = canonical(before.get(id)?.value)
+    const a = left.get(id), b = right.get(id)
+    const av = canonical(a?.value), bv = canonical(b?.value)
+    if (av !== bv && av !== old && bv !== old) reviews.push({ key: id, local: a, remote: b })
+    else {
+      const item = av === old ? b : a
+      if (item) rows.push(item)
     }
   }
-  const before = previous?.omitted ?? []
-  merged.omitted = [...new Set([...local.omitted, ...remote.omitted])].filter(
-    (k) => !before.includes(k) || (local.omitted.includes(k) && remote.omitted.includes(k)),
+  if ([...left.values(), ...right.values()].some((r) => !(r.value as { private?: boolean }).private))
+    throw Error('私密分区校验失败')
+  const omitted = [...new Set([...local.omitted, ...remote.omitted])].filter(
+    (k) => !previous?.omitted.includes(k) || (local.omitted.includes(k) && remote.omitted.includes(k)),
   )
-  return conflict ? undefined : merged
+  return { rows, reviews, omitted }
+}
+
+export function resolveSecret(review: ReturnType<typeof reviewSecret>, decisions: Decisions): SealedBook {
+  if (review.reviews.some((item) => !decisions[item.key])) throw Error('请逐项确认不同版本')
+  const both = review.reviews.filter((item) => decisions[item.key] === 'both')
+  const picked = review.reviews.flatMap((item) => {
+    const choice = decisions[item.key]
+    if (choice === 'both') return []
+    const row = choice === 'remote' ? item.remote : item.local
+    return row ? [row] : []
+  })
+  const rows = mergeImport(
+    both.flatMap((item) => item.local ? [item.local] : []),
+    [...review.rows, ...picked, ...both.flatMap((item) => item.remote ? [item.remote] : [])],
+    both,
+    decisions,
+  )
+  return { data: rowsBook(rows), omitted: review.omitted }
+}
+
+export function mergeSecret(previous: SealedBook | undefined, local: SealedBook, remote: SealedBook) {
+  const review = reviewSecret(previous, local, remote)
+  return review.reviews.length ? undefined : resolveSecret(review, {})
 }

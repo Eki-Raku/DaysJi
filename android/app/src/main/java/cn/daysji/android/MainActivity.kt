@@ -34,11 +34,15 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION, EXPORT }
+    private enum class SystemFlow { AUTHENTICATION, CAMERA, PHOTOS, NOTIFICATION_PERMISSION, EXPORT, GOOGLE_AUTH }
 
     private class Authentication(val id: String, val generation: Long) {
         val cancellation = CancellationSignal()
         var completion: (() -> Unit)? = null
+    }
+
+    private class GoogleAttempt(val id: String) {
+        val cancellation = CancellationSignal()
     }
 
     private data class ScanRequest(val id: String, var capture: Scan.Capture?)
@@ -52,6 +56,7 @@ class MainActivity : Activity() {
     private lateinit var scan: Scan
     private lateinit var reminders: Reminders
     private val session = VaultSession()
+    private val googleAuth = GoogleAuth()
 
     private var pageClosed = false
     private var ready = false
@@ -61,6 +66,7 @@ class MainActivity : Activity() {
     private var waitingForPaint: Int? = null
     private var systemFlow: SystemFlow? = null
     private var authentication: Authentication? = null
+    private var googleAttempt: GoogleAttempt? = null
     private var scanRequest: ScanRequest? = null
     private var scanResult: Outcome? = null
     private var exportRequest: ExportRequest? = null
@@ -163,7 +169,9 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         refreshCover()
-        if (systemFlow == null || (systemFlow == SystemFlow.NOTIFICATION_PERMISSION && session.isOpen())) {
+        if (systemFlow == null ||
+            ((systemFlow == SystemFlow.NOTIFICATION_PERMISSION || systemFlow == SystemFlow.GOOGLE_AUTH) && session.isOpen())
+        ) {
             enterBackground()
         }
         if (!pageClosed) page.view.onPause()
@@ -287,6 +295,9 @@ class MainActivity : Activity() {
         if (pageClosed) return
         pageClosed = true
         ready = false
+        val attempt = googleAttempt
+        googleAttempt = null
+        attempt?.cancellation?.cancel()
         root.removeView(page.view)
         page.close()
         page.view.destroy()
@@ -334,6 +345,7 @@ class MainActivity : Activity() {
                     Inference.request(args)
                 }
                 "exportRecords" -> exportRecords(id, args.string("text"), args.boolean("private"))
+                "googleAuth" -> startGoogleAuth(id, args)
                 "cloud" -> {
                     val op = args.string("op")
                     val token = if (args.isNull("token")) null else args.string("token")
@@ -349,6 +361,76 @@ class MainActivity : Activity() {
         } catch (error: BridgeFailure) {
             reply(id, Outcome(null, error.message))
         }
+    }
+
+    private fun startGoogleAuth(id: String, args: JSONObject) {
+        if (googleAttempt != null) throw BridgeFailure("Google 验证正在进行，请稍候")
+        if (!canSelectGoogleCredential()) throw BridgeFailure("请返回大世记并完成当前操作后重试")
+        val device = args.string("device")
+        val token = if (args.has("token")) args.string("token") else null
+        if (token != null && (token.isBlank() || token.any { it.isISOControl() })) {
+            throw BridgeFailure("云端认证参数无效")
+        }
+
+        val attempt = GoogleAttempt(id)
+        googleAttempt = attempt
+        Cloud.worker.execute {
+            val challenge = runCatching { googleAuth.challenge(device) }
+            runOnUiThread {
+                if (googleAttempt !== attempt) return@runOnUiThread
+                val nonce = challenge.getOrElse {
+                    finishGoogleAuth(attempt, Result.failure(it))
+                    return@runOnUiThread
+                }
+                if (!canSelectGoogleCredential()) {
+                    finishGoogleAuth(attempt, Result.failure(BridgeFailure("请返回大世记后重新发起 Google 验证")))
+                    return@runOnUiThread
+                }
+                systemFlow = SystemFlow.GOOGLE_AUTH
+                try {
+                    googleAuth.selectCredential(this, nonce, attempt.cancellation) { credential ->
+                        if (googleAttempt === attempt) submitGoogleCredential(attempt, device, token, nonce, credential)
+                    }
+                } catch (_: Exception) {
+                    finishGoogleAuth(attempt, Result.failure(BridgeFailure("无法打开 Google 验证，请重试")))
+                }
+            }
+        }
+    }
+
+    private fun canSelectGoogleCredential(): Boolean =
+        interactive() && !background && systemFlow == null && authentication == null &&
+            scanRequest == null && exportRequest == null
+
+    private fun submitGoogleCredential(
+        attempt: GoogleAttempt, device: String, token: String?, nonce: String, credential: Result<String>
+    ) {
+        val idToken = credential.getOrElse {
+            finishGoogleAuth(attempt, Result.failure(it))
+            return
+        }
+        if (!power.isInteractive || keyguard.isKeyguardLocked || isFinishing) {
+            finishGoogleAuth(attempt, Result.failure(BridgeFailure("请返回大世记后重新发起 Google 验证")))
+            return
+        }
+        systemFlow = null
+        returnToForeground()
+        Cloud.worker.execute {
+            val result = runCatching { googleAuth.exchange(device, token, nonce, idToken) }
+            runOnUiThread { finishGoogleAuth(attempt, result) }
+        }
+    }
+
+    private fun finishGoogleAuth(attempt: GoogleAttempt, result: Result<JSONObject>) {
+        if (googleAttempt !== attempt) return
+        googleAttempt = null
+        if (systemFlow == SystemFlow.GOOGLE_AUTH) systemFlow = null
+        val outcome = result.fold(
+            onSuccess = { Outcome(it, null) },
+            onFailure = { Outcome(null, (it as? BridgeFailure)?.message ?: "Google 验证未完成，请重试") }
+        )
+        reply(attempt.id, outcome)
+        returnToForeground()
     }
 
     private fun save(id: String, args: JSONObject) {

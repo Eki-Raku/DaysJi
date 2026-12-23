@@ -7,8 +7,26 @@ enum Cloud {
     ]
     private static let timeout: TimeInterval = 15
 
-    static func endpoint(_ config: String, op: String, debug: Bool) throws -> URL {
-        guard operations.contains(op) else { throw DeviceError.cloud("不支持此云端操作") }
+    enum GoogleOperation: String {
+        case challenge = "auth/google/challenge"
+        case login = "auth/google"
+        case delete = "account/delete/google"
+    }
+
+    private static let googleErrors: Set<String> = [
+        "此平台暂未配置 Google 登录",
+        "请输入有效的设备名称",
+        "Google 验证请求过于频繁，请稍后再试",
+        "Google 验证已失效，请重新获取验证请求",
+        "Google 验证服务暂不可用，请稍后再试",
+        "Google 凭证无效，请重新验证",
+        "此邮箱已用于其他大世记账号，请使用原登录方式",
+        "请先登录",
+        "登录已失效，请重新登录",
+        "请用当前大世记账号绑定的 Google 账号验证"
+    ]
+
+    private static func endpoint(_ config: String, op: String, debug: Bool) throws -> URL {
         guard !config.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw DeviceError.cloud("未配置云端服务地址")
         }
@@ -30,6 +48,17 @@ enum Cloud {
         guard let op = args["op"] as? String, let body = args["body"] as? [String: Any],
               args["token"] == nil || args["token"] is NSNull || args["token"] is String
         else { throw DeviceError.invalid }
+        guard operations.contains(op) else { throw DeviceError.cloud("不支持此云端操作") }
+        return try await post(op: op, body: body, token: args["token"] as? String)
+    }
+
+    // Google endpoints are callable by native code only.
+    static func post(_ operation: GoogleOperation, body: [String: Any], token: String? = nil) async throws -> [String: Any] {
+        try await post(op: operation.rawValue, body: body, token: token, allowedErrors: googleErrors)
+    }
+
+    private static func post(op: String, body: [String: Any], token: String?,
+                             allowedErrors: Set<String>? = nil) async throws -> [String: Any] {
         #if DEBUG
         let debug = true
         #else
@@ -42,7 +71,7 @@ enum Cloud {
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token = args["token"] as? String {
+        if let token {
             guard token.rangeOfCharacter(from: .controlCharacters) == nil else {
                 throw DeviceError.cloud("云端认证参数无效")
             }
@@ -52,28 +81,36 @@ enum Cloud {
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
+        let (status, data) = try await response(to: request)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200...299).contains(status) else {
+            if let message = json?["error"] as? String, !message.isEmpty,
+               allowedErrors?.contains(message) ?? true {
+                throw DeviceError.cloud(message)
+            }
+            let fallback = allowedErrors == nil ? "云端请求未成功（\(status)）" : "Google 验证未完成，请重试"
+            throw DeviceError.cloud(fallback)
+        }
+        guard let json else { throw DeviceError.cloud("云端响应格式无效") }
+        return json
+    }
+
+    static func response(to request: URLRequest) async throws -> (Int, Data) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.timeoutIntervalForResource = timeout
-        if url.scheme == "http" {
+        if request.url?.scheme == "http" {
             configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0]
         }
-        let (status, data) = try await withCheckedThrowingContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             let receiver = CloudResponse(continuation)
             let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
             session.dataTask(with: request).resume()
             session.finishTasksAndInvalidate()
         }
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard (200...299).contains(status) else {
-            let message = json?["error"] as? String
-            throw DeviceError.cloud(message.flatMap { $0.isEmpty ? nil : $0 } ?? "云端请求未成功（\(status)）")
-        }
-        guard let json else { throw DeviceError.cloud("云端响应格式无效") }
-        return json
     }
 
     private static func containsPageImage(_ value: Any) -> Bool {

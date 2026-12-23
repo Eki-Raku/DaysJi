@@ -82,6 +82,112 @@
   font-size: 0.9rem;
   white-space: nowrap;
 }
+.composer-date-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--tint);
+  border: 1px dashed var(--line);
+  color: var(--sub);
+  font-size: 0.9rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.composer-precision {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9999px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  align-self: flex-start;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.composer-precision button {
+  min-height: 36px;
+  padding: 4px 12px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+  position: relative;
+}
+.composer-precision button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.composer-precision button[aria-pressed='true'] {
+  background: var(--blue);
+  color: var(--on);
+}
+.composer-plan-impacts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.composer-plan-impact {
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.composer-plan-impact--blocked {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 8%, var(--paper));
+}
+.composer-plan-impact strong {
+  font-size: 0.94rem;
+  color: var(--ink);
+}
+.composer-plan-impact dl {
+  margin: 2px 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+}
+.composer-plan-impact dt {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.composer-plan-impact dd {
+  margin: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.composer-plan-impact .composer-impact-change {
+  color: var(--blue);
+  font-weight: 600;
+}
+.composer-plan-impact .composer-impact-blocked {
+  color: var(--danger);
+  font-weight: 600;
+  margin: 2px 0 0;
+}
+.composer-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.composer-sync-status .link {
+  min-height: 32px;
+  padding: 0 2px;
+  font-size: 0.84rem;
+}
 .composer-scope {
   display: inline-flex;
   align-items: center;

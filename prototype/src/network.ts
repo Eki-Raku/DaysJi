@@ -6,17 +6,26 @@ import { prompt, suggestion } from './provider'
 
 export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const busy = useRef(false)
+  const again = useRef(false)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
+  const [progress, setProgress] = useState('')
   const [rev, setRev] = useState(0)
   const sync = async () => {
     const before = journal.get()
-    if (busy.current || !before.session || before.secret?.conflict) return
+    if (!before.session) return
+    if (busy.current) {
+      again.current = true
+      return
+    }
     busy.current = true
     setRunning(true)
+    setProgress('')
     const valid = () => before === journal.get()
     try {
-      const updated = await syncBook(before, valid)
+      const updated = await syncBook(before, valid, (confirmed, total) => {
+        if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
+      })
       if (valid()) {
         const saved = await journal.change((s) => (s === before ? updated : s))
         if (saved) setError('')
@@ -28,6 +37,11 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     } finally {
       busy.current = false
       setRunning(false)
+      setProgress('')
+      if (again.current) {
+        again.current = false
+        setRev((n) => n + 1)
+      }
     }
   }
   useEffect(() => {
@@ -115,5 +129,5 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       clearTimeout(t)
     }
   }, [journal.session, config?.allowed, chosen, id, entry?.text])
-  return { sync, running, error, refresh: () => setRev((n) => n + 1) }
+  return { sync, running, error, progress, refresh: () => setRev((n) => n + 1) }
 }

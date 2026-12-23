@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from .auth import APIError, Session
+from . import vault_access
 
 
 class Input(BaseModel):
@@ -28,11 +29,18 @@ class Change(Input):
     opId: Identifier
     deleted: bool
     value: dict | None
+    privacyTransfer: bool = False
+
+
+Proof = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
 
 
 class SyncRequest(Input):
     history: Identifier | None = None
     changes: list[Change] = Field(default_factory=list, max_length=1000)
+    registerVault: Proof | None = Field(default=None, repr=False)
+    vaultProof: Proof | None = Field(default=None, repr=False)
+    inviteProof: Proof | None = Field(default=None, repr=False)
 
 
 class Ordinary(Input):
@@ -136,6 +144,8 @@ def _contains_image(value) -> bool:
 
 def validate(change: Change) -> tuple[str | None, bytes]:
     private = change.kind in {"vault", "envelope"}
+    if change.privacyTransfer and (change.kind != "entry" or not change.deleted):
+        raise APIError(400, "私密转换只能撤下普通原文")
     if private and change.id != "root" and not OPAQUE_ID.fullmatch(change.id):
         raise APIError(400, "私密同步标识无效")
     if change.deleted != (change.value is None):
@@ -154,7 +164,9 @@ def validate(change: Change) -> tuple[str | None, bytes]:
                 or _contains_image(value)
             ):
                 raise ValueError("invalid ordinary value")
-        fingerprint = hashlib.sha256(json_text(change.model_dump()).encode("utf-8")).digest()
+        # Keep the original digest for retries originating in older clients.
+        fields = change.model_dump(exclude=set() if change.privacyTransfer else {"privacyTransfer"})
+        fingerprint = hashlib.sha256(json_text(fields).encode("utf-8")).digest()
         return (json_text(value) if value is not None else None, fingerprint)
     except (ValidationError, ValueError, binascii.Error):
         raise APIError(400, "同步数据格式无效，或包含仅限本机的内容") from None
@@ -193,11 +205,31 @@ def history(conn, session: Session, item: str) -> dict:
     }
 
 
-def sync(conn, session: Session, changes: list[Change], now: float) -> dict:
+def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
+    changes = body.changes
     validated = [(change, *validate(change)) for change in changes]
     originals = {}
     conflicts = {}
     conn.execute("SAVEPOINT batch")
+    protected, allowed = vault_access.grant(conn, session, body.vaultProof, now)
+    if body.registerVault:
+        if protected or body.vaultProof or body.inviteProof:
+            raise APIError(409, "已有私密区，请重新验证")
+        vault_access.enroll(conn, session, body.registerVault, changes)
+        protected = allowed = True
+    # A legacy account may read its old sealed copy to upgrade it. Every
+    # new private write requires enrollment or an existing device grant.
+    if not allowed and any(c.kind in ("vault", "envelope") for c in changes):
+        raise APIError(403, "请先授权这台设备")
+    if body.inviteProof:
+        if not allowed:
+            raise APIError(403, "请先授权这台设备")
+        vault_access.invite_device(conn, session, changes, body.inviteProof, now)
+    moving = [c for c in changes if c.privacyTransfer]
+    if moving and (not allowed or not any(
+        c.kind == "vault" and c.id == "root" and not c.deleted for c in changes
+    )):
+        raise APIError(409, "请同时提交并验证私密副本")
     for change, value, fingerprint in validated:
         operation_key = (session.account, change.opId)
         previous = conn.execute(
@@ -218,6 +250,8 @@ def sync(conn, session: Session, changes: list[Change], now: float) -> dict:
         if current_version != change.base or (row and row["deleted"] and not change.deleted):
             conflicts[item] = originals[item]
             continue
+        if change.privacyTransfer:
+            conn.execute("INSERT OR IGNORE INTO private_moves VALUES (?, ?)", (session.account, change.id))
 
         version = current_version
         if not (row and row["deleted"]):
@@ -253,18 +287,23 @@ def sync(conn, session: Session, changes: list[Change], now: float) -> dict:
 
     if conflicts:
         conn.execute("ROLLBACK TO batch")
+        allowed = vault_access.authorized(conn, session)
     conn.execute("RELEASE batch")
     items = conn.execute(
-        """SELECT i.*, o.device, o.timestamp FROM items i LEFT JOIN operations o
+        """SELECT i.*, o.device, o.timestamp, m.item AS moved FROM items i LEFT JOIN operations o
            ON i.deleted = 0 AND i.kind NOT IN ('vault', 'envelope')
            AND o.account = i.account AND o.kind = i.kind AND o.item = i.id AND o.version = i.version
-           WHERE i.account = ? ORDER BY i.kind, i.id""",
-        (session.account,),
+           LEFT JOIN private_moves m ON m.account=i.account AND i.kind='entry' AND m.item=i.id
+           WHERE i.account = ? AND (? OR i.kind NOT IN ('vault','envelope')
+             OR (i.kind='envelope' AND i.id IN ('root', ?))) ORDER BY i.kind, i.id""",
+        (session.account, allowed or not protected, session.device),
     )
     records = []
     for row in items:
         item = (row["kind"], row["id"])
         record = _format_item(row, *item)
+        if row["moved"] and row["deleted"]:
+            record["privacyTransfer"] = True
         if row["device"]:
             record.update(device=row["device"], timestamp=row["timestamp"])
         records.append(record)

@@ -13,7 +13,13 @@ ACTIVE = "[data-layer=active]"
 HOST = """ordinary => {
   window.DaysJi = {postMessage(raw) {
     const {id, op} = JSON.parse(raw)
+    if (op === window.failNext) {
+      window.failNext = null
+      queueMicrotask(() => window.daysjiReply({id,ok:false,error:"模拟设备操作失败"}))
+      return
+    }
     const values = {load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
+      scan:{image:document.createElement("canvas").toDataURL(),lines:["2019年","3.16 看房","4.20 签约"]},
       notifications:{enabled:false}, theme:null, lock:null, save:null}
     if (!(op in values)) throw Error('Unexpected operation: ' + op)
     queueMicrotask(() => window.daysjiReply({id,ok:true,value:values[op]}))
@@ -133,6 +139,40 @@ BRIDGE = """async ({label, interrupt}) => {
 }"""
 
 
+def ocr_back(pg):
+    panel = pg.locator(ACTIVE)
+    button(pg, "记一条").tap()
+    panel.get_by_text("识别纸质笔记", exact=True).tap()
+    button(panel, "从相册选择").tap()
+    item = panel.locator("textarea.ocr-textarea").first
+    item.fill("校对后的看房内容")
+    dialog = pg.get_by_role("alertdialog", name="尚未完成校对")
+    assert pg.evaluate("window.daysjiBack()")
+    button(dialog, "继续校对").last.tap()
+    assert item.input_value() == "校对后的看房内容"
+    assert pg.evaluate("window.daysjiBack()")
+    pg.evaluate("window.failNext = 'unlock'")
+    button(dialog, "安全留作草稿").tap()
+    button(dialog, "重试留作草稿").wait_for()
+    assert item.input_value() == "校对后的看房内容"
+    button(dialog, "放弃进度并退出").tap()
+    panel.locator("h2").get_by_text("记一条", exact=True).wait_for()
+    assert not item.count()
+
+
+def retry_reminders(pg):
+    button(pg, "我的").tap()
+    panel = pg.locator(ACTIVE)
+    panel.get_by_text("通知偏好", exact=True).tap()
+    pg.evaluate("window.failNext = 'notifications'")
+    field = panel.locator("input[type=time]")
+    field.fill("13:24")
+    retry = button(panel, "重试更新提醒")
+    retry.tap()
+    retry.wait_for(state="hidden")
+    assert field.input_value() == "13:24"
+
+
 def settings(pg):
     button(pg, "我的").tap()
     panel = pg.locator(ACTIVE)
@@ -180,6 +220,16 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         for engine in sys.argv[1:] or ["chromium"]:
             browser = getattr(p, engine).launch()
+            page = open_app(browser, [], 440, 956)
+            ocr_back(page)
+            assert not page.page_errors()
+            page.close()
+            print(engine, "OCR back / resume / discard OK")
+            page = open_app(browser, [], 393, 860)
+            retry_reminders(page)
+            assert not page.page_errors()
+            page.close()
+            print(engine, "notification retry OK")
             for width, height, items in [(320, 640, []), (393, 860, entries), (440, 956, entries)]:
                 page = open_app(browser, items, width, height)
                 filters(page, bool(items))

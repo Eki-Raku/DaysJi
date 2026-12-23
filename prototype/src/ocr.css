@@ -1140,6 +1140,79 @@
   overflow: hidden;
 }
 
+/* 统一退出确认弹窗（未保存校对进度拦截） */
+.ocr-exit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(12, 26, 42, 0.42);
+}
+
+.ocr-exit-dialog {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90dvh;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 -6px 28px rgba(7, 26, 46, 0.18);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  outline: 0;
+}
+
+.ocr-exit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 10px 20px;
+  border-bottom: 1px solid var(--line);
+  min-height: 54px;
+}
+
+.ocr-exit-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ocr-exit-body {
+  padding: 16px 20px calc(20px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.ocr-exit-desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+
+.ocr-exit-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ocr-exit-actions .ocr-btn {
+  width: 100%;
+  min-height: 48px;
+}
+
+.ocr-btn--soft-danger {
+  background: color-mix(in srgb, var(--danger) 10%, var(--paper));
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ocr-line-box,
   .ocr-adjust-image,

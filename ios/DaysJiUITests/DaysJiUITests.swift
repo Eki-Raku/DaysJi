@@ -31,4 +31,47 @@ final class DaysJiUITests: XCTestCase {
         XCTAssertTrue(record.waitForExistence(timeout: 5))
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testEditPrecisionAndSearchAfterRelaunch() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let web = app.webViews.firstMatch
+        let entry = "Recorded" + UUID().uuidString.prefix(7)
+        func tap(_ title: String) {
+            let button = (["仅年月", "年份待定"].contains(title) ? web.switches : web.buttons)[title].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 9), title)
+            button.tap()
+        }
+        tap("记一条")
+        let field = web.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText(entry)
+        tap("仅年月")
+        tap("保存记录")
+        func searchEntry() {
+            tap("搜索")
+            let search = web.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            search.tap()
+            search.typeText(entry + "\n")
+        }
+        searchEntry()
+        let record = web.buttons.containing(NSPredicate(format: "label CONTAINS %@", entry as String)).firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        record.tap()
+        tap("编辑")
+        tap("年份待定")
+        tap("保存修改")
+        XCTAssertTrue(web.buttons["记一条"].firstMatch.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        searchEntry()
+        XCTAssertTrue(record.waitForExistence(timeout: 6))
+        XCTAssertTrue(web.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "年份待定")).firstMatch.exists)
+    }
+    #endif
 }

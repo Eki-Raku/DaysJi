@@ -16,6 +16,7 @@ settings:
     INFOPLIST_FILE: RuntimeInfo.plist
     INFOPLIST_PREPROCESS: YES
     DAYSJI_API_URL: ""
+    DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX: "725931151399-06iog7fundk9oopgg2safq1br2dg1jck"
     INFOPLIST_KEY_CFBundleDisplayName: 大世记
     INFOPLIST_KEY_NSCameraUsageDescription: 拍摄纸质笔记，在本机识别并逐条校对。
     INFOPLIST_KEY_NSFaceIDUsageDescription: 验证本人身份后打开本机私密区。

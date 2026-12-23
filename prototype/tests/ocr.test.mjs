@@ -24,6 +24,12 @@ import {
   parseImportDraft,
   serializeImportDraft,
 } from '../src/ocrGeometry.ts'
+import {
+  buildOcrProgressSignature,
+  canProbePrivateDuplicate,
+  findDuplicateInScopedEntries,
+  getOcrExitAction,
+} from '../src/composerLogic.ts'
 
 test('F03/B02: 页眉年份借用、跨行、涂改与缺年待定隔离', () => {
   const page1 = parseOcrLines([
@@ -237,4 +243,111 @@ test('F03: 受保护草稿序列化、续校防重与损坏防护', () => {
   assert.equal(isUnsupportedScanImageError(new Error('unsupported op: scanImage')), true)
   assert.equal(isUnsupportedScanImageError(new Error('当前版本不支持')), true)
   assert.equal(isUnsupportedScanImageError(new Error('网络超时')), false)
+})
+
+test('P0/F03: 纸页退出拦截决策与未保存进度签名对比', () => {
+  assert.equal(getOcrExitAction({ isBusy: false, hasUnsavedProgress: false }), 'close')
+  assert.equal(getOcrExitAction({ isBusy: false, hasUnsavedProgress: true }), 'confirm')
+  assert.equal(getOcrExitAction({ isBusy: true, hasUnsavedProgress: false }), 'blocked-busy')
+  assert.equal(getOcrExitAction({ isBusy: true, hasUnsavedProgress: true }), 'blocked-busy')
+
+  const baseItems = [
+    {
+      id: 'i1',
+      text: '看房',
+      date: '2019-03-16',
+      precision: 'day',
+      dateConfirmed: false,
+      visibility: null,
+      object: '',
+      action: '',
+      tagsText: '',
+      status: 'pending',
+    },
+  ]
+  const sigA = buildOcrProgressSignature({ image: 'data:img-1', headerYear: 2019, items: baseItems })
+  const sigSame = buildOcrProgressSignature({
+    image: 'data:img-1',
+    headerYear: 2019,
+    items: [{ ...baseItems[0] }],
+  })
+  const sigEdited = buildOcrProgressSignature({
+    image: 'data:img-1',
+    headerYear: 2019,
+    items: [{ ...baseItems[0], text: '校对后的看房内容' }],
+  })
+  const sigVisibility = buildOcrProgressSignature({
+    image: 'data:img-1',
+    headerYear: 2019,
+    items: [{ ...baseItems[0], visibility: 'private' }],
+  })
+  assert.equal(sigA, sigSame)
+  assert.notEqual(sigA, sigEdited)
+  assert.notEqual(sigA, sigVisibility)
+})
+
+test('P0/F03/F08: 私密目标查重门禁与跨区严格隔离', () => {
+  // 仅在 vaultUnlocked 或 journalUnlocked 时允许探测私密区
+  assert.equal(canProbePrivateDuplicate({ vaultUnlocked: false, journalUnlocked: false }), false)
+  assert.equal(canProbePrivateDuplicate({ vaultUnlocked: true, journalUnlocked: false }), true)
+  assert.equal(canProbePrivateDuplicate({ vaultUnlocked: false, journalUnlocked: true }), true)
+
+  const pool = [
+    {
+      id: 'o1',
+      date: '2019-03-16',
+      time: '10:00',
+      text: '河畔路看房',
+      tags: [],
+      object: '',
+      action: '',
+      private: false,
+    },
+    {
+      id: 'p1',
+      date: '2019-03-16',
+      time: '11:00',
+      text: '体检复查甲状腺',
+      tags: [],
+      object: '',
+      action: '',
+      private: true,
+    },
+  ]
+
+  // 普通目标只匹配普通区，绝不命中同日私密记录
+  const ordHit = findDuplicateInScopedEntries(
+    { text: '体检复查甲状腺', date: '2019-03-16', precision: 'day', visibility: 'ordinary' },
+    pool,
+    isSimilarEntryText,
+  )
+  assert.equal(ordHit?.kind, 'same-day')
+  assert.equal(ordHit?.entry.id, 'o1')
+
+  // 私密目标（仅在认证后调用）只匹配私密区
+  const privHit = findDuplicateInScopedEntries(
+    { text: '体检复查甲状腺', date: '2019-03-16', precision: 'day', visibility: 'private' },
+    pool,
+    isSimilarEntryText,
+  )
+  assert.equal(privHit?.kind, 'exact')
+  assert.equal(privHit?.entry.id, 'p1')
+
+  // 待定日期与未选可见范围不查重
+  assert.equal(
+    findDuplicateInScopedEntries(
+      { text: '体检复查甲状腺', date: '待定', precision: 'pending', visibility: 'private' },
+      pool,
+      isSimilarEntryText,
+    ),
+    undefined,
+  )
+  assert.equal(
+    findDuplicateInScopedEntries(
+      { text: '体检复查甲状腺', date: '2019-03-16', precision: 'day', visibility: null },
+      pool,
+      isSimilarEntryText,
+    ),
+    undefined,
+  )
 })

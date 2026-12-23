@@ -1,8 +1,9 @@
 import type { Data, Entry, Plan, Chain } from './types'
 
-export type Session = { token: string; userId: string; email: string; deviceId: string }
+export type Session = { provider?: 'google'; token: string; userId: string; email: string; deviceId: string }
 export type Profile = Omit<Session, 'token'> & {
   devices: { id: string; name: string }[]
+  vaultAuthorized?: boolean
   ai: boolean
   configured: boolean
   provider: string
@@ -38,11 +39,12 @@ export type Row = {
   value: object | null
   device?: string
   timestamp?: number
+  privacyTransfer?: boolean
 }
 export type Change = Omit<Row, 'version'> & { base: number; opId: string }
 export type Response = { items: Row[]; conflicts: Row[] }
 export type Replica = {
-  versions: Record<string, { version: number; hash: string }>
+  versions: Record<string, { version: number; hash: string; completed?: string[] }>
   conflicts: Row[]
   removed: Entry[]
   modified?: number
@@ -53,6 +55,10 @@ export type Replica = {
   results?: Digest[]
   queue?: string[]
   clear?: boolean
+  deletions?: Record<string, true>
+  transfers?: Record<string, true>
+  importing?: string
+  legacyMissing?: boolean
 }
 export const fresh = (): Replica => ({ versions: {}, conflicts: [], removed: [] })
 export const keyOf = (r: Pick<Row, 'kind' | 'id'>) => r.kind + '/' + r.id
@@ -153,27 +159,67 @@ export function hydrate<T extends Flags>(rows: Row[], data: Data, pref: T) {
   return { data: { entries, plans, chains }, pref: options }
 }
 
-// An absent row means deletion only when this device saw the earlier live version.
+export function recordDeletions(meta: Replica, before: Row[], after: Row[]) {
+  const remaining = new Set(after.map(keyOf))
+  const deletions = { ...meta.deletions }
+  for (const row of before) {
+    const key = keyOf(row)
+    if (!remaining.has(key)) deletions[key] = true
+  }
+  return Object.keys(deletions).length ? deletions : undefined
+}
+
+export async function versionOf(row: Row) {
+  return {
+    version: row.version,
+    hash: row.deleted ? '' : await fingerprint(row.value),
+    ...(row.kind === 'plan' && !row.deleted ? { completed: (row.value as Plan).completed || [] } : {}),
+  }
+}
+
+// A deletion intent survives even if the initial upload was never acknowledged.
 export async function reconcile(local: Row[], remote: Row[], meta: Replica, scope: string) {
   const changes: Change[] = [],
     conflicts: Row[] = [],
     merged: Row[] = []
   const next = { ...meta.versions }
-  const removed = [...meta.removed]
+  const hidden = new Set(remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer).map((r) => r.id))
+  const removed = meta.removed.filter((entry) => !hidden.has(entry.id))
+  const deletions = { ...meta.deletions }
+  let legacyMissing = false
   const own = new Map(local.map((row) => [keyOf(row), row]))
   const incoming = new Map(
     remote.filter((r) => r.kind !== 'vault' && r.kind !== 'envelope').map((r) => [keyOf(r), r]),
   )
-  const keys = [...new Set([...own.keys(), ...incoming.keys(), ...Object.keys(meta.versions)])]
+  const keys = [...new Set([...own.keys(), ...incoming.keys(), ...Object.keys(meta.versions), ...Object.keys(deletions)])]
   for (const key of keys) {
     const here = own.get(key)
     const there = incoming.get(key)
     const previous = meta.versions[key]
+    if (there && there.version < (previous?.version || 0)) throw Error('服务版本较旧，已保留本机副本')
+    if (deletions[key]) {
+      const pendingTransfer = key.startsWith('entry/') && meta.transfers?.[key.slice(6)]
+      if (there?.deleted && (!pendingTransfer || there.privacyTransfer)) {
+        next[key] = await versionOf(there)
+        delete deletions[key]
+      } else {
+        const [kind, ...parts] = key.split('/')
+        const id = parts.join('/')
+        const base = there?.version ?? 0
+        changes.push({ kind: kind as Kind, id, base, deleted: true, value: null,
+          opId: await fingerprint([scope, key, base, 'delete']) })
+      }
+      continue
+    }
     if (!there && previous) throw Error('同步清单不完整，已保留本机副本')
+    if (!here && there?.kind === 'entry' && !there.deleted && previous?.hash) {
+      // A pre-upgrade absence could also be an unrecorded move to a locked private area.
+      legacyMissing = true
+      continue
+    }
     const value = here?.value ?? null
     const hash = here ? await fingerprint(value) : ''
     const other = there && !there.deleted ? await fingerprint(there.value) : ''
-    if (there && there.version < (previous?.version || 0)) throw Error('服务版本较旧，已保留本机副本')
     if (
       there &&
       (there.deleted ||
@@ -184,11 +230,12 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
       if (
         there.deleted &&
         here?.kind === 'entry' &&
+        !hidden.has(here.id) &&
         previous?.hash !== hash &&
         !removed.some((e) => e.id === here.id)
       )
         removed.push(here.value as Entry)
-      next[key] = { version: there.version, hash: other }
+      next[key] = await versionOf(there)
       if (!there.deleted) merged.push(there)
       continue
     }
@@ -205,30 +252,43 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
     changes.push({ opId, kind: row.kind, id: row.id, base, deleted: !here, value })
     if (here) merged.push(here)
   }
-  return { changes, merged, meta: { ...meta, versions: next, removed, conflicts } }
+  return { changes, merged, meta: { ...meta, versions: next, removed, conflicts, deletions, legacyMissing } }
 }
 
-// A rolling completion and its recalculated due date are one user decision.
-export function completionConflict(meta: Replica, data: Data, entry: Row) {
-  if (entry.kind !== 'entry' || !entry.value) return
-  const local = data.entries.find((e) => !e.private && e.id === entry.id)
-  if (!local || local.date === (entry.value as Entry).date) return
-  const plan = data.plans.find(
-    (p) =>
-      !p.private &&
-      p.completed?.includes(entry.id) &&
-      meta.conflicts.some(
-        (r) => r.kind === 'plan' && r.id === p.id && (r.value as Plan | null)?.completed?.includes(entry.id),
-      ),
-  )
-  if (!plan) return
-  const row = meta.conflicts.find((r) => r.kind === 'plan' && r.id === plan.id)!
-  return { plan, row, remote: row.value as Plan }
+// Pair the competing completions of the same plan even if the original records differ.
+export function completionConflict(meta: Replica, data: Data, item: Row, remoteRows: Row[] = []) {
+  if ((item.kind !== 'entry' && item.kind !== 'plan') || !item.value) return
+  for (const row of meta.conflicts) {
+    if (row.kind !== 'plan' || !row.value || (item.kind === 'plan' && item.id !== row.id)) continue
+    const plan = data.plans.find((p) => !p.private && p.id === row.id)
+    const remote = row.value as Plan
+    if (!plan) continue
+    const old = meta.versions[keyOf(row)]?.completed
+    const latest = (ids?: string[]) => (old ? ids?.filter((id) => !old.includes(id)) : ids)?.at(-1)
+    const sharedEdit = meta.conflicts.find((r) =>
+      r.kind === 'entry' && plan.completed?.includes(r.id) && remote.completed?.includes(r.id),
+    )?.id
+    const localId = latest(plan.completed) ?? sharedEdit
+    const remoteId = latest(remote.completed) ?? sharedEdit
+    if (!localId || !remoteId || (item.kind === 'entry' && (localId !== item.id || remoteId !== item.id)))
+      continue
+    if (!plan.completed?.includes(localId) || !remote.completed?.includes(remoteId)) continue
+    const here = data.entries.find((e) => !e.private && e.id === localId)
+    const remoteEntry = [...meta.conflicts, ...remoteRows].find(
+      (r) => r.kind === 'entry' && r.id === remoteId && !r.deleted,
+    )
+    const there = (remoteEntry?.value as Entry | undefined) ??
+      data.entries.find((e) => !e.private && e.id === remoteId)
+    if (here && there && (localId !== remoteId || here.date !== there.date))
+      return { plan, row, remote, here, there, entryConflict: meta.conflicts.find(
+        (r) => r.kind === 'entry' && r.id === localId && localId === remoteId,
+      ) }
+  }
 }
 
 export async function settle(meta: Replica, row: Row, useRemote: boolean, rows: Row[]) {
   const key = keyOf(row)
-  const versions = { ...meta.versions, [key]: { version: row.version, hash: await fingerprint(row.value) } }
+  const versions = { ...meta.versions, [key]: await versionOf(row) }
   const chosen = useRemote ? [...rows.filter((item) => keyOf(item) !== key), row] : rows
   return {
     rows: chosen,

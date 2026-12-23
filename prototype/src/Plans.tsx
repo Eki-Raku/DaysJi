@@ -9,12 +9,13 @@ import { today, add, nextDue, uid } from './model'
 import { planLabel, PlanCard } from './Today'
 import { suggestion } from './Entries'
 import {
-  buildCompletionEntry,
+  applyPlanCompletion,
   buildSavedPlan,
   completionRecordId,
   getCompletionCandidates,
   getPlanInterval,
   isBeforeLatestCompletion,
+  isIsoDay,
   isReminderPast,
   previewCompletionInterval,
   previewNextDue,
@@ -368,10 +369,12 @@ function Complete({ plan: p }: { plan: Plan }) {
   const lockRef = useRef(false)
   const candidates = getCompletionCandidates(p, entries, actual)
   const beforeLatest = isBeforeLatestCompletion(p, entries, actual)
-  const next = actual ? nextDue(p, actual) : ''
+  const validDate = isIsoDay(actual) && actual <= today
+  const validRecord = !record || candidates.some((item) => item.id === record)
+  const next = validDate ? nextDue(p, actual) : ''
   const intervalPreview = !beforeLatest ? previewCompletionInterval(p, entries, actual) : ''
   const finish = async () => {
-    if (lockRef.current || !actual || actual > today) return
+    if (lockRef.current || !validDate || !validRecord) return
     if (beforeLatest) {
       notify('完成日早于上一次完成，请补记为历史记录')
       return
@@ -379,32 +382,15 @@ function Complete({ plan: p }: { plan: Plan }) {
     lockRef.current = true
     setSaving(true)
     try {
-      const selected = candidates.find((item) => item.id === record)
-      const e = selected || buildCompletionEntry(p, actual, await completionRecordId(p.id, p.due))
-      const plan = {
-        ...p,
-        due: next,
-        done: p.mode === '一次',
-        snooze: undefined,
-        completed: Array.from(new Set([...(p.completed || []), e.id])),
-      }
+      const newId = record ? '' : await completionRecordId(p.id, p.due)
+      let result: ReturnType<typeof applyPlanCompletion> | undefined
       const saved = await update((d) => {
-        if (!d.plans.some((a) => a.id === p.id && !a.done && a.due === p.due)) return d
-        const hasEntry = d.entries.some((item) => item.id === e.id)
-        return {
-          ...d,
-          entries: selected || hasEntry ? d.entries : [e, ...d.entries],
-          plans: d.plans.map((a) => (a.id === p.id ? plan : a)),
-          chains: d.chains.map((c) =>
-            p.source && c.ids.includes(p.source) && !c.ids.includes(e.id)
-              ? { ...c, ids: [...c.ids, e.id] }
-              : c,
-          ),
-        }
+        result = applyPlanCompletion(d, p, actual, record, newId)
+        return result.data
       })
-      if (!saved) return
+      if (!saved || !result) return
       clear()
-      notify(plan.done ? '已完成计划' : '已完成，下次 ' + next, e.id)
+      notify(result.plan.done ? '已完成计划' : '已完成，下次 ' + result.plan.due, result.entry.id)
     } finally {
       lockRef.current = false
       setSaving(false)
@@ -453,7 +439,7 @@ function Complete({ plan: p }: { plan: Plan }) {
         </div>
         <button
           className="primary full"
-          disabled={saving || !actual || actual > today || beforeLatest}
+          disabled={saving || !validDate || !validRecord || beforeLatest}
           onClick={finish}
         >
           <Check size={19} />

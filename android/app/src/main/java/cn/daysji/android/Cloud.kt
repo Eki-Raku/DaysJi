@@ -23,9 +23,19 @@ internal object Cloud {
         "auth/code", "auth/login", "me", "logout", "account/delete", "devices/revoke",
         "ai/consent", "ai/clear", "ai/run", "ai/results", "sync"
     )
+    private val nativeOperations = setOf("auth/google/challenge", "auth/google", "account/delete/google")
+    // Only known user-facing errors may cross the bridge for Google requests.
+    private val googleErrors = setOf(
+        "此平台暂未配置 Google 登录", "请输入有效的设备名称", "请求格式无效，请检查后重试",
+        "Google 验证请求过于频繁，请稍后再试", "Google 验证已失效，请重新获取验证请求",
+        "Google 验证服务暂不可用，请稍后再试", "Google 凭证无效，请重新验证",
+        "此邮箱已用于其他大世记账号，请使用原登录方式", "请用当前大世记账号绑定的 Google 账号验证",
+        "请先登录", "登录已失效，请重新登录"
+    )
 
-    fun endpoint(config: String, op: String, debug: Boolean): URL {
-        if (op !in operations) throw BridgeFailure("不支持此云端操作")
+    fun endpoint(config: String, op: String, debug: Boolean, nativeOnly: Boolean = false): URL {
+        val allowed = if (nativeOnly) nativeOperations else operations
+        if (op !in allowed) throw BridgeFailure("不支持此云端操作")
         if (config.isBlank()) throw BridgeFailure("未配置云端服务地址")
         val base = runCatching { URI(config) }.getOrNull()
         val localDebug = debug && base?.scheme == "http" && base.host in setOf("127.0.0.1", "10.0.2.2")
@@ -36,8 +46,8 @@ internal object Cloud {
         return URI(config.trimEnd('/') + "/" + op).toURL()
     }
 
-    fun post(op: String, token: String?, body: JSONObject): JSONObject {
-        val url = endpoint(BuildConfig.DAYSJI_API_URL, op, BuildConfig.DEBUG)
+    fun post(op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false): JSONObject {
+        val url = endpoint(BuildConfig.DAYSJI_API_URL, op, BuildConfig.DEBUG, nativeOnly)
         if (containsPageImage(body)) throw BridgeFailure("纸页图片仅在本机处理")
         if (token?.any { it.isISOControl() } == true) throw BridgeFailure("云端认证参数无效")
         val payload = body.toString().toByteArray(Charsets.UTF_8)
@@ -67,7 +77,9 @@ internal object Cloud {
                 }.getOrNull()
             }
             if (status !in 200..299) {
-                val message = (json?.opt("error") as? String)?.takeIf { it.isNotBlank() }
+                val message = (json?.opt("error") as? String)?.takeIf {
+                    if (nativeOnly) it in googleErrors else it.isNotBlank()
+                }
                 throw BridgeFailure(message ?: "云端请求未成功（$status）")
             }
             return json ?: throw BridgeFailure("云端响应格式无效")

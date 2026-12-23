@@ -7,6 +7,15 @@ CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
     ai INTEGER NOT NULL DEFAULT 0, ai_policy TEXT
 );
+CREATE TABLE IF NOT EXISTS google_identities (
+    account TEXT NOT NULL PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS google_challenges (
+    nonce_digest BLOB NOT NULL PRIMARY KEY, platform TEXT NOT NULL, device TEXT NOT NULL,
+    audience TEXT NOT NULL, issued REAL NOT NULL, expires REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS google_challenges_expiry ON google_challenges(expires);
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name TEXT NOT NULL, created REAL NOT NULL
@@ -62,11 +71,11 @@ class Database:
     def __init__(self, path: Path):
         self.path = path
 
-    def initialize(self):
+    def initialize(self, vault_schema: str = ""):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         with self.transaction(write=False) as conn:
-            conn.executescript(SCHEMA)
+            conn.executescript(SCHEMA + vault_schema)
 
     @contextmanager
     def transaction(self, *, write: bool = True):

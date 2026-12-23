@@ -42,6 +42,13 @@ def normalize_email(email: str) -> str:
     return email
 
 
+def normalize_device(device: str) -> str:
+    device = device.strip()
+    if not device or any(not char.isprintable() for char in device):
+        raise APIError(400, "请输入有效的设备名称")
+    return device
+
+
 def token_digest(authorization: str | None) -> str:
     match = TOKEN_PATTERN.fullmatch(authorization or "")
     if not match:
@@ -85,6 +92,36 @@ def revoke_device(conn, account: str, device: str) -> None:
     conn.execute("DELETE FROM devices WHERE account = ? AND id = ?", (account, device))
 
 
+def create_session(conn, account: str, email: str, device: str, now: float) -> dict:
+    device_id = secrets.token_urlsafe(24)
+    token = secrets.token_urlsafe(32)
+    conn.execute("INSERT INTO devices VALUES (?, ?, ?, ?)", (device_id, account, device, now))
+    conn.execute(
+        "INSERT INTO sessions VALUES (?, ?, ?, ?)",
+        (token_digest(f"Bearer {token}"), device_id, now, now + SESSION_TTL),
+    )
+    return {"token": token, "userId": account, "email": email, "deviceId": device_id}
+
+
+def allow_request(conn, scope: str, subject: str, now: float, window: int, maximum: int) -> bool:
+    key = hashlib.sha256(subject.encode()).digest()
+    count = conn.execute(
+        "SELECT count(*) FROM limits WHERE scope = ? AND subject = ? AND timestamp > ?",
+        (scope, key, now - window),
+    ).fetchone()[0]
+    if count >= maximum:
+        return False
+    conn.execute("INSERT INTO limits VALUES (?, ?, ?)", (scope, key, now))
+    return True
+
+
+def _google_email(conn, email: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM accounts a JOIN google_identities g ON g.account = a.id WHERE a.email = ?",
+        (email,),
+    ).fetchone() is not None
+
+
 class Auth:
     def __init__(
         self,
@@ -99,18 +136,6 @@ class Auth:
 
     def _verifier(self, challenge: str, code: str) -> bytes:
         return hmac.digest(self.code_key, f"{challenge}:{code}".encode(), "sha256")
-
-    @staticmethod
-    def _limit(conn, scope: str, subject: str, now: float, window: int, maximum: int) -> bool:
-        key = hashlib.sha256(subject.encode()).digest()
-        count = conn.execute(
-            "SELECT count(*) FROM limits WHERE scope = ? AND subject = ? AND timestamp > ?",
-            (scope, key, now - window),
-        ).fetchone()[0]
-        if count >= maximum:
-            return False
-        conn.execute("INSERT INTO limits VALUES (?, ?, ?)", (scope, key, now))
-        return True
 
     def _require_delivery(self):
         if self.deliver is None:
@@ -127,11 +152,13 @@ class Auth:
             conn.execute("DELETE FROM limits WHERE timestamp <= ?", (now - 3600,))
             conn.execute("DELETE FROM codes WHERE expires <= ?", (now,))
             allowed = (
-                self._limit(conn, "send-address", client, now, 3600, 25)
-                and self._limit(conn, "send-email-minute", email, now, 60, 1)
-                and self._limit(conn, "send-email-hour", email, now, 3600, 5)
+                allow_request(conn, "send-address", client, now, 3600, 25)
+                and allow_request(conn, "send-email-minute", email, now, 60, 1)
+                and allow_request(conn, "send-email-hour", email, now, 3600, 5)
             )
             if allowed:
+                if _google_email(conn, email):
+                    return
                 conn.execute(
                     """INSERT OR REPLACE INTO codes (email, challenge, verifier, issued, expires)
                        VALUES (?, ?, ?, ?, ?)""",
@@ -152,7 +179,7 @@ class Auth:
         self, conn, email: str, code: str, client: str, now: float, *, after: float = 0
     ) -> bool:
         conn.execute("DELETE FROM limits WHERE timestamp <= ?", (now - 3600,))
-        if not self._limit(conn, "verify-address", client, now, 600, 50):
+        if not allow_request(conn, "verify-address", client, now, 600, 50) or _google_email(conn, email):
             return False
         row = conn.execute("SELECT * FROM codes WHERE email = ?", (email,)).fetchone()
         if (
@@ -172,9 +199,7 @@ class Auth:
     def login(self, email: str, code: str, device: str, client: str) -> dict:
         self._require_delivery()
         email = normalize_email(email)
-        device = device.strip()
-        if not device or any(not char.isprintable() for char in device):
-            raise APIError(400, "请输入有效的设备名称")
+        device = normalize_device(device)
         with self.db.transaction() as conn:
             now = self.now()
             if self._consume(conn, email, code, client, now):
@@ -184,16 +209,7 @@ class Auth:
                     (proposed, email),
                 )
                 account = conn.execute("SELECT id FROM accounts WHERE email = ?", (email,)).fetchone()[0]
-                device_id = secrets.token_urlsafe(24)
-                token = secrets.token_urlsafe(32)
-                conn.execute(
-                    "INSERT INTO devices VALUES (?, ?, ?, ?)", (device_id, account, device, now)
-                )
-                conn.execute(
-                    "INSERT INTO sessions VALUES (?, ?, ?, ?)",
-                    (token_digest(f"Bearer {token}"), device_id, now, now + SESSION_TTL),
-                )
-                return {"token": token, "userId": account, "email": email, "deviceId": device_id}
+                return create_session(conn, account, email, device, now)
         raise APIError(400, "验证码无效或已失效，请重新获取")
 
     def delete_account(self, authorization: str | None, code: str, client: str) -> None:
@@ -201,6 +217,8 @@ class Auth:
         with self.db.transaction() as conn:
             now = self.now()
             session = require_session(conn, authorization, now)
+            if _google_email(conn, session.email):
+                raise APIError(403, "请用原 Google 账号验证后注销")
             if self._consume(conn, session.email, code, client, now, after=session.created):
                 conn.execute("DELETE FROM accounts WHERE id = ?", (session.account,))
                 return

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react'
 import { isDetail, canMove, returnFromSheet, bridgesSheets } from './motion'
 import type { Entry, Data, Plan } from './types'
+import { isFutureEntryDate, isUnoccurredText } from './composerLogic'
 import { destination } from './reminderTargets'
 import { today, uid, nextDue, refreshToday, zonedTime } from './model'
 import { useJournal, type loadJournal } from './journal'
@@ -76,7 +77,10 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [vault, setVault] = useState(false)
   const [tab, setTab] = useState<Tab>('今天')
   const [date, setDate] = useState(today)
+  const [, setToday] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
+  const currentLayers = useRef(layers)
+  currentLayers.current = layers
   const [leaving, setLeaving] = useState<Layer>()
   const [toast, setToast] = useState<{ text: string; entry?: string }>()
 
@@ -147,6 +151,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     function refresh() {
       const previous = refreshToday(pref.timeZone)
       if (previous !== today) {
+        setToday(today)
         setDate((current) => (current === previous ? today : current))
         void journal.schedule()
       }
@@ -166,7 +171,18 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       if (!id) return
       const state = journal.get()
       const target = await destination(state, id)
+      // Never throw away an open editor or a paper awaiting proofreading.
+      if (currentLayers.current.some((layer) => layer.page === 'write' || layer.page === 'ocr')) {
+        notify(target ? '请先完成当前编辑，再查看提醒' : '内容已更新')
+        return
+      }
       if (state !== journal.get() || !target) {
+        journal.lock()
+        setVault(false)
+        setLeaving(undefined)
+        setTimelineDate('')
+        setLayers([])
+        setTab(id.startsWith('p') ? '提醒' : '时间线')
         notify('内容已更新')
         return
       }
@@ -202,10 +218,8 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
         id: moved ? uid() : entry.id,
         source: moved ? undefined : entry.source,
         periods: moved ? undefined : entry.periods,
-        pending:
-          (entry.date > today && entry.date.length === 10) ||
-          /打算|可能|没签|尚未|还没|取消了|未完成|计划下/.test(entry.text) ||
-          entry.pending,
+        pending: isFutureEntryDate(entry.date, today) || isUnoccurredText(entry.text),
+
       }
       const changed: Data = {
         entries: [
