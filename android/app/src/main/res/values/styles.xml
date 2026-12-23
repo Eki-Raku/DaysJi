@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">大世记</string>
+    <string name="reminder_channel">提醒</string>
+    <string name="reminder_text">今天有一件事待查看</string>
+    <color name="paper_light">#FAF9FD</color>
+    <color name="paper_dark">#121316</color>
+    <style name="Theme.DaysJi" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

@@ -1,16 +1,10 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-  useEffect,
-  useRef,
-  type Dispatch,
-  type SetStateAction,
-} from 'react'
+import { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react'
 import { isDetail, canMove, returnFromSheet } from './motion'
 import type { Entry, Data, Plan } from './types'
-import { today, seed, uid } from './model'
+import { today, uid } from './model'
+import { useJournal, type loadJournal } from './journal'
+import { isNative } from './native'
+import { organize } from './offlineRules'
 
 export const tabs = ['今天', '时间轴', '脉络', '到期'] as const
 export type Tab = (typeof tabs)[number]
@@ -55,37 +49,14 @@ export const timeNow = () => new Date().toTimeString().slice(0, 5)
 export function createEntry(date = today, priv = false): Entry {
   return { id: uid(), text: '', tags: [], object: '', action: '', date, time: timeNow(), private: priv }
 }
-const key = 'daysji:web-v3'
-const prefInit = {
-  dark: false,
-  ai: false,
-  due: true,
-  memory: true,
-  month: true,
-  year: true,
-  delivery: '09:00',
-  omitted: [] as string[],
-}
-type Prefs = typeof prefInit
-function initial() {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || 'null')
-    if (value?.data) return value as { data: Data; pref: Prefs }
-  } catch {}
-  return { data: seed(), pref: prefInit }
-}
-export type Update = Dispatch<SetStateAction<Data>>
-function useStore() {
-  const [start] = useState(initial)
-  const [data, update] = useState(start.data)
-  const [pref, setPref] = useState(start.pref)
+function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [vault, setVault] = useState(false)
   const [tab, setTab] = useState<Tab>('今天')
   const [date, setDate] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
   const [leaving, setLeaving] = useState<Layer>()
   const [toast, setToast] = useState<{ text: string; entry?: string }>()
-  const [draft, setDraft] = useState<Entry>()
+
   const [timelineDate, setTimelineDate] = useState('')
   const push: OpenLayer = (layer) => {
     setLeaving(undefined)
@@ -111,9 +82,15 @@ function useStore() {
     setLayers([])
   }
   const notify = (text: string, entry?: string) => setToast({ text, entry })
+  const journal = useJournal(start, notify)
+  const { data, pref, update, field, enabled, schedule } = journal
+  const draft = journal.drafts.find((e) => !!e.private === vault)
+  const setDraft = (entry?: Entry) => journal.setDraft(entry, entry ? !!entry.private : vault)
   const ask = (title: string, text: string, ok: string, run: () => void) =>
     push({ page: 'confirm', title, text, ok, run })
-  const zone = (v: boolean) => {
+  const zone = async (v: boolean) => {
+    if (v && !(await journal.unlock())) return
+    if (!v) journal.lock()
     clear()
     setVault(v)
     setDate(today)
@@ -126,12 +103,12 @@ function useStore() {
     setToast(undefined)
     setTab(to)
   }
-  const field = <K extends keyof Prefs>(k: K, value: Prefs[K]) => setPref((p) => ({ ...p, [k]: value }))
   const entries = data.entries.filter((e) => !!e.private === vault).sort(compare)
   const plans = data.plans.filter((p) => !!p.private === vault).sort((a, b) => a.due.localeCompare(b.due))
   const chains = data.chains.filter((c) => !!c.private === vault)
   const save = (entry: Entry, chainId?: string) => {
-    update((d) => {
+    return journal.change((s) => {
+      const d = s.data
       const old = d.entries.find((e) => e.id === entry.id)
       const moved = old && !!old.private !== !!entry.private
       const related = d.chains.find(
@@ -139,7 +116,7 @@ function useStore() {
       )
       const target = chainId ?? (!old && related?.id)
       const next = { ...entry, source: moved ? undefined : entry.source }
-      return {
+      const changed: Data = {
         entries: [
           next,
           ...d.entries
@@ -162,41 +139,20 @@ function useStore() {
             )
           : d.plans,
       }
-    })
+      return {
+        ...s,
+        drafts: s.drafts.filter((e) => e.id !== entry.id),
+        data: isNative && !old && (entry.private || s.pref.ai) ? organize(changed, next) : changed,
+      }
+    }, !!entry.private || vault)
   }
   const savePlan = (plan: Plan) =>
     update((d) => ({ ...d, plans: [plan, ...d.plans.filter((p) => p.id !== plan.id)] }))
   const reset = () => {
-    setDraft(undefined)
+    void journal.reset()
     zone(false)
-    update(seed())
-    setPref(prefInit)
     notify('已恢复示例记录')
   }
-  useEffect(() => {
-    const ids = new Set(data.entries.filter((e) => !e.private).map((e) => e.id))
-    const safe = {
-      entries: data.entries.filter((e) => !e.private),
-      plans: data.plans.filter((p) => !p.private),
-      chains: data.chains
-        .filter((c) => !c.private)
-        .map((c) => ({ ...c, ids: c.ids.filter((id) => ids.has(id)) })),
-    }
-    try {
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          data: safe,
-          pref: {
-            ...pref,
-            omitted: pref.omitted.filter((k) => [...ids].some((id) => k.endsWith('-' + id))),
-          },
-        }),
-      )
-    } catch {
-      notify('浏览器存储不可用，本次修改仅在当前页面保留')
-    }
-  }, [data, pref])
   useEffect(() => {
     if (toast) {
       const id = setTimeout(() => setToast(undefined), 2600)
@@ -208,14 +164,26 @@ function useStore() {
   }, [tab])
   const cover = useRef<HTMLElement>(null)
   useEffect(() => {
-    const visibility = () => {
-      if (document.hidden && (vault || layers.some((l) => l.page === 'ocr'))) {
-        if (cover.current) cover.current.hidden = false
-        zone(false)
-      } else if (!document.hidden && cover.current) cover.current.hidden = true
+    const hide = () => {
+      if (cover.current) cover.current.hidden = false
+      if (vault || layers.some((l) => l.page === 'ocr') || document.querySelector('[data-private-draft]')) {
+        void zone(false)
+      }
     }
-    document.addEventListener('visibilitychange', visibility)
-    return () => document.removeEventListener('visibilitychange', visibility)
+    const resume = () => {
+      if (cover.current) cover.current.hidden = true
+    }
+    const visibility = () => (document.hidden ? hide() : resume())
+    // Native photo pickers and authentication may make a WebView temporarily
+    // hidden. Only the host knows when the app really went to the background.
+    if (!isNative) document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('daysji-lock', hide)
+    window.addEventListener('daysji-resume', resume)
+    return () => {
+      window.removeEventListener('daysji-lock', hide)
+      window.removeEventListener('daysji-resume', resume)
+      document.removeEventListener('visibilitychange', visibility)
+    }
   }, [vault, layers])
   return {
     tab,
@@ -241,6 +209,8 @@ function useStore() {
     savePlan,
     pref,
     field,
+    enabled,
+    schedule,
     vault,
     zone,
     reset,

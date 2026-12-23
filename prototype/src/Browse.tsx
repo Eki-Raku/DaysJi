@@ -1,3 +1,4 @@
+import { isNative } from './native'
 import { useChangeMotion } from './motion'
 import Spot, { kind } from './Spot'
 import { useState, type CSSProperties } from 'react'
@@ -347,7 +348,9 @@ function Digest({ period: p }: { period: string }) {
             {editing
               ? '选择本期要保留的记录。变更仅影响这一期。'
               : pref.ai
-                ? 'AI 整理 · 原文摘录（演示）'
+                ? isNative
+                  ? '本机整理 · 原文摘录'
+                  : 'AI 整理 · 原文摘录（演示）'
                 : '重要记录与近期片段 · 原文摘录'}
           </p>
           {items.map((e) => (
@@ -400,9 +403,9 @@ function ChainEditor({ l, c }: { l: Layer; c?: Chain }) {
   const [split, splitName] = useState('')
   const [mode, setMode] = useState('编辑')
   const selectable = entries.filter((e) => mode !== '拆分' || c?.ids.includes(e.id))
-  function store() {
+  async function store() {
     const next = { name: name.trim(), id: c?.id || uid(), ids, private: vault }
-    update((d) => {
+    const ok = await update((d) => {
       if (c && mode === '合并')
         return {
           ...d,
@@ -422,6 +425,7 @@ function ChainEditor({ l, c }: { l: Layer; c?: Chain }) {
         }
       return { ...d, chains: c ? d.chains.map((a) => (a.id === c.id ? next : a)) : [next, ...d.chains] }
     })
+    if (!ok) return
     if (c && mode !== '合并') pop()
     else clear()
     notify(mode === '编辑' ? '已保存事件链' : '已' + mode + '事件链')
@@ -576,7 +580,13 @@ export function ThreadLayers({ layer: l }: { layer: Layer }) {
           </div>
           {why && (
             <div className="note">
-              {pref.ai ? 'AI 整理 · 演示' : '关联依据'}
+              {isNative
+                ? c.id.startsWith('offline:')
+                  ? '本机整理'
+                  : '关联依据'
+                : pref.ai
+                  ? 'AI 整理 · 演示'
+                  : '关联依据'}
               <p>
                 {objects ? '相关对象有' + objects + '。' : '由手动选择的记录组成。'}
                 按发生时间排列，点节点可核对原文。

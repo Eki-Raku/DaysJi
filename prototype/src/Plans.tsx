@@ -1,3 +1,4 @@
+import { isNative } from './native'
 import { useChangeMotion } from './motion'
 import Spot from './Spot'
 import { useState } from 'react'
@@ -68,7 +69,7 @@ export function Plans() {
   )
 }
 function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
-  const { entries, pref, savePlan, vault, clear, notify } = useApp()
+  const { entries, pref, savePlan, vault, clear, notify, schedule, enabled } = useApp()
   const src = entries.find((e) => e.id === l.source)
   const idea = src && pref.ai ? suggestion(src) : undefined
   const [title, name] = useState(p?.title || src?.text.split(/[，。；\n]/)[0] || '')
@@ -84,9 +85,9 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
   const recur = mode !== '一次'
   const ok = !!anchor && (!recur || (Number.isInteger(n) && n >= 1 && n <= 999))
   const due = override || (ok && recur ? add(anchor, n, unit) : '')
-  function submit() {
+  async function submit() {
     if (!ok || !due || !title.trim()) return
-    savePlan({
+    const saved = await savePlan({
       ...p,
       id: p?.id || uid(),
       title: title.trim(),
@@ -103,7 +104,9 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
       private: vault,
       snooze: undefined,
     })
+    if (!saved) return
     clear()
+    if (isNative && !vault && pref.due && !enabled) void schedule(true)
     notify(p ? '已更新计划' : '已加入到期清单')
   }
   return (
@@ -202,7 +205,15 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
         </div>
         {due && advance >= 0 && advance <= 365 && (
           <p className="hint">
-            本地时间 {add(due, -advance)} {clock} 提醒 · 仅演示
+            {isNative && vault ? (
+              '私密计划只在解锁后查看，不发送系统通知。'
+            ) : isNative && !pref.due ? (
+              '到期通知已关闭，仍可在清单查看。'
+            ) : (
+              <>
+                本地时间 {add(due, -advance)} {clock} 提醒{!isNative && ' · 仅演示'}
+              </>
+            )}
           </p>
         )}
         <button
@@ -230,13 +241,18 @@ function Complete({ plan: p }: { plan: Plan }) {
   const [record, select] = useState('')
   const candidates = entries.filter((e) => e.date === actual && !p.completed?.includes(e.id))
   const next = actual ? nextDue(p, actual) : ''
-  const finish = () => {
+  const finish = async () => {
     const e = candidates.find((e) => e.id === record) || {
       ...createEntry(actual, p.private),
       text: '完成了「' + p.title + '」。',
       tags: ['完成'],
       object: p.object,
       action: p.action,
+    }
+    if (!actual || actual > today) return
+    if (p.mode === '滚动' && entries.some((item) => p.completed?.includes(item.id) && item.date > actual)) {
+      notify('完成日早于上一次完成，请补记为历史记录')
+      return
     }
     const plan = {
       ...p,
@@ -245,7 +261,7 @@ function Complete({ plan: p }: { plan: Plan }) {
       snooze: undefined,
       completed: [...(p.completed || []), e.id],
     }
-    update((d) => {
+    const saved = await update((d) => {
       if (!d.plans.some((a) => a.id === p.id && !a.done && a.due === p.due)) return d
       return {
         ...d,
@@ -258,6 +274,7 @@ function Complete({ plan: p }: { plan: Plan }) {
         ),
       }
     })
+    if (!saved) return
     clear()
     notify(plan.done ? '已完成计划' : '已完成，下次 ' + next, e.id)
   }
@@ -346,11 +363,16 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
                   <Row
                     icon={<SkipForward />}
                     onClick={() =>
-                      ask('跳过本期？', '不新增完成记录，下次到期 ' + nextDue(p, today), '跳过本期', () => {
-                        savePlan({ ...p, due: nextDue(p, today), snooze: undefined })
-                        clear()
-                        notify('已跳过本期')
-                      })
+                      ask(
+                        '跳过本期？',
+                        '不新增完成记录，下次到期 ' + nextDue(p, today),
+                        '跳过本期',
+                        async () => {
+                          if (!(await savePlan({ ...p, due: nextDue(p, today), snooze: undefined }))) return
+                          clear()
+                          notify('已跳过本期')
+                        },
+                      )
                     }
                   >
                     跳过本期
@@ -401,22 +423,21 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
   if (l.page === 'snooze')
     return (
       <Sheet title="稍后提醒">
-        <p className="hint">只修改本次提醒时间，到期日保持不变。原型不会发送通知。</p>
+        <p className="hint">只修改本次提醒时间，到期日保持不变。{!isNative && '原型不会发送通知。'}</p>
         {['1 小时后', '明天 09:00', '一周后 09:00'].map((v, i) => (
           <Row
             key={v}
             icon={<Clock3 />}
-            onClick={() => {
+            onClick={async () => {
               const t = new Date(Date.now() + 3600000)
               const when = i
                 ? add(today, i === 1 ? 1 : 7) + ' 09:00'
-                : t.toLocaleString('zh-CN', {
-                    month: 'numeric',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })
-              savePlan({ ...p, snooze: when })
+                : [t.getFullYear(), t.getMonth() + 1, t.getDate()]
+                    .map((n) => String(n).padStart(2, '0'))
+                    .join('-') +
+                  ' ' +
+                  t.toTimeString().slice(0, 5)
+              if (!(await savePlan({ ...p, snooze: when }))) return
               clear()
               notify('已延后至 ' + when)
             }}

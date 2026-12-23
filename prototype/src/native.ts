@@ -1,0 +1,71 @@
+type Photo = { image: string; lines: string[] }
+type Calls = {
+  load: [undefined, { ordinary: string | null }]
+  save: [{ ordinary: string; vault?: string }, null]
+  lock: [undefined, null]
+  unlock: [undefined, { vault: string | null }]
+  scan: [{ source: 'camera' | 'photos' }, Photo | null]
+  notifications: [{ request: boolean; items: { id: string; at: number }[] }, { enabled: boolean }]
+  theme: [{ dark: boolean }, null]
+}
+
+type Response = { id: string; ok: boolean; value: unknown; error?: string }
+declare global {
+  interface Window {
+    DaysJi?: { postMessage: (json: string) => void }
+    webkit?: { messageHandlers?: { daysji?: { postMessage: (message: object) => void } } }
+    daysjiReply: (result: Response) => void
+    daysjiEvent: (event: 'background' | 'foreground') => void
+    daysjiBack: () => boolean
+  }
+}
+
+const android = window.DaysJi
+const ios = window.webkit?.messageHandlers?.daysji
+export const isNative = !!(android || ios)
+const pending = new Map<string, (response: Response) => void>()
+let counter = 0
+
+window.daysjiReply = (result) => {
+  pending.get(result.id)?.(result)
+  pending.delete(result.id)
+}
+window.daysjiEvent = (event) => {
+  window.dispatchEvent(new Event(event === 'background' ? 'daysji-lock' : 'daysji-resume'))
+}
+window.daysjiBack = () => {
+  const active = document.querySelector<HTMLElement>('[data-layer=active] .sheet-top > .icon')
+  if (active) {
+    active.click()
+    return true
+  }
+  const lock = document.querySelector<HTMLButtonElement>('.vault-line')
+  if (lock) {
+    lock.click()
+    return true
+  }
+  return !!document.querySelector('[data-layer=leaving]')
+}
+
+export function native<K extends keyof Calls>(
+  op: K,
+  ...args: Calls[K][0] extends undefined ? [] : [Calls[K][0]]
+) {
+  return new Promise<Calls[K][1]>((resolve, reject) => {
+    const id = String(++counter)
+    const message = { id, op, args: args[0] || {} }
+    pending.set(id, (r) =>
+      r.ok ? resolve(r.value as Calls[K][1]) : reject(new Error(r.error || '设备操作失败')),
+    )
+    try {
+      if (ios) ios.postMessage(message)
+      else if (android) android.postMessage(JSON.stringify(message))
+      else throw new Error('此操作需要安装大世记')
+    } catch (err) {
+      pending.delete(id)
+      reject(err)
+    }
+  })
+}
+
+export const scanPage = (source: 'camera' | 'photos') => native('scan', { source })

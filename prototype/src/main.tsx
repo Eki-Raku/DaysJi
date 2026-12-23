@@ -1,3 +1,5 @@
+import { loadJournal } from './journal'
+import { isNative } from './native'
 import { createRoot } from 'react-dom/client'
 import { House, ChartNoAxesColumn, Plus, Layers, Bell, Search, UserRound, LockKeyhole } from 'lucide-react'
 import { useState, type CSSProperties, type MouseEvent } from 'react'
@@ -65,8 +67,8 @@ function Overlay({ layer: l }: { layer: Layer }) {
       return <Settings layer={l} />
   }
 }
-function App() {
-  const store = useStore()
+function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
+  const store = useStore(start)
   const { tab, jump, layers, push, toast, setToast, pref, date, vault, zone, cover, draft } = store
   const [visit, setVisit] = useState(0)
   const { leaving, setLeaving } = store
@@ -118,7 +120,7 @@ function App() {
         </header>
         {vault && (
           <button className="vault-line" inert={!!layers.length} onClick={() => zone(false)}>
-            私密区 · 仅演示，刷新清空　锁定
+            {isNative ? '私密区 · 仅本机可见　锁定' : '私密区 · 仅演示，刷新清空　锁定'}
           </button>
         )}
         {tabs.map((name, i) => (
@@ -200,4 +202,22 @@ function App() {
     </Store.Provider>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+if (isNative) document.documentElement.classList.add('native')
+async function boot() {
+  try {
+    const start = await loadJournal()
+    root.render(<App start={start} />)
+  } catch {
+    root.render(
+      <section className="app stack page">
+        <h2>暂时无法打开记录</h2>
+        <p>请先解锁设备再重试。原有数据会保留。</p>
+        <button className="primary" onClick={boot}>
+          重新读取
+        </button>
+      </section>,
+    )
+  }
+}
+void boot()

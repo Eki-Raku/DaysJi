@@ -1,3 +1,5 @@
+import { isNative } from './native'
+import { inferFields } from './offlineRules'
 import Spot, { kind } from './Spot'
 import { useState, useEffect } from 'react'
 import {
@@ -53,6 +55,7 @@ function Write({ l }: { l: Layer }) {
   const [remind, alarm] = useState(false)
   const [dirty, touch] = useState(false)
   useEffect(() => {
+    if (isNative) return
     const hide = () => {
       if (document.hidden && e.private) {
         if (!editing) setDraft({ ...e, tags: tags.split(/[\s,#，、]+/).filter(Boolean) })
@@ -66,10 +69,10 @@ function Write({ l }: { l: Layer }) {
     set({ ...e, ...o })
     touch(true)
   }
-  const done = () => {
+  const done = async () => {
     const text = e.text.trim()
     if (!text || !e.date) return
-    const attrs = infer(text, !!e.private === vault ? entries : [])
+    const attrs = (isNative ? inferFields : infer)(text, !!e.private === vault ? entries : [])
     const next = {
       ...e,
       pending: e.date > today || /后来没|打算|可能要|计划下/.test(text),
@@ -81,7 +84,7 @@ function Write({ l }: { l: Layer }) {
     if ((pref.ai || e.private) && !editing && !extra) {
       next.tags = attrs.tags
       next.object = attrs.object
-      if (!!e.private === vault && attrs.object)
+      if (!isNative && !!e.private === vault && attrs.object)
         link =
           chains.find(
             (c) => !c.hidden && entries.some((a) => a.object === attrs.object && c.ids.includes(a.id)),
@@ -89,22 +92,21 @@ function Write({ l }: { l: Layer }) {
     }
     const changed = !!e.private !== vault
     if (changed) next.source = undefined
-    save(next, l.chain ? link : link || undefined)
-    if (!editing) setDraft(undefined)
+    if (!(await save(next, l.chain ? link : link || undefined))) return
     if (tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
     clear()
     if (remind && !changed) push({ page: 'rule', source: e.id })
     else if (!changed && pref.ai && suggestion(next)) push({ page: 'entry', id: e.id })
     notify(changed ? '已保存到私密区' : editing ? '已更新记录' : '已保存到本机', changed ? undefined : e.id)
   }
-  const leave = () => {
+  const leave = async () => {
     if (!dirty) {
       pop()
       return
     }
     if (editing) ask('放弃更改？', '原记录将保持不变。', '放弃更改', pop)
     else {
-      setDraft({ ...e, tags: tags.split(/[\s,#，、]+/).filter(Boolean) })
+      if (!(await setDraft({ ...e, tags: tags.split(/[\s,#，、]+/).filter(Boolean) }))) return
       notify('已留作草稿')
       pop()
     }
@@ -112,10 +114,14 @@ function Write({ l }: { l: Layer }) {
   const flip = () =>
     ask(
       e.private ? '转为普通草稿？' : '使用私密区？',
-      e.private
-        ? '保存后将在普通区展示，数据将保留在本浏览器。'
-        : '这是私密交互演示，不含加密。记录仅在本次页面打开期间保留，请勿填写真实隐私。',
-      e.private ? '转为普通' : '模拟解锁',
+      isNative
+        ? e.private
+          ? '保存后将在本机普通区展示。'
+          : '保存和保留草稿时将验证本人身份。私密记录只保存在这台设备，无法换机恢复。'
+        : e.private
+          ? '保存后将在普通区展示，数据将保留在本浏览器。'
+          : '这是私密交互演示，不含加密。记录仅在本次页面打开期间保留，请勿填写真实隐私。',
+      e.private ? '转为普通' : isNative ? '使用私密区' : '模拟解锁',
       () => {
         patch({ private: !e.private, source: undefined })
         join('')
@@ -132,7 +138,7 @@ function Write({ l }: { l: Layer }) {
         </button>
       }
     >
-      <div className="stack composer">
+      <div className="stack composer" data-private-draft={e.private || undefined}>
         <div className="between">
           <label className="datebtn">
             <CalendarDays size={18} />
@@ -218,7 +224,11 @@ function Write({ l }: { l: Layer }) {
         )}
         {remind && <p className="hint">保存原文后设置提醒日期和周期。</p>}
         {!editing && !vault && !e.private && (
-          <Row icon={<Camera />} onClick={() => push({ page: 'ocr' })} detail="样例">
+          <Row
+            icon={<Camera />}
+            onClick={() => push({ page: 'ocr' })}
+            detail={isNative ? '拍照或相册' : '样例'}
+          >
             识别纸质笔记
           </Row>
         )}
@@ -253,8 +263,8 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
   const attached = plans.filter((p) => p.source === e.id || p.completed?.includes(e.id))
   const associated = chains.filter((c) => !c.hidden && c.ids.includes(e.id))
   const parent = entries.find((a) => a.id === e.source)
-  function remove(cancel: boolean) {
-    update((d) => ({
+  async function remove(cancel: boolean) {
+    const ok = await update((d) => ({
       ...d,
       entries: d.entries.filter((x) => x.id !== e.id),
       chains: d.chains.map((c) => ({ ...c, ids: c.ids.filter((id) => id !== e.id) })),
@@ -266,6 +276,7 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
           completed: p.completed?.filter((id) => id !== e.id),
         })),
     }))
+    if (!ok) return
     clear()
     notify('记录已删除')
   }
@@ -392,8 +403,8 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
             </Row>
             <Row
               icon={e.hidden ? <Eye /> : <EyeOff />}
-              onClick={() => {
-                save({ ...e, hidden: !e.hidden })
+              onClick={async () => {
+                if (!(await save({ ...e, hidden: !e.hidden }))) return
                 notify(e.hidden ? '已恢复回顾' : '不再回顾，原文和提醒仍保留')
               }}
             >
@@ -404,12 +415,16 @@ function Detail({ e, memory }: { e: Entry; memory: boolean }) {
               onClick={() =>
                 ask(
                   vault ? '转为普通？' : '移入私密区？',
-                  vault
-                    ? '这条记录将保存在浏览器普通区，原有私密关联不会带出。'
-                    : '私密演示区仅保存在内存中，刷新即清空。关联计划一同移动，原有事件链将解除。',
+                  isNative
+                    ? vault
+                      ? '这条记录及其计划将转入普通区，原有私密关联不会带出。'
+                      : '验证身份后，记录和关联计划移入本机私密区，解除原有事件链，取消系统通知。'
+                    : vault
+                      ? '这条记录将保存在浏览器普通区，原有私密关联不会带出。'
+                      : '私密演示区仅保存在内存中，刷新即清空。关联计划一同移动，原有事件链将解除。',
                   vault ? '转为普通' : '移入私密区',
-                  () => {
-                    save({ ...e, private: !vault })
+                  async () => {
+                    if (!(await save({ ...e, private: !vault }))) return
                     clear()
                     notify(vault ? '已转为普通' : '已移入私密区')
                   },
@@ -434,8 +449,8 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
       <Sheet title="校对纸质笔记">
         <Ocr
           entries={entries}
-          onSave={(e) => {
-            save(e)
+          onSave={async (e) => {
+            if (!(await save(e))) throw new Error('保存未完成，请重试')
             notify('已保存这条')
           }}
           onClose={pop}

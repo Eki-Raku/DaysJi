@@ -13,6 +13,8 @@ This file defines visual roles, dimensions, components and motion. The interacti
 
 The design system defaults to a **light paper-like theme** for comfortable long-form reading and rapid scanning, paired with a deliberately tuned **dark ink theme** for nighttime journaling and private vault viewing. Tonal layers separate content. Keep original text, AI summaries and privacy status recognizable in both themes. Opening 「私密区」 keeps the current theme.
 
+The offline mobile build packages a single React DOM and TypeScript interface in Android WebView and iOS WKWebView. Native Kotlin and Swift handle device services. The browser demo retains fixtures. See the [mobile architecture decision](./大世记应用技术可行性设计方案.md).
+
 ## Colors
 
 The palette is anchored in **Archival Ink Blue** (`#13345B` in light mode, `#ABC8F7` in dark mode) to convey trust, memory, and clarity, paired with a muted **Slate Secondary** for metadata/filters and a warm **Amber Ochre Tertiary** (`#442F00` / `#E8C178`) reserved strictly for milestone highlights and "On This Day" memory anchors.
@@ -113,8 +115,8 @@ Target [WCAG AA text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contr
 
 | Client | Resolve `system-ui` | Sizing and fallback |
 |---|---|---|
-| iOS | Use system text styles. [PingFang SC（苹方）](https://developer.apple.com/fonts/system-fonts/) is a Simplified Chinese example. | Respect [Dynamic Type](https://developer.apple.com/documentation/uikit/scaling-fonts-automatically). For shared UI, verify that the system setting reaches the rendered text exactly once. |
-| Android | Use [Compose FontFamily.Default](https://developer.android.com/reference/kotlin/androidx/compose/ui/text/font/FontFamily). [Xiaomi HyperOS lists MiSans](https://hyperos.mi.com/font/zh/) as its default. | Honor the current OEM or user font and system glyph fallback. Avoid manufacturer checks, font file paths and assumptions that Source Han Serif（思源宋体）is installed. |
+| iOS | Use `-apple-system` or `system-ui` in WKWebView and system text styles for native prompts. [PingFang SC（苹方）](https://developer.apple.com/fonts/system-fonts/) is a Simplified Chinese example. | Respect [Dynamic Type](https://developer.apple.com/documentation/uikit/scaling-fonts-automatically). For shared UI, verify that the system setting reaches the rendered text exactly once. |
+| Android | Use CSS `system-ui` in Android WebView. [Xiaomi HyperOS lists MiSans](https://hyperos.mi.com/font/zh/) as its default. | Honor the current OEM or user font and system glyph fallback. Avoid manufacturer checks, font file paths and assumptions that Source Han Serif（思源宋体）is installed. |
 | WeChat Mini Program | Inherit the host default for page text, buttons and inputs. | Retain host fallback for Chinese, Latin, punctuation and emoji. Verify actual font scaling in WeChat on both OS families. |
 
 - `system-editorial` is reserved for 「往年今日」, milestone titles and digest headings. Use a local Chinese serif such as Source Han Serif only when the renderer can supply the needed Chinese glyphs at the requested weight without a download. Otherwise use `system-ui` with the same heading size, stronger weight and generous spacing. A Latin serif alone does not establish Chinese coverage.

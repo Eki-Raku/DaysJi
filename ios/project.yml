@@ -1,0 +1,48 @@
+name: DaysJi
+options:
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: 1
+    SUPPORTS_MACCATALYST: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    PRODUCT_BUNDLE_IDENTIFIER: cn.daysji.ios
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: 大世记
+    INFOPLIST_KEY_NSCameraUsageDescription: 拍摄纸质笔记，在本机识别并逐条校对。
+    INFOPLIST_KEY_NSFaceIDUsageDescription: 验证本人身份后打开本机私密区。
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    INFOPLIST_KEY_UIRequiresFullScreen: YES
+    INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+    INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+targets:
+  DaysJi:
+    type: application
+    platform: iOS
+    sources:
+      - DaysJi
+  DaysJiUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [DaysJiUITests]
+    dependencies:
+      - target: DaysJi
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.daysji.ios.uitests
+        TEST_TARGET_NAME: DaysJi
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+schemes:
+  DaysJi:
+    build:
+      targets:
+        DaysJi: all
+        DaysJiUITests: [test]
+    test:
+      targets:
+        - DaysJiUITests
