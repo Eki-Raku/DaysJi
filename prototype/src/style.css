@@ -477,6 +477,24 @@ main {
   stroke-width: 1.6;
   padding: 10px;
 }
+/* Keep layout measurements intact while hiding cached titles from sight and accessibility. */
+.app[data-checking-reminder] {
+  visibility: hidden;
+}
+.app.reminder-check {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--sub);
+}
+.reminder-check span {
+  animation: reminder-check-in 160ms ease-out 250ms backwards;
+}
+@keyframes reminder-check-in {
+  from { opacity: 0; }
+}
 .shade,
 .veil {
   position: absolute;

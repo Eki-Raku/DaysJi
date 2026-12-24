@@ -262,6 +262,21 @@ test('普通转私密锁定、断网和换设备均不发删除，成功需同�
   assert.equal(batches.flat().filter((change) => change.id === 'ordinary').length, 1)
 })
 
+test('转私密与计划删除同批到达时首轮保存立即撤掉旧标题，不影响保留计划', async () => {
+  const old = make('e', '原文')
+  const plan = { id: 'p', title: '不应出现', source: 'e' }
+  const keep = { ...plan, id: 'other', title: '保留' }
+  const conflict = { kind: 'plan', id: 'p', version: 1, deleted: false, value: plan }
+  mock([{ ...row(old, 2), value: null, deleted: true, privacyTransfer: true },
+    { ...conflict, version: 2, value: null, deleted: true }])
+  const got = await sync({ ...blank(), session: user, meta: { ...fresh(), conflicts: [conflict] },
+    data: { entries: [old], plans: [plan, keep], chains: [] } })
+  assert.deepEqual(got.data.plans.map(p => p.title), ['保留'])
+  assert.equal(got.data.plans[0].source, undefined)
+  assert.equal(got.meta.versions['plan/p'].version, 2)
+  assert.deepEqual(got.meta.conflicts, [])
+})
+
 test('接收普通迁移墓碑时孤立改写不会出现在冲突、旧副本或同步上传', async () => {
   const old = make('e', '旧原文')
   const local = make('e', '孤立改写')

@@ -197,7 +197,8 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   })
   return (
     <Store.Provider value={store}>
-      <div ref={root} data-vault={vault || undefined} className={'app' + (store.journal.dark ? ' dark' : '')}>
+      <div ref={root} data-checking-reminder={store.checkingReminder || undefined}
+        inert={store.checkingReminder} data-vault={vault || undefined} className={'app' + (store.journal.dark ? ' dark' : '')}>
         <Updates idle={!vault && !menuOpen && !layers.length && !leaving}
           about={layers.at(-1)?.page === 'about' && !layers.at(-1)?.id}>
         <header className="top" inert={!!layers.length || menuOpen}>
@@ -328,6 +329,11 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
         </Updates>
         <aside className="veil" hidden ref={cover} />
       </div>
+      {store.checkingReminder && (
+        <div className={'app reminder-check' + (dark ? ' dark' : '')} role="status">
+          <span>正在核对提醒…</span>
+        </div>
+      )}
     </Store.Provider>
   )
 }

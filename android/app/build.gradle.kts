@@ -18,8 +18,8 @@ android {
         applicationId = "cn.daysji.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.1.6"
+        versionCode = 8
+        versionName = "0.1.7"
         val apiUrl = providers.environmentVariable("DAYSJI_API_URL").orElse("").get()
         require(apiUrl.none { it.isISOControl() }) { "DAYSJI_API_URL contains a control character" }
         val literal = apiUrl.replace("\\", "\\\\").replace("\"", "\\\"")

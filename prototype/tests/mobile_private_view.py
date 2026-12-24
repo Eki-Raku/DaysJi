@@ -195,6 +195,7 @@ def verify(browser, platform, dark=False, width=393):
         expect(panel).to_contain_text("车票")
         set_background(page, native=True)
         locked()
+        expect(page.locator(".veil")).to_be_hidden()
         # At 200% text zoom a replacement button must not wrap to a second bar.
         page.add_style_tag(content="html { font-size: 200% !important; }")
         button(page, "大事记").tap()

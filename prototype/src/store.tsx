@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import { createContext, useCallback, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { isDetail, canMove, returnFromSheet, bridgesSheets } from './motion'
 import type { Entry, Data, Plan } from './types'
@@ -100,6 +101,8 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [, setToday] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
   const [notification, setNotification] = useState<{ id: string; session?: Session }>()
+  const cover = useRef<HTMLElement>(null)
+  const [readingTarget, setReadingTarget] = useState(isNative)
   const announced = useRef<typeof notification>(undefined)
   const editing = layers.some(({ page }) => ['write', 'ocr', 'rule', 'complete'].includes(page))
   const [leaving, setLeaving] = useState<Layer>()
@@ -195,22 +198,39 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       window.removeEventListener('daysji-resume', refresh)
     }
   }, [pref.timeZone])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isNative) return
-    // Native delivery is read-once. Hold just the opaque target until the
-    // editor closes, then resolve against the latest version and permissions.
-    const consume = () => {
+    // The native foreground and notification events can overlap. Cover cached
+    // rows before the host reveals the WebView, until both reads have settled.
+    let reads = 0
+    const read = async () => {
       const session = stored.get().session
-      void native('notificationTarget').then(({ id }) => {
+      reads++
+      try {
+        const { id } = await native('notificationTarget')
         if (id) setNotification({ id, session })
-      }).catch(() => notify('内容已更新'))
+      } catch {
+        notify('内容已更新')
+      } finally {
+        if (--reads === 0) setReadingTarget(false)
+      }
     }
-    consume()
+    const consume = () => {
+      flushSync(() => setReadingTarget(true))
+      void read()
+    }
+    // Keep the resume listener stable. The synchronous render can replace
+    // listeners bound to the previous vault or sheet during this very event.
+    const resume = () => {
+      consume()
+      if (cover.current) cover.current.hidden = true
+    }
+    void read()
     window.addEventListener('daysji-notification', consume)
-    window.addEventListener('daysji-resume', consume)
+    window.addEventListener('daysji-resume', resume)
     return () => {
       window.removeEventListener('daysji-notification', consume)
-      window.removeEventListener('daysji-resume', consume)
+      window.removeEventListener('daysji-resume', resume)
     }
   }, [])
   const guestSnapshot = notification && !notification.session && !endingSession ? stored.get() : undefined
@@ -360,7 +380,6 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     // Cross-scope edits must not implicitly grant a later visit to the private area.
     if (isNative && !vault && !layers.length && journal.isUnlocked()) journal.lock()
   }, [vault, layers])
-  const cover = useRef<HTMLElement>(null)
   useEffect(() => {
     const hide = () => {
       if (cover.current) cover.current.hidden = false
@@ -373,22 +392,21 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
         void zone(false)
       }
     }
-    const resume = () => {
-      if (cover.current) cover.current.hidden = true
+    const visibility = () => {
+      if (document.hidden) hide()
+      else if (cover.current) cover.current.hidden = true
     }
-    const visibility = () => (document.hidden ? hide() : resume())
     // Native photo pickers and authentication may make a WebView temporarily
     // hidden. Only the host knows when the app really went to the background.
     if (!isNative) document.addEventListener('visibilitychange', visibility)
     window.addEventListener('daysji-lock', hide)
-    window.addEventListener('daysji-resume', resume)
     return () => {
       window.removeEventListener('daysji-lock', hide)
-      window.removeEventListener('daysji-resume', resume)
       document.removeEventListener('visibilitychange', visibility)
     }
   }, [vault, layers])
   return {
+    checkingReminder: !!journal.session && !editing && (readingTarget || !!notification),
     tab,
     jump,
     date,

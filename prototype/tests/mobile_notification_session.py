@@ -141,6 +141,9 @@ def open_delayed(page, target):
     page.evaluate("window.openReminder", target)
     page.wait_for_function("!!window.blockedCloud")
     expect(page.locator(ACTIVE)).to_have_count(0)
+    expect(page.locator('[data-checking-reminder]')).to_be_hidden()
+    expect(page.locator('.reminder-check')).to_be_visible()
+    expect(page.get_by_text(TITLE, exact=True).filter(visible=True)).to_have_count(0)
 
 
 def fallback(page):
@@ -165,15 +168,27 @@ def notifications(browser, platform):
 
     with app(browser, platform, linked=True) as (host, page):
         target = synced_id(page)
+        button(page, "提醒").tap()
+        expect(page.locator('main[data-tab="提醒"]').get_by_text(TITLE, exact=True)).to_be_visible()
         open_delayed(page, target)
-        layer = start_write(page)
-        layer.locator(".composer-textarea").fill(EDITOR)
-        expect(page.locator('.toast[role="status"]')).to_contain_text("完成编辑后查看提醒")
         host.delete_plan()
         row = host.remote["entry", SOURCE["id"]]
         host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, privacyTransfer=True,
                                                    value=None, version=row["version"] + 1)
         page.evaluate("window.releaseCloud()")
+        fallback(page)
+        expect(page.locator('main[data-tab="提醒"]')).not_to_contain_text(TITLE)
+
+    with app(browser, platform, linked=True) as (host, page):
+        target = synced_id(page)
+        layer = start_write(page)
+        layer.locator(".composer-textarea").fill(EDITOR)
+        page.evaluate("window.openReminder", target)
+        expect(page.locator('.toast[role="status"]')).to_contain_text("完成编辑后查看提醒")
+        host.delete_plan()
+        row = host.remote["entry", SOURCE["id"]]
+        host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, privacyTransfer=True,
+                                                   value=None, version=row["version"] + 1)
         expect(layer.locator(".composer-textarea")).to_have_value(EDITOR)
         keep(layer)
         fallback(page)

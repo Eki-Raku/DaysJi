@@ -268,14 +268,24 @@ export async function syncBook(
   if (suppress.size) {
     const versions = { ...meta.versions }
     for (const id of suppress) versions['entry/' + id] = await versionOf(moved.get(id)!)
-    const clean = hydrate(getRows(start).filter((r) => r.kind !== 'entry' || !suppress.has(r.id)), start.data, start.pref)
+    // Apply plan tombstones in this same save. Otherwise hydrate detaches
+    // their source and exposes the old title until the next sync succeeds.
+    const deletedPlans = new Set<string>()
+    for (const row of remote) {
+      if (row.kind !== 'plan' || !row.deleted || row.version < (versions[keyOf(row)]?.version ?? 0)) continue
+      deletedPlans.add(row.id)
+      versions[keyOf(row)] = await versionOf(row)
+    }
+    const keep = (row: Row) => !(row.kind === 'entry' && suppress.has(row.id)) &&
+      !(row.kind === 'plan' && deletedPlans.has(row.id))
+    const clean = hydrate(getRows(start).filter(keep), start.data, start.pref)
     // Apply the privacy boundary before unrelated uploads or inference can fail.
     return {
       ...next, ...clean,
       meta: {
         ...meta, versions, dirty: true, modified: Date.now(),
         removed: meta.removed.filter((e) => !suppress.has(e.id)),
-        conflicts: meta.conflicts.filter((r) => r.kind !== 'entry' || !suppress.has(r.id)),
+        conflicts: meta.conflicts.filter(keep),
         queue: meta.queue?.filter((id) => !suppress.has(id)),
         results: meta.results?.filter((r) => !suppress.has(r.id)),
       },
