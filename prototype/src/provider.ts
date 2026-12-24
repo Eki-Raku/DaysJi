@@ -4,6 +4,7 @@ import type { Entry } from './types'
 export type Provider = { id: string; name: string; base: string; key: string; model: string }
 export type ProviderState = {
   items: Provider[]
+  manualFields?: Record<string, Partial<Record<'object' | 'action' | 'tags', true>>>
   active?: string
   allowed?: boolean
   queue?: string[]

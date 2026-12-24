@@ -787,7 +787,14 @@ class MainActivity : Activity() {
             if (at == null || at > 9_007_199_254_740_991.0 || at <= 0 || at != kotlin.math.floor(at)) {
                 throw BridgeFailure("提醒时间无效")
             }
-            Reminders.Item(target, at.toLong())
+            val localAt = if (item.has("localAt")) {
+                val wall = (item.opt("localAt") as? Number)?.toDouble()
+                if (wall == null || wall !in 0.0..Reminders.MAX_LOCAL_AT.toDouble() || wall % 60_000 != 0.0) {
+                    throw BridgeFailure("提醒时间无效")
+                }
+                wall.toLong()
+            } else null
+            Reminders.Item(target, at.toLong(), localAt)
         }
         val selected = parseRows(items)
         val waiting = parseRows(queue)

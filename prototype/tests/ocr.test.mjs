@@ -351,3 +351,17 @@ test('P0/F03/F08: 私密目标查重门禁与跨区严格隔离', () => {
     undefined,
   )
 })
+
+test('受保护续校按当前分区核对旧进度，不携带无关私密 ID', async () => {
+  const { reconcileImport, parseImportDraft } = await import('../src/ocrGeometry.ts')
+  const raw = JSON.stringify({version:1,sourceLines:[],items:['one','two'].map(id => ({
+    id, text:id, date:'待定', visibility:'ordinary', status:'pending'
+  }))})
+  const saved = reconcileImport(raw, [{id:'one',private:true},{id:'unrelated',private:true}])
+  const {draft} = parseImportDraft(saved)
+  assert.deepEqual(draft.items.map(i => i.status), ['saved','pending'])
+  assert.equal(draft.items[0].visibility,'private')
+  assert.equal(saved.includes('unrelated'),false)
+  assert.equal(reconcileImport(saved,[]),saved)
+  assert.equal(reconcileImport(saved,[{id:'two'}]),undefined)
+})

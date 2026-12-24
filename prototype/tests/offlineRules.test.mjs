@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const { reminders, inferFields, organize } = await import(rulesUrl.href)
+const { reminders, inferFields, organize, pruneEmptyTopics } = await import(rulesUrl.href)
 hooks.deregister()
 const { add, nextDue } = await import('../src/model.ts')
 
@@ -319,4 +319,16 @@ test('既有 nextDue 滚动 90 天以实际完成日为第 0 天，一次性计�
   assert.equal(add(due.anchor, 90), due.due)
   assert.equal(nextDue(due, '2026-04-05'), '2026-07-04')
   assert.equal(nextDue({ ...due, mode: '一次' }, '2026-04-05'), '2026-04-01')
+})
+
+test('最后一条移入私密区时不残留普通链、地点和封面，保留手建的空链', () => {
+  const id = 'offline:0:桥南路的家'
+  const manual = { id:'manual', name:'读书', ids:[], manual:true }
+  const cleaned = pruneEmptyTopics({ ...empty,
+    entries:[{id:'last',private:true}],
+    chains:[{id,ids:['last'],name:'桥南路安家'},manual],
+    reviewCovers:[{id:'cover',target:id,kind:'chain',icon:null}],
+  })
+  assert.deepEqual(cleaned.chains,[manual])
+  assert.equal(JSON.stringify(cleaned).includes('桥南路'),false)
 })

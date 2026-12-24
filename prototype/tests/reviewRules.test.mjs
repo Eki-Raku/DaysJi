@@ -43,3 +43,13 @@ test('未发生、失败、待确认与不可见记录先排除，人工选择�
   assert.equal(milestone(entry('done', '给厨房净水器换了滤芯，90 天后换芯')), '完成节点')
   assert.equal(milestone(entry('failure', '净水器换芯失败了')), '')
 })
+
+test('本期移除的完成节点不再占用其他候选的推荐名额，其他期间独立', () => {
+  const rows = [
+    entry('new', '河畔路厨房净水器换芯', {date:'2026-04-24', periods:{'2026-04':{ selected:false }}}),
+    entry('prior', '河畔路厨房净水器换芯', {date:'2026-04-02'}),
+  ]
+  const pick = period => digestRows(rows, period, '2026-04-30', [], false).filter(r => r.selected).map(r => r.entry.id)
+  assert.deepEqual(pick('2026-04'), ['prior'])
+  assert.deepEqual(pick('2026'), ['new'])
+})

@@ -1,4 +1,4 @@
-import type { Entry } from './types'
+import type { Entry, Plan } from './types'
 import { useContext, useEffect, useState } from 'react'
 import { Sheet, SheetDepth, Row, Toggle } from './ui'
 import { useApp } from './store'
@@ -17,10 +17,10 @@ import {
   type Response,
 } from './replica'
 import {
-  request, signIn, signOut, previewImport, prepareImport, previewVault, enableVault, applyVaultRestore, sameVaultContext, resolveConflict, withPrivate, privateBook as withPrivateBook, getRows,
+  request, signIn, signOut, previewImport, prepareImport, previewVault, enableVault, applyVaultRestore, sameVaultContext, resolveConflict, resolveTransferPlan, withPrivate, privateBook as withPrivateBook, getRows,
 } from './sync'
-import { mergedPreviews, type Decisions, type Review } from './syncReview'
-import { recoveryCode, encryptedChange, reviewSecret, resolveSecret } from './vaultSync'
+import { bookRows, mergedPreviews, type Decisions, type Review } from './syncReview'
+import { recoveryCode, encryptedChange, previewAuthorizedImport, reviewSecret, resolveSecret, localForReview } from './vaultSync'
 import { Cloud, KeyRound, Mail, RefreshCw, Smartphone, ShieldCheck } from 'lucide-react'
 import './login.css'
 
@@ -63,6 +63,7 @@ function Login({ mode }: { mode: 'choose' | 'email' }) {
   const [remote, preview] = useState<Item[]>([])
   const [decisions, decide] = useState<Decisions>({})
   const comparison = login && previewImport(journal.get(), login, remote)
+  const cloudRows = new Set(comparison?.server)
   const resuming = !!(login && journal.shelves?.[login.userId]?.meta?.importing)
   const [device, name] = useState(defaultDevice)
   const { busy, run, status } = useOperation()
@@ -102,10 +103,14 @@ function Login({ mode }: { mode: 'choose' | 'email' }) {
             <h2>合入本机记录？</h2>
             <strong className="login-account-pill">{login.email}</strong>
           </div>
-          <p>
-            本机有 {journal.data.entries.filter((e) => !e.private).length} 条普通记录，云端有{' '}
-            {remote.filter((r) => r.kind === 'entry' && !r.deleted).length} 条。合入后会同步普通记录、计划和关联。
-          </p>
+          {comparison && (
+            <>
+              <ImportRows title="将合入的本机资料" rows={comparison.local} />
+              <ImportRows title="此账号的云端资料" rows={comparison.server} />
+              <ImportRows title="此账号在本机保留的资料" rows={comparison.target.filter((row) =>
+                !cloudRows.has(row))} optional />
+            </>
+          )}
           <p className="hint">
             草稿仅留本机，私密同步需另行授权。历史记录不会自动发给 AI。暂不合入时，退出账号可查看本机记录。
           </p>
@@ -243,15 +248,51 @@ function label(row?: Item) {
     '偏好设置已变化'
   )
 }
+function ImportRows({ title, rows, privateScope = false, optional = false }: {
+  title: string
+  rows: Item[]
+  privateScope?: boolean
+  optional?: boolean
+}) {
+  const live = rows.filter((row) => !row.deleted && row.value &&
+    !!(row.value as { private?: boolean }).private === privateScope)
+  if (optional && !live.length) return null
+  const entries = new Map(live.filter((row) => row.kind === 'entry').map((row) => [row.id, label(row)]))
+  return (
+    <section className="note stack">
+      <strong>{title}</strong>
+      {!live.length && <small>没有可合入的资料</small>}
+      {live.map((row) => {
+        const value = row.value as { source?: string; completed?: string[]; ids?: string[]; target?: string }
+        const relations = [
+          ['来源', value.source ? [value.source] : []],
+          ['完成记录', value.completed || []],
+          ['关联记录', value.ids || []],
+        ] as const
+        return (
+          <div key={row.kind + '/' + row.id}>
+            <small>{row.kind === 'entry' ? '记录' : row.kind === 'plan' ? '计划' :
+              isReviewCoverRow(row) ? '封面' : '事件链'}</small>
+            <p>{isReviewCoverRow(row) ? value.target : label(row)}</p>
+            {relations.map(([name, ids]) => {
+              const linked = ids.flatMap((id) => entries.get(id) || [])
+              return linked.length > 0 && <small key={name}>{name} · {linked.join('、')}</small>
+            })}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
 function ReviewChoices({ reviews, choices, choose }: {
-  reviews: Review[]
+  reviews: (Review & { deletion?: boolean })[]
   choices: Decisions
   choose: (choices: Decisions) => void
 }) {
   const previews = mergedPreviews(reviews, choices)
-  return reviews.map(({ key, local, remote, similar }) => (
+  return reviews.map(({ key, local, remote, similar, deletion }) => (
     <section className="note stack" key={key}>
-      <strong>{similar ? '疑似重复记录' : '同一条内容在两处有修改'}</strong>
+      <strong>{deletion ? '一端已删除，另一端有修改' : similar ? '疑似重复记录' : '同一条内容在两处有修改'}</strong>
       <small>本机版本</small>
       <p>{label(local)}</p>
       <small>云端版本</small>
@@ -259,11 +300,20 @@ function ReviewChoices({ reviews, choices, choose }: {
       <select aria-label="选择保留的版本" value={choices[key] || ''}
         onChange={(e) => choose({ ...choices, [key]: e.target.value as Decisions[string] })}>
         <option value="" disabled>请选择处理方式</option>
-        {(!similar || !remote?.value) && <option value="local">保留本机版本</option>}
-        {(!similar || !local?.value) && <option value="remote">保留云端版本</option>}
-        {local?.value && remote?.value && !isReviewCoverRow(local) && <option value="both">保留两份</option>}
-        {local?.kind === 'entry' && remote?.kind === 'entry' && remote.value && local.value &&
-          <option value="merge">合并原文</option>}
+        {deletion ? (
+          <>
+            <option value="remote">保留删除结果</option>
+            <option value="both">将改稿另存为新私密记录</option>
+          </>
+        ) : (
+          <>
+            {(!similar || !remote?.value) && <option value="local">保留本机版本</option>}
+            {(!similar || !local?.value) && <option value="remote">保留云端版本</option>}
+            {local?.value && remote?.value && !isReviewCoverRow(local) && <option value="both">保留两份</option>}
+            {local?.kind === 'entry' && remote?.kind === 'entry' && remote.value && local.value &&
+              <option value="merge">合并原文</option>}
+          </>
+        )}
       </select>
       {previews.has(key) && (
         <>
@@ -296,12 +346,12 @@ function Conflict({ row }: { row: Item }) {
         {source.meta?.modified && new Date(source.meta.modified).toLocaleString()}
       </small>
       <p>{pair ? [pair.here.date, pair.here.text].join(' · ') : label(own)}</p>
-      {pair && <small>本机下期 · {pair.plan.due || '无'}</small>}
+      {pair && <small>本机下期 · {pair.plan.done ? '计划结束' : pair.plan.due || '无'}</small>}
       <small>
         云端 · {row.device?.slice(-5)} {row.timestamp && new Date(row.timestamp * 1000).toLocaleString()}
       </small>
       <p>{pair ? [pair.there.date, pair.there.text].join(' · ') : label(row)}</p>
-      {pair && <small>云端下期 · {pair.remote.due || '无'}。确认后仅保留所选完成日和对应下期。</small>}
+      {pair && <small>云端下期 · {pair.remote.done ? '计划结束' : pair.remote.due || '无'}。确认后仅保留所选完成日和对应下期。</small>}
       {row.kind === 'plan' && <p className="hint">解决冲突前，这项计划的系统通知会暂时停用。</p>}
       <div className="actions">
         <button className="soft" disabled={busy} onClick={() => resolve(false)}>
@@ -356,6 +406,24 @@ function SignedIn() {
   const [zone, select] = useState(journal.pref.timeZone || deviceZone)
   const [customZone,custom] = useState(zone !== deviceZone && !zones.has(zone))
   const meta = journal.meta || fresh()
+  const waitingPlans = [...new Map(Object.values(meta.blockedTransfers ?? {}).flat().map((row) => [row.id, row])).values()]
+  function resolvePlan(row: Item, choice: 'move' | 'detach' | 'cancel') {
+    void run(async () => {
+      if (!journal.isUnlocked() && !await journal.unlock()) return
+      try {
+        const before = journal.get()
+        if (before.session !== user) throw Error('账号已更改')
+        const next = await resolveTransferPlan(before, row, choice)
+        if (!await journal.change((s) => {
+          if (s !== before) throw Error('资料已变化，请重新核对')
+          return next
+        }, true)) return
+        if (!Object.keys(next.meta?.blockedTransfers ?? {}).length) await network.sync()
+      } finally {
+        await journal.lock()
+      }
+    })
+  }
   const quit = async (remove: boolean) => {
     if (remove && !(await journal.unlock())) throw Error('注销前需验证本人身份')
     try {
@@ -416,6 +484,19 @@ function SignedIn() {
             <button className="link" onClick={() => push({ page: 'recovery' })}>验证并继续私密同步</button>
           </div>
         )}
+        {waitingPlans.map((row) => {
+          const plan = row.value as Plan
+          return <div className="stack" key={row.id}>
+            <strong>另一台设备更改了关联计划</strong>
+            <p>{plan.title} · {plan.due}</p>
+            <button className="primary full" disabled={busy || network.running}
+              onClick={() => resolvePlan(row, 'move')}>一起移入私密区</button>
+            <button className="soft" disabled={busy || network.running}
+              onClick={() => ask('保留普通计划？', '解除关联后，计划内容在普通区仍然可见。', '解除关联', () => resolvePlan(row, 'detach'))}>解除关联，保留普通计划</button>
+            <button className="link" disabled={busy || network.running}
+              onClick={() => ask('取消关联计划？', plan.title, '取消计划', () => resolvePlan(row, 'cancel'))}>取消计划</button>
+          </div>
+        })}
         <small>{meta.synced ? '上次同步 · ' + new Date(meta.synced).toLocaleString() : '尚无同步记录'}</small>
         <button className="primary full" disabled={network.running} onClick={network.sync}>
           <RefreshCw size={17} />
@@ -635,8 +716,13 @@ export function Recovery() {
   const restoring = firstReady ? restore.preview.review(first) : undefined
   const source = journal.get()
   const local = withPrivateBook(source)
+  const guest = source.privateShelves?.local
+  const hasGuest = !!guest && bookRows(guest.data).length > 0
+  const pendingTransfer = (s: Journal) =>
+    !!s.releaseCopies?.length || !!Object.keys(s.meta?.transfers || {}).length
+  const authorizedPreview = secret && authorization ? restore : undefined
   const conflict = secret?.conflict
-  const review = conflict ? reviewSecret(secret.previous, local, conflict.book) : undefined
+  const review = conflict ? reviewSecret(secret.previous, localForReview(local, conflict), conflict.book) : undefined
   const unlocked = journal.isUnlocked()
   useEffect(
     () => () => {
@@ -666,6 +752,46 @@ export function Recovery() {
           meta: { ...(s.meta || fresh()), dirty: true, modified: Date.now() },
         }
       })) notify('已选择版本，等待同步确认')
+    })
+  }
+  function importGuest() {
+    if (!secret || !user || !authorization) return
+    void run(async () => {
+      const before = journal.get()
+      const retained = before.privateShelves?.local
+      const activeSecret = before.secret
+      if (!retained || activeSecret?.deviceId !== user.deviceId || activeSecret.conflict ||
+          pendingTransfer(before)) return
+      const valid = () => journal.isUnlocked() && journal.get().session === user &&
+        sameVaultContext(before, journal.get()) && !pendingTransfer(journal.get())
+      if (!valid()) return
+      if (!authorizedPreview) {
+        const response = await request<Response>('sync', {}, user)
+        const vault = response.items.find((row) => row.kind === 'vault' && row.id === 'root')
+        if (!vault) throw Error('未找到可恢复的私密资料，已保留本机记录')
+        const preview = await previewAuthorizedImport(activeSecret, withPrivateBook(before), {
+          data: retained.data, omitted: retained.pref.omitted,
+        }, vault, user.userId)
+        if (!valid()) return
+        setFirst({})
+        setChoices({})
+        setRestore({ source: before, preview: {
+          ...preview, registration: undefined, envelope: undefined, invitation: undefined,
+          shelves: { ...before.privateShelves },
+        } })
+        return
+      }
+      if (!sameVaultContext(authorizedPreview.source, before)) {
+        cancelPreview()
+        throw Error('私密资料已变化，请重新预览')
+      }
+      const restored = await enableVault(before, '', false, true, authorizedPreview.preview, first, choices, valid)
+      if (!(await journal.change((s) => {
+        if (!valid()) throw Error('私密资料已变化，请重新预览')
+        return applyVaultRestore(s, before, restored)
+      }))) return
+      cancelPreview()
+      notify('本机私密资料已合入并加密同步')
     })
   }
   return (
@@ -720,6 +846,27 @@ export function Recovery() {
                 <ReviewChoices reviews={review.reviews} choices={choices} choose={setChoices} />
                 <button className="soft" disabled={busy || review.reviews.some(({ key }) => !choices[key])}
                   onClick={resolve}>确认所选版本</button>
+              </section>
+            )}
+            {hasGuest && !conflict && (
+              <section className="stack">
+                {authorizedPreview && (
+                  <>
+                    <ImportRows title="本机保留的私密资料" rows={bookRows(authorizedPreview.source.privateShelves!.local.data)} privateScope />
+                    <ImportRows title="此账号在本机的私密资料" rows={bookRows(withPrivateBook(authorizedPreview.source).data)} privateScope optional />
+                    <ImportRows title="此账号的云端私密资料" rows={bookRows(authorizedPreview.preview.incoming!.data)} privateScope />
+                    <ReviewChoices reviews={authorizedPreview.preview.first} choices={first}
+                      choose={(values) => { setFirst(values); setChoices({}) }} />
+                    {restoring && <ReviewChoices reviews={restoring.reviews} choices={choices} choose={setChoices} />}
+                  </>
+                )}
+                <button className="soft full"
+                  disabled={busy || network.running || pendingTransfer(source) ||
+                    (!!authorizedPreview && (!restoring || restoring.reviews.some(({ key }) => !choices[key])))}
+                  onClick={importGuest}>
+                  {authorizedPreview ? '确认合入本机私密资料' : '预览本机私密资料合入'}
+                </button>
+                {authorizedPreview && <button className="soft full" disabled={busy} onClick={cancelPreview}>取消预览</button>}
               </section>
             )}
             {other.map((d) => (

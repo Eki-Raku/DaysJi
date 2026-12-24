@@ -207,6 +207,18 @@ def _format_item(row, kind: str, item: str) -> dict:
     }
 
 
+def _entry_references(kind: str, value: dict) -> set[str]:
+    if kind == "plan":
+        return {value.get("source"), *(value.get("completed") or [])} - {None}
+    if kind == "entry":
+        return {value["source"]} if value.get("source") else set()
+    if kind == "chain":
+        return set(value["ids"])
+    if kind == "preferences":
+        return {re.sub(r"^\d{4}(?:-\d{2})?-", "", item) for item in value.get("omitted") or []}
+    return set()
+
+
 def history(conn, session: Session, item: str) -> dict:
     records = conn.execute(
         """SELECT h.version, h.value, o.timestamp, o.device
@@ -255,6 +267,7 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
         c.kind == "vault" and c.id == "root" and not c.deleted for c in changes
     )):
         raise APIError(409, "请同时提交并验证私密副本")
+    moving_ids = {change.id for change in moving}
     for change, value, fingerprint in validated:
         operation_key = (session.account, change.opId)
         previous = conn.execute(
@@ -310,6 +323,23 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
             (*operation_key, fingerprint, *item, version, session.device, now),
         )
 
+    if not conflicts and moving_ids:
+        # Check the final batch state while the write transaction still excludes other devices.
+        for row in conn.execute(
+            """SELECT * FROM items WHERE account = ? AND deleted = 0
+               AND kind IN ('entry', 'plan', 'chain', 'preferences')""",
+            (session.account,),
+        ):
+            if moving_ids & _entry_references(row["kind"], json.loads(row["value"])):
+                item = (row["kind"], row["id"])
+                conflicts[item] = originals.get(item) or _format_item(row, *item)
+    if changes and not conflicts:
+        private_ids = {
+            row["item"] for row in conn.execute("SELECT item FROM private_moves WHERE account = ?", (session.account,))
+        }
+        for change, value, _ in validated:
+            if value and private_ids & _entry_references(change.kind, change.value):
+                raise APIError(409, "关联记录已移入私密区，请同步后重新处理")
     if conflicts:
         conn.execute("ROLLBACK TO batch")
         allowed = vault_access.authorized(conn, session)

@@ -60,7 +60,7 @@
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
-.app .time-field input[type='time'] {
+.app .time-field input:is([type='time'], [type='date']) {
   position: absolute;
   inset: 0;
   display: block;

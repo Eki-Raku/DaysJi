@@ -5,7 +5,7 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
-    ai INTEGER NOT NULL DEFAULT 0, ai_policy TEXT
+    ai INTEGER NOT NULL DEFAULT 0, ai_policy TEXT, ai_epoch INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS google_identities (
     account TEXT NOT NULL PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -76,6 +76,9 @@ class Database:
         self.path.touch(mode=0o600, exist_ok=True)
         with self.transaction(write=False) as conn:
             conn.executescript(SCHEMA + vault_schema)
+        with self.transaction() as conn:
+            if not any(column["name"] == "ai_epoch" for column in conn.execute("PRAGMA table_info(accounts)")):
+                conn.execute("ALTER TABLE accounts ADD COLUMN ai_epoch INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def transaction(self, *, write: bool = True):

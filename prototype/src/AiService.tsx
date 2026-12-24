@@ -260,30 +260,34 @@ function Consent() {
       )
         throw Error('设置未保存，请重试')
     } else if (user) {
-      if (enabled) await request('ai/consent', { enabled: true }, user)
-      await journal.change((s) => ({
-        ...s,
-        meta: { ...(s.meta || fresh()), cloud: enabled, optOut: !enabled, queue: [] },
-      }))
+      const granted = enabled ? await request<{ aiEpoch: number }>('ai/consent', { enabled: true }, user) : undefined
+      if (enabled && !Number.isSafeInteger(granted?.aiEpoch)) throw Error('请重新确认整理授权')
+      if (!await journal.change((s) => {
+        if (s.session !== user || (enabled && s.providers?.allowed)) throw Error('账号或渠道已更改，请重新确认')
+        return {
+          ...s,
+          meta: { ...(s.meta || fresh()), cloud: enabled, aiEpoch: granted?.aiEpoch, optOut: !enabled, queue: [] },
+        }
+      })) throw Error('设置未保存，请重试')
       network.refresh()
     }
   }
   function enqueue(personal: boolean) {
     if (!selection.length) return
     void run(async () => {
-      const ids = selection.filter((id) => entries.some((e) => e.id === id && !e.private))
-      if (personal && cfg?.allowed)
-        await journal.change((s) => ({
-          ...s,
-          providers: { ...cfg, queue: [...new Set([...(cfg.queue || []), ...ids])] },
-        }))
-      else if (!personal && meta.cloud && !cfg?.allowed) {
-        await journal.change((s) => ({
-          ...s,
-          meta: { ...meta, queue: [...new Set([...(meta.queue || []), ...ids])], dirty: true },
-        }))
-        network.refresh()
-      }
+      if (!await journal.change((s) => {
+        const ids = selection.filter((id) => s.data.entries.some((e) => e.id === id && !e.private &&
+          entries.some((prior) => prior.id === id && prior.text === e.text)))
+        if (s.session !== user || !ids.length) throw Error('记录或账号已更改，请重新选择')
+        const provider = s.providers
+        if (personal && provider?.allowed && provider === cfg && !s.meta?.cloud)
+          return { ...s, providers: { ...provider, queue: [...new Set([...(provider.queue || []), ...ids])] } }
+        if (!personal && s.meta?.cloud && !s.meta.optOut && !provider?.allowed &&
+            s.meta.aiEpoch !== undefined && s.meta.aiEpoch === meta.aiEpoch)
+          return { ...s, meta: { ...s.meta, queue: [...new Set([...(s.meta.queue || []), ...ids])], dirty: true } }
+        throw Error('授权已更改，请重新确认')
+      })) throw Error('未提交，请检查授权和记录')
+      if (!personal) network.refresh()
       pick([])
       show(false)
       return '已提交整理'

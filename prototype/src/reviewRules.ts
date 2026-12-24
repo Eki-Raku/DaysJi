@@ -86,11 +86,11 @@ export function digestRows(
     const object = entry.object.trim()
     const phaseKey = phase + '/' + object
     const suggested = !!phase && !seen.has(phaseKey)
-    if (phase) seen.add(phaseKey)
     const saved = entry.periods?.[period]
     const legacyOverride = !vault && omitted.includes(period + '-' + entry.id)
     const previousDefault = !!entry.important || index === 0
     const selected = saved?.selected ?? (legacyOverride ? !previousDefault : previousDefault || suggested)
+    if (selected && phase) seen.add(phaseKey)
     const reason =
       saved?.selected || (legacyOverride && selected)
         ? '手动补选'

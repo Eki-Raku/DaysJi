@@ -1,4 +1,6 @@
 import type { Plan } from './types'
+import { detachPlanEntry } from './composerLogic'
+import { uid } from './model'
 import { native } from './native'
 import { blank, join, partition, type Journal } from './journal'
 import {
@@ -22,6 +24,7 @@ import {
 } from './replica'
 import {
   recoveryCode, authorizedSecret, openSealed, encryptedChange, mergeSecret, reviewSecret, resolveSecret, type SealedBook,
+  localForReview, quarantineDeletions,
 } from './vaultSync'
 import { bookRows, importReview, mergeImport, rowsBook, type Decisions } from './syncReview'
 
@@ -149,6 +152,54 @@ export function applyVaultRestore(current: Journal, before: Journal, restored: J
   return { ...withPrivate(current, privateBook(restored)), privateShelves, secret: restored.secret }
 }
 
+type ReferenceValue = { source?: string; completed?: string[]; ids?: string[]; omitted?: string[] }
+const omissionEntry = (item: string) => item.replace(/^\d{4}(-\d{2})?-/, '')
+
+function referencesEntry(row: Pick<Row, 'value' | 'deleted' | 'kind'>, id: string) {
+  if (row.deleted || !row.value || row.kind === 'vault' || row.kind === 'envelope') return false
+  const value = row.value as ReferenceValue
+  return value.source === id || value.completed?.includes(id) || value.ids?.includes(id) ||
+    value.omitted?.some((item) => omissionEntry(item) === id)
+}
+
+export async function resolveTransferPlan(
+  state: Journal, row: Row, choice: 'move' | 'detach' | 'cancel',
+): Promise<Journal> {
+  const meta = state.meta
+  const pending = meta?.blockedTransfers
+  const ids = Object.keys(pending || {}).filter((id) =>
+    pending?.[id].some((item) => canonical(item) === canonical(row)),
+  )
+  if (!meta || !pending || row.kind !== 'plan' || !row.value || !ids.length)
+    throw Error('关联计划已变化，请重新核对')
+  const plan = row.value as Plan
+  const originalIds = new Set(ids)
+  const targets = state.transferTargets ?? {}
+  if (choice === 'move' && ids.some((id) => !state.data.entries.some((entry) => entry.private && entry.id === targets[id])))
+    throw Error('请先解锁私密区并核对加密记录')
+  const key = keyOf(row)
+  const deletions = { ...meta.deletions }
+  if (choice !== 'detach') deletions[key] = true
+  else delete deletions[key]
+  const blockedTransfers = Object.fromEntries(Object.entries(pending)
+    .map(([id, rows]) => [id, rows.filter((item) => keyOf(item) !== key)] as const)
+    .filter(([, rows]) => rows.length))
+  const updated: Replica = {
+    ...meta,
+    versions: { ...meta.versions, [key]: await versionOf(row) },
+    conflicts: meta.conflicts.filter((item) => keyOf(item) !== key),
+    deletions, blockedTransfers, dirty: true, modified: Date.now(),
+  }
+  const plans = state.data.plans.filter((item) => item.id !== row.id || item.private)
+  if (choice === 'move') plans.push({
+    ...plan, id: uid(), private: true,
+    source: plan.source && originalIds.has(plan.source) ? targets[plan.source] : undefined,
+    completed: plan.completed?.filter((id) => originalIds.has(id)).map((id) => targets[id]),
+  })
+  if (choice === 'detach') plans.push(ids.reduce(detachPlanEntry, plan))
+  return { ...state, data: { ...state.data, plans }, meta: updated }
+}
+
 export async function syncBook(
   start: Journal,
   valid: () => boolean,
@@ -170,11 +221,17 @@ export async function syncBook(
   const sec = authorizedSecret(start.secret, user.deviceId, profile.vaultAuthorized)
   let next = start.secret && !sec ? { ...start, secret: undefined } : start
   if (meta.optOut) {
-    await send('ai/consent', { enabled: false })
+    const consent = await send<{ aiEpoch: number }>('ai/consent', { enabled: false })
     profile.ai = false
-    meta = { ...meta, optOut: false, cloud: false, queue: [] }
-    next = { ...next, meta }
+    profile.aiEpoch = consent.aiEpoch
   }
+  const sameConsent = profile.ai && profile.aiEpoch !== undefined &&
+    meta.aiEpoch === profile.aiEpoch
+  meta = {
+    ...meta, aiEpoch: profile.aiEpoch, cloud: profile.ai, optOut: false,
+    queue: sameConsent && !start.providers?.allowed ? meta.queue : [],
+  }
+  next = { ...next, meta }
   const transfers = Object.keys(meta.transfers || {})
   let remote = (await send<Response>('sync')).items
   const moved = new Map(remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer)
@@ -204,9 +261,12 @@ export async function syncBook(
   const rows = getRows(start)
   const plan = () => reconcile(rows, remote, meta, user.deviceId)
   let result: Omit<Awaited<ReturnType<typeof plan>>, 'meta'> & { meta: Replica } = await plan()
-  async function push(changes: Change[]) {
+  async function push(changes: Change[], onConflict?: (response: Response) => boolean) {
     const response = await send<Response>('sync', { changes })
-    if (response.conflicts.length) throw Error('另一台设备刚刚更新，请重试同步')
+    if (response.conflicts.length) {
+      if (onConflict?.(response)) return false
+      throw Error('另一台设备刚刚更新，请重试同步')
+    }
     remote = response.items
     const confirmed = new Map(remote.map((row) => [keyOf(row), row]))
     for (const change of changes) {
@@ -216,8 +276,9 @@ export async function syncBook(
         throw Error('部分记录待确认，请重新同步')
     }
     result = await plan()
+    return true
   }
-  const releaseIds = new Set(sec ? start.releaseCopies?.map(({ id }) => id) : [])
+  const releaseIds = new Set(start.releaseCopies?.map(({ id }) => id))
   const confirmedReleases = () => {
     const ordinary = new Map(result.merged.filter((r) => r.kind === 'entry').map((r) => [r.id, r]))
     return new Set(remote.filter((r) => r.kind === 'entry' && releaseIds.has(r.id) &&
@@ -244,15 +305,17 @@ export async function syncBook(
   let sealed: Change | undefined
   let book: SealedBook | undefined
   if (sec) {
-    book = privateBook(start)
+    book = localForReview(privateBook(start), sec.conflict)
     let prev = sec.previous
     if (!version || version.deleted || version.version < sec.version)
       throw Error('私密同步版本异常，已保留本机资料')
     if (version.version !== sec.version || transfers.length) {
       const incoming = await openSealed<SealedBook>(version, sec.key, user.userId)
       const merged = mergeSecret(sec.previous, book, incoming)
-      if (!merged)
-        return { ...next, secret: { ...sec, conflict: { book: incoming, version: version.version } } }
+      if (!merged) {
+        const { visible, withheld } = quarantineDeletions(sec.previous, book, incoming)
+        return { ...withPrivate(next, visible), secret: { ...sec, conflict: { book: incoming, version: version.version, withheld } } }
+      }
       prev = incoming
       book = merged
     }
@@ -274,21 +337,49 @@ export async function syncBook(
     const changes: Change[] = await Promise.all(outgoing.map(async (r) => ({
       ...r, privacyTransfer: true, opId: await fingerprint([r.opId, 'privacyTransfer']),
     })))
-    const related = new Set(remote.filter((r) => {
-      const value = r.value as { source?: string; completed?: string[]; ids?: string[]; omitted?: string[] } | null
-      return value && (
-        (value.source && ids.has(value.source)) ||
-        [...(value.completed || []), ...(value.ids || [])].some((id) => ids.has(id)) ||
-        value.omitted?.some((item) => ids.has(item.replace(/^\d{4}(-\d{2})?-/, '')))
-      )
-    }).map(keyOf))
+    const related = new Set(remote.filter((row) => transfers.some((id) => referencesEntry(row, id))).map(keyOf))
     changes.push(...result.changes.filter((r) => related.has(keyOf(r)) && !ids.has(r.id)))
+    const blocked = (rows: Row[], proposed: Change[] = []) => Object.fromEntries(transfers
+      .map((id) => [id, rows.filter((row) => row.kind === 'plan' && referencesEntry(row, id) &&
+        !(meta.versions[keyOf(row)]?.version === row.version &&
+          proposed.some((change) => keyOf(change) === keyOf(row) && change.base === row.version &&
+            !referencesEntry(change, id))))] as const)
+      .filter(([, rows]) => rows.length))
+    const pending = blocked(remote, changes)
+    const pause = (blockedTransfers: Record<string, Row[]>): Journal => {
+      const waiting: Replica = { ...meta, blockedTransfers, dirty: true }
+      // The local encrypted copy still belongs to start until the whole batch is acknowledged.
+      return { ...start, meta: waiting }
+    }
+    if (Object.keys(pending).length) return pause(pending)
+    // New non-plan references follow the same unlinking rule as the local move.
+    // Keep any unrelated local edits pending in the regular replica flow.
+    for (const row of remote) {
+      const key = keyOf(row)
+      if (!related.has(key) || row.kind === 'plan') continue
+      const existing = changes.find((change) => keyOf(change) === key)
+      if (existing?.deleted) continue
+      const value = { ...(existing?.value ?? row.value) } as ReferenceValue
+      if (value.source && ids.has(value.source)) delete value.source
+      if (value.ids) value.ids = value.ids.filter((id) => !ids.has(id))
+      if (value.omitted) value.omitted = value.omitted.filter((item) => !ids.has(omissionEntry(item)))
+      const opId = await fingerprint([user.deviceId, key, row.version, value, 'privacyTransferReference'])
+      const cleaned = { opId, kind: row.kind, id: row.id, base: row.version, deleted: false, value }
+      if (existing) changes.splice(changes.indexOf(existing), 1, cleaned)
+      else changes.push(cleaned)
+    }
     // A move must never commit ordinary deletion apart from the encrypted copy.
     if (sealed) changes.unshift(sealed)
     if (changes.length > 1000) throw Error('此次转换关联过多，请先分批处理，云端普通记录尚未撤下')
-    if (changes.length) await push(changes)
+    if (changes.length) {
+      let concurrent: Record<string, Row[]> = {}
+      if (!await push(changes, (response) => {
+        concurrent = blocked(response.items, changes)
+        return Object.keys(concurrent).length > 0
+      })) return pause(concurrent)
+    }
     sealed = undefined
-    meta = { ...meta, transfers: undefined }
+    meta = { ...meta, transfers: undefined, blockedTransfers: undefined }
     next = { ...next, transferTargets: undefined }
   }
   if (sealed) await push([sealed])
@@ -316,10 +407,10 @@ export async function syncBook(
   meta = {
     ...result.meta,
     transfers: meta.transfers,
+    blockedTransfers: meta.blockedTransfers,
     dirty: !!result.meta.conflicts.length || result.meta.legacyMissing,
     synced: result.meta.legacyMissing ? start.meta?.synced : Date.now(),
-    cloud: profile.ai,
-    queue: profile.ai && !start.providers?.allowed ? meta.queue : [],
+    queue: meta.queue,
   }
   if (meta.clear) {
     await send('ai/clear')
@@ -327,11 +418,14 @@ export async function syncBook(
     meta.results = []
   }
   const queue = new Set(meta.queue)
+  const queuedEntries = new Map(rows.filter((row) => row.kind === 'entry' && queue.has(row.id))
+    .map((row) => [row.id, row.value]))
   for (const id of Array.from(queue).slice(0, 10)) {
     const v = meta.versions['entry/' + id]
-    if (profile.ai && v?.hash && !meta.conflicts.some((c) => c.kind === 'entry' && c.id === id)) {
+    if (v?.hash && queuedEntries.has(id) && v.hash === await fingerprint(queuedEntries.get(id)) &&
+        !meta.conflicts.some((c) => c.kind === 'entry' && c.id === id)) {
       try {
-        await send('ai/run', { id, version: v.version })
+        await send('ai/run', { id, version: v.version, aiEpoch: profile.aiEpoch })
       } catch {
         continue
       }

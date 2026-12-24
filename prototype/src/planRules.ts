@@ -95,7 +95,7 @@ export function isFactEntry(entry: Pick<Entry, 'text' | 'pending' | 'factBlocked
     (!entry.text.trim() || isGeneratedCompletion(entry) || factClauses(entry.text).length > 0)
 }
 
-function matchesPlanActivity(plan: Plan, entry: Entry): boolean {
+function matchesPlanActivity(plan: Plan, entry: Entry, requireIdentity = false): boolean {
   if (!entry.text.trim() || !isFactEntry(entry)) return false
   const wantedObject = plan.object.trim()
   const recordedObject = entry.object.trim()
@@ -104,9 +104,10 @@ function matchesPlanActivity(plan: Plan, entry: Entry): boolean {
   const configuredAction = plan.action.trim()
   const planActions = mentionedActions(configuredAction || plan.title)
   const wantedAction = planActions.length === 1 ? planActions[0] : configuredAction
+  if (requireIdentity && (!wantedObject || !wantedAction)) return false
   const action = inferAction(entry.action) || entry.action.trim()
   if (wantedAction && action && action !== wantedAction) return false
-  if (entry.text === `完成了「${plan.title}」。` && entry.tags.includes('完成')) return true
+  if (!requireIdentity && entry.text === `完成了「${plan.title}」。` && entry.tags.includes('完成')) return true
 
   const clauses = factClauses(entry.text)
   const targets = splitObjects(wantedObject)
@@ -149,12 +150,10 @@ export function planIntervalEntries(plan: Plan, entries: Entry[]): Entry[] {
 
   for (const entry of entries) {
     if (seen.has(entry.id)) continue
-    const inCompleted = completedIds.has(entry.id)
-    const isSource = !!plan.source && entry.id === plan.source
-    if (!inCompleted && !isSource) continue
+    const linked = entry.id === plan.source || completedIds.has(entry.id)
     if (!!entry.private !== !!plan.private) continue
     if (!isIsoDay(entry.date)) continue
-    if (!matchesPlanActivity(plan, entry)) continue
+    if (!matchesPlanActivity(plan, entry, !linked)) continue
 
     seen.add(entry.id)
     result.push(entry)
@@ -183,7 +182,9 @@ export function getPlanInterval(plan: Plan, entries: Entry[]) {
 export function previewCompletionInterval(plan: Plan, entries: Entry[], actualDate: string): string {
   if (plan.mode === '一次' || !isIsoDay(actualDate)) return ''
   const records = planIntervalEntries(plan, entries)
-  const previous = records.find((item) => item.date <= actualDate)
+  // An unlinked record on the selected date may be the completion being confirmed.
+  const previous = records.find((item) => item.date < actualDate ||
+    (item.date === actualDate && (item.id === plan.source || plan.completed?.includes(item.id))))
   if (!previous) return ''
   return `设定 ${plan.n} ${plan.unit} · 本次间隔 ${diff(actualDate, previous.date)} 天`
 }

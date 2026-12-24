@@ -7,6 +7,8 @@ import { seed } from './model'
 import { isNative, native } from './native'
 import { notificationSchedule } from './reminderTargets'
 import { factView } from './factView'
+import { reconcileImport } from './ocrGeometry'
+import { pruneEmptyTopics } from './offlineRules'
 
 const key = 'daysji:web-v3'
 const prefInit = {
@@ -62,7 +64,7 @@ function read(json: string | null, priv: boolean) {
   const theme = state.pref?.theme ?? (state.pref?.dark ? '深色' : '浅色')
   return {
     ...state,
-    data,
+    data: pruneEmptyTopics(data),
     pref: { ...prefInit, ...state.pref, theme, delivery: state.pref?.delivery || prefInit.delivery },
     drafts: (state.drafts || []).filter((e) => !!e.private === priv),
   }
@@ -276,6 +278,13 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
         if (next === base) return
         const userEdit = next.meta === base.meta
         const switching = owner(base) !== owner(next)
+        if (next.data !== base.data) {
+          const clean = pruneEmptyTopics(next.data)
+          if (clean !== next.data) next = { ...next, data: clean }
+          // A private photo write and its protected progress must commit in the same snapshot.
+          if (!switching && next.importDraft && (ephemeral || unlocked.current))
+            next = { ...next, importDraft: reconcileImport(next.importDraft, next.data.entries) }
+        }
         if (
           !switching &&
           next.session &&
@@ -320,7 +329,15 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           const old = new Map(base.data.entries.map((e) => [e.id, e]))
           const visible = new Map(next.data.entries.filter((e) => !e.private).map((e) => [e.id, e]))
           const queue = new Set(next.providers.queue)
+          const manualFields = { ...next.providers.manualFields }
+          for (const id of Object.keys(manualFields)) if (!visible.has(id)) delete manualFields[id]
           for (const e of visible.values()) {
+            const prior = old.get(e.id)
+            if (prior && prior !== e && prior.text === e.text) {
+              for (const key of ['object', 'action', 'tags'] as const)
+                if (canonical(prior[key]) !== canonical(e[key]))
+                  manualFields[e.id] = { ...manualFields[e.id], [key]: true }
+            }
             if (userEdit && !old.has(e.id) && next.providers.allowed) queue.add(e.id)
             else if (old.get(e.id)?.text !== e.text) queue.delete(e.id)
           }
@@ -328,9 +345,10 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
             ...next,
             providers: {
               ...next.providers,
+              manualFields,
               queue: [...queue].filter((id) => visible.has(id)),
               results: next.providers.results?.filter(
-                (r) => visible.has(r.id) && visible.get(r.id)?.text === old.get(r.id)?.text,
+                (r) => visible.has(r.id) && canonical(visible.get(r.id)) === canonical(old.get(r.id)),
               ),
             },
           }
@@ -392,8 +410,9 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
     let found: string | null = null
     if (
       !(await change((s) => {
-        found = s.importDraft ?? null
-        return s
+        const importDraft = reconcileImport(s.importDraft, s.data.entries)
+        found = importDraft ?? null
+        return importDraft === s.importDraft ? s : { ...s, importDraft }
       }, true))
     )
       throw Error('未能验证身份')

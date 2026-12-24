@@ -146,16 +146,11 @@ p {
   font-size: 0.82rem;
 }
 
-.digest-card svg:first-child,
-.excerpt strong {
+.digest-card svg:first-child {
   color: var(--gold);
 }
 .digest-card h2 {
   margin-bottom: 5px;
-}
-.excerpt {
-  padding: 0 0 18px;
-  border-bottom: 1px solid var(--line);
 }
 .pick {
   padding: 12px 0;

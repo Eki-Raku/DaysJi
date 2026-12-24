@@ -61,6 +61,7 @@ class ConsentRequest(Input):
 class RunRequest(Input):
     id: Identifier
     version: Annotated[int, Field(ge=1, le=9_007_199_254_740_991)]
+    aiEpoch: Annotated[int, Field(ge=0, le=9_007_199_254_740_991)] | None = None
 
 
 class RequestBoundary:
@@ -209,6 +210,7 @@ def create_app(
                 "devices": [dict(device) for device in devices],
                 "vaultAuthorized": authorized(conn, session),
                 "ai": ai.authorized(session),
+                "aiEpoch": session.ai_epoch,
                 "provider": settings.model.provider if settings.model else "",
                 "retention": settings.model.retention if settings.model else "",
                 "configured": settings.model is not None,
@@ -256,8 +258,8 @@ def create_app(
     def ai_consent(body: ConsentRequest, authorization: Authorization = None):
         with db.transaction() as conn:
             session = require_session(conn, authorization, now())
-            ai.consent(conn, session, body.enabled)
-        return {}
+            epoch = ai.consent(conn, session, body.enabled)
+        return {"aiEpoch": epoch}
 
     @app.post("/v1/ai/clear")
     def ai_clear(body: Input, authorization: Authorization = None):
@@ -269,12 +271,15 @@ def create_app(
     @app.post("/v1/ai/photo")
     def enhance_photo(body: PhotoRequest, authorization: Authorization = None):
         # One interactive request. Never write a paper image or a draft to the sync/job tables.
-        def check_access():
+        def check_access(expected_epoch=None):
             with db.transaction(write=False) as conn:
                 session = require_session(conn, authorization, now())
                 if not ai.authorized(session) or not settings.model or settings.model.provider != body.provider:
                     raise APIError(403, "AI 服务已变更，请重新确认")
-        check_access()
+                if expected_epoch is not None and session.ai_epoch != expected_epoch:
+                    raise APIError(403, "AI 授权已变更，请重新确认")
+                return session.ai_epoch
+        epoch = check_access()
         content = body.material()
         try:
             output = CompatibleModel(settings.model).chat(PHOTO_INSTRUCTIONS, content, 8192 if body.kind == "image" else 3000)
@@ -282,7 +287,7 @@ def create_app(
                 raise ValueError()
         except Exception:
             raise APIError(502, "识别未完成，请重试或检查模型能力") from None
-        check_access()
+        check_access(epoch)
         return {"output": output}
 
     @app.post("/v1/ai/run")
@@ -290,7 +295,7 @@ def create_app(
         with db.transaction() as conn:
             current = now()
             session = require_session(conn, authorization, current)
-            ai.enqueue(conn, session, body.id, body.version, current)
+            ai.enqueue(conn, session, body.id, body.version, body.aiEpoch, current)
         return {}
 
     @app.post("/v1/ai/results")

@@ -14,6 +14,13 @@ const bundle = await build({
   format: 'esm',
   jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'text' },
+  // The search and digest rules can be exercised without parsing the app logo in Node.
+  plugins: [{
+    name: 'omit-browser-artwork',
+    setup(builder) {
+      builder.onLoad({ filter: /\/Brand\.tsx$/ }, () => ({ contents: 'export const Brand = () => null' }))
+    },
+  }],
 })
 globalThis.window = { matchMedia: () => ({ matches: true }) }
 const { timelineMatches, digestRows, foldDigestRows, applyChainChanges, objectChanges, applyObjectChanges } =

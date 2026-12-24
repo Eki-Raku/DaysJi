@@ -1,8 +1,62 @@
 import { useEffect, useRef, useState } from 'react'
-import type { useJournal } from './journal'
+import type { Journal, useJournal } from './journal'
+import type { Entry } from './types'
 import { signOut, syncBook } from './sync'
 import { native, isNative } from './native'
 import { prompt, suggestion } from './provider'
+import { canonical, type Digest } from './replica'
+
+const manualFields = (state: Journal, id: string) => state.providers?.manualFields?.[id]
+
+export async function organizePersonal(
+  snapshot: Journal,
+  entry: Entry,
+  current: () => Journal,
+  commit: (update: (state: Journal) => Journal) => Promise<unknown>,
+  active = () => true,
+) {
+  const chosen = snapshot.providers?.items.find((item) => item.id === snapshot.providers?.active)
+  if (!chosen || !snapshot.providers?.allowed || entry.private) return
+  const revision = canonical(entry)
+  const manual = manualFields(snapshot, entry.id)
+  const provider = canonical(chosen)
+  const matches = (state: Journal) => active() && state.session === snapshot.session &&
+    state.providers?.allowed && state.providers?.active === chosen.id &&
+    state.providers.queue?.[0] === entry.id &&
+    canonical(state.providers.items.find((item) => item.id === chosen.id)) === provider &&
+    canonical(manualFields(state, entry.id)) === canonical(manual) &&
+    state.data.entries.some((item) => item.id === entry.id && !item.private && canonical(item) === revision)
+  if (!matches(current())) return
+  let result: Digest
+  try {
+    const response = await native('inference', {
+      base: chosen.base, key: chosen.key, model: chosen.model, text: prompt(entry),
+    })
+    result = suggestion(response.output || '', entry)
+    if (manual?.object) {
+      delete result.object
+      delete result.objects
+      delete result.people
+    }
+    if (manual?.action) delete result.action
+    if (manual?.tags) delete result.tags
+  } catch {
+    result = { id: entry.id, status: 'failed', version: 0 }
+  }
+  if (!matches(current())) return
+  await commit((state) => {
+    const providers = state.providers
+    if (!providers || !matches(state)) return state
+    return {
+      ...state,
+      providers: {
+        ...providers,
+        queue: providers.queue?.slice(1),
+        results: [result, ...(providers.results || []).filter((item) => item.id !== entry.id)],
+      },
+    }
+  })
+}
 
 export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const active = useRef<Promise<boolean> | undefined>(undefined)
@@ -28,7 +82,9 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
           applied = true
           return updated
         })
-        if (saved && applied) setError('')
+        if (saved && applied) setError(Object.keys(updated.meta?.blockedTransfers || {}).length
+          ? '另一台设备新增或修改了关联计划，请核对后继续转私密'
+          : '')
         return saved && applied
       }
     } catch (err) {
@@ -90,53 +146,17 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const chosen = config?.items.find((p) => p.id === config.active)
   const id = config?.queue?.[0]
   const entry = journal.data.entries.find((e) => e.id === id && !e.private)
+  const entryRevision = canonical(entry)
+  const manual = entry && canonical(manualFields(journal.get(), entry.id))
   useEffect(() => {
     if (!isNative || !config?.allowed || !id || !chosen || !entry) return
     let active = true
-    const valid = () => {
-      const current = journal.get()
-      return (
-        active &&
-        current.session === journal.session &&
-        current.providers?.allowed &&
-        current.providers.active === chosen.id &&
-        current.providers.queue?.[0] === id &&
-        current.data.entries.some((e) => e.id === id && !e.private && e.text === entry.text)
-      )
-    }
-    const run = async () => {
-      if (!valid()) return
-      let result
-      try {
-        const response = await native('inference', {
-          base: chosen.base,
-          key: chosen.key,
-          model: chosen.model,
-          text: prompt(entry),
-        })
-        result = suggestion(response.output || '', entry)
-      } catch {
-        result = { id, status: 'failed' as const, version: 0 }
-      }
-      if (!valid()) return
-      await journal.change((s) => {
-        const providers = s.providers
-        if (!valid() || !providers) return s
-        return {
-          ...s,
-          providers: {
-            ...providers,
-            queue: providers.queue?.slice(1),
-            results: [result, ...(providers.results || []).filter((r) => r.id !== id)],
-          },
-        }
-      })
-    }
-    const t = setTimeout(() => void run(), 100)
+    const snapshot = journal.get()
+    const t = setTimeout(() => void organizePersonal(snapshot, entry, journal.get, journal.change, () => active), 100)
     return () => {
       active = false
       clearTimeout(t)
     }
-  }, [journal.session, config?.allowed, chosen, id, entry?.text])
+  }, [journal.session, config?.allowed, chosen, id, entryRevision, manual])
   return { sync, running, error, progress, refresh: () => setRev((n) => n + 1) }
 }

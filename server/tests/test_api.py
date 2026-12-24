@@ -94,10 +94,13 @@ class API(unittest.TestCase):
         return self.post("sync", {"changes": list(changes)}, token)
 
     def enable(self, token):
-        self.assertEqual(self.post("ai/consent", {"enabled": True}, token).json(), {})
+        response = self.post("ai/consent", {"enabled": True}, token)
+        self.assertEqual(response.status_code, 200)
+        return response.json()["aiEpoch"]
 
     def enqueue(self, token, version=1, item="entry-1"):
-        return self.post("ai/run", {"id": item, "version": version}, token)
+        epoch = self.post("me", token=token).json().get("aiEpoch")
+        return self.post("ai/run", {"id": item, "version": version, "aiEpoch": epoch}, token)
 
     def results(self, token):
         return self.post("ai/results", token=token).json()["items"]
@@ -168,7 +171,7 @@ class API(unittest.TestCase):
         self.assertEqual({d["id"] for d in profile["devices"]}, {one["deviceId"], two["deviceId"]})
         self.assertEqual(
             set(profile),
-            {"userId", "email", "deviceId", "devices", "vaultAuthorized", "ai", "configured", "provider", "retention"},
+            {"userId", "email", "deviceId", "devices", "vaultAuthorized", "ai", "aiEpoch", "configured", "provider", "retention"},
         )
         self.assertFalse(profile["ai"])
         self.assertTrue(profile["configured"])
@@ -541,10 +544,8 @@ class Transport(unittest.TestCase):
                     "/v1/auth/login", json={"email": EMAIL, "code": inbox[EMAIL], "device": "开发"}
                 )
                 headers = {"Authorization": f"Bearer {login.json()['token']}"}
-                self.assertEqual(
-                    client.post("/v1/ai/consent", json={"enabled": True}, headers=headers).status_code,
-                    200,
-                )
+                consent = client.post("/v1/ai/consent", json={"enabled": True}, headers=headers)
+                self.assertEqual(consent.status_code, 200)
                 self.assertEqual(
                     client.post(
                         "/v1/sync", json={"changes": [change(entry(), "first")]}, headers=headers
@@ -553,7 +554,9 @@ class Transport(unittest.TestCase):
                 )
                 self.assertEqual(
                     client.post(
-                        "/v1/ai/run", json={"id": "entry-1", "version": 1}, headers=headers
+                        "/v1/ai/run",
+                        json={"id": "entry-1", "version": 1, "aiEpoch": consent.json()["aiEpoch"]},
+                        headers=headers,
                     ).status_code,
                     200,
                 )

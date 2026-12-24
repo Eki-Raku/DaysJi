@@ -6,6 +6,7 @@ export type Profile = Omit<Session, 'token'> & {
   devices: { id: string; name: string }[]
   vaultAuthorized?: boolean
   ai: boolean
+  aiEpoch?: number
   configured: boolean
   provider: string
   retention: string
@@ -57,6 +58,8 @@ export type Replica = {
   dirty?: boolean
   needsReview?: boolean
   cloud?: boolean
+  aiEpoch?: number
+  blockedTransfers?: Record<string, Row[]>
   optOut?: boolean
   results?: Digest[]
   queue?: string[]
@@ -303,8 +306,8 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
     changes.push({ opId, kind: row.kind, id: row.id, base, deleted: !here, value })
     if (here) merged.push(here)
   }
-  // A fixed period can advance both copies to the same plan value while its
-  // deterministic completion record disagrees on the actual date.
+  // Both copies can end or advance the same period to an identical plan value
+  // while its deterministic completion record disagrees on the actual date.
   const conflictingKeys = new Set(conflicts.map(keyOf))
   for (const there of incoming.values()) {
     if (there.kind !== 'plan' || there.deleted || !there.value) continue
@@ -314,7 +317,7 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
     const plan = here?.value as Plan | undefined
     const remotePlan = there.value as Plan
     const id = plan?.completed?.at(-1)
-    if (plan?.mode !== '固定' || !id || id !== remotePlan.completed?.at(-1)) continue
+    if (!id || id !== remotePlan.completed?.at(-1)) continue
     const entryKey = 'entry/' + id
     if (!conflictingKeys.has(entryKey) || canonical(plan) !== canonical(remotePlan)) continue
     const previous = meta.versions[key]

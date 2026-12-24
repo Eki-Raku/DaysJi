@@ -157,11 +157,11 @@ export function Timeline({ search = false }: { search?: boolean }) {
           .map((field, index) => ({ ...field, index, options: unique(entries.flatMap(field.values)) }))
           .filter((group) => group.options.length > 0)
       : []
-  // A rename or merge in 管理对象 can remove the last occurrence of a selected name.
-  const selected = choices.filter((key) =>
-    optionGroups.some((group) => group.index === Number(key[0]) && group.options.includes(key.slice(2))),
-  )
-  if (selected.length !== choices.length) choose(selected)
+  // Keep unavailable criteria restrictive, without continuing to display a removed object or tag.
+  const selected = choices
+  const available = (key: string) =>
+    optionGroups.some((group) => group.index === Number(key[0]) && group.options.includes(key.slice(2)))
+  const chipText = (key: string) => available(key) ? key.slice(2) : '已失效'
   const months = unique(entries.map(entryMonth)).sort().reverse()
   const years = unique(months.map((value) => value.slice(0, 4)))
   const hasUndated = entries.some((entry) => !entryMonth(entry))
@@ -397,7 +397,7 @@ export function Timeline({ search = false }: { search?: boolean }) {
               {month && removeFilter(monthName(month), () => selectMonth(''))}
               {selected.map((value) => (
                 <span key={value}>
-                  {removeFilter(filterFields[Number(value[0])].label + ' ' + value.slice(2), () =>
+                  {removeFilter(filterFields[Number(value[0])].label + ' ' + chipText(value), () =>
                     choose((current) => toggle(current, value)),
                   )}
                 </span>
@@ -676,63 +676,66 @@ function Digest({ period }: { period: string }) {
     }
   }
 
-  function excerpt({ entry, reason }: (typeof rows)[number]) {
+  function monthLink(entry: Entry) {
+    return (
+      <button
+        className="link digest-month-link"
+        onClick={(event) => push({ page: 'digest', date: entryMonth(entry), origin: event.currentTarget })}
+      >
+        {Number(entry.date.slice(5, 7))}月大事记
+        <ChevronRight aria-hidden size={16} />
+      </button>
+    )
+  }
+
+  function excerpt({ entry, reason }: (typeof rows)[number], otherMonth = false) {
     const heading = entry.periods?.[p]?.title
     const summary = evidence.get(entry.id)
     const related = chains.filter((chain) => !chain.hidden && !chain.frozen && chain.ids.includes(entry.id))
+    const aiTitle =
+      !heading && summary?.state === 'fact' && summary.summary !== entry.text ? summary.summary : undefined
+    const date = browseDate(entry.date)
+    const caption = heading || (aiTitle && 'AI 整理 · ' + aiTitle)
     return (
-      <article className="excerpt browse-excerpt" key={entry.id}>
-        <div className="between">
-          <strong>{browseDate(entry.date)}</strong>
-          <small>{reason}</small>
-        </div>
-        {heading && <h3>{heading}</h3>}
-        {!heading && summary?.state === 'fact' && summary.summary && summary.summary !== entry.text && (
-          <h3>AI 整理 · {summary.summary}</h3>
+      <article className="browse-excerpt" key={entry.id}>
+        <button
+          className="digest-source"
+          aria-label={['查看原文', date, reason, caption, entry.text].filter(Boolean).join('，')}
+          onClick={(event) =>
+            push({ page: 'entry', id: entry.id, origin: event.currentTarget.closest('article')! })
+          }
+        >
+          <span className="digest-meta">
+            <time dateTime={entry.date}>{date.replace(/^\d{4}年/, '')}</time>
+            {reason !== '原文摘录' && (
+              <span className="digest-reason">
+                {reason === '重要记录' && <Star aria-hidden size={14} fill="currentColor" />}
+                {reason}
+              </span>
+            )}
+            <ChevronRight aria-hidden size={17} />
+          </span>
+          {caption && <strong>{caption}</strong>}
+          <span className="digest-quote">
+            {entry.icon && <Spot name={entry.icon} />}
+            {entry.text}
+          </span>
+        </button>
+        {(otherMonth || related.length > 0) && (
+          <div className="browse-links">
+            {otherMonth && monthLink(entry)}
+            {related.map((chain) => (
+              <button
+                key={chain.id}
+                className="link"
+                onClick={(event) => push({ page: 'chain', id: chain.id, origin: event.currentTarget })}
+              >
+                <Layers size={15} />
+                <span>{chain.name}</span>
+              </button>
+            ))}
+          </div>
         )}
-        <p>
-          {entry.icon && <Spot name={entry.icon} />}
-          {entry.text}
-        </p>
-        <div className="browse-links">
-          <button
-            className="link"
-            onClick={(event) =>
-              push({
-                page: 'entry',
-                id: entry.id,
-                origin: event.currentTarget.closest('article')!,
-              })
-            }
-          >
-            原文
-            <ChevronRight size={16} />
-          </button>
-          {annual && (
-            <button
-              className="link"
-              onClick={(event) =>
-                push({
-                  page: 'digest',
-                  date: entryMonth(entry),
-                  origin: event.currentTarget,
-                })
-              }
-            >
-              {monthName(entry.date)}大事记
-            </button>
-          )}
-          {related.map((chain) => (
-            <button
-              key={chain.id}
-              className="link"
-              onClick={(event) => push({ page: 'chain', id: chain.id, origin: event.currentTarget })}
-            >
-              <Layers size={15} />
-              {chain.name}
-            </button>
-          ))}
-        </div>
       </article>
     )
   }
@@ -772,7 +775,7 @@ function Digest({ period }: { period: string }) {
               {rows.map(({ entry, selected }) => {
                 const included = draft[entry.id]?.selected ?? selected
                 return (
-                  <article className="excerpt browse-excerpt" key={entry.id}>
+                  <article className="browse-excerpt digest-adjust" key={entry.id}>
                     <div className="between">
                       <strong>{browseDate(entry.date)}</strong>
                       <button
@@ -822,13 +825,17 @@ function Digest({ period }: { period: string }) {
                 </button>
               </div>
               {!groups.length && <Empty>{rows.length ? '本期暂无入选内容' : '本期暂无记录'}</Empty>}
-              {groups.map(([first, ...duplicates]) => (
+              {groups.map(([first, ...duplicates], index) => (
                 <section className="stack" key={first.entry.id}>
+                  {annual && (index === 0 || entryMonth(groups[index - 1][0].entry) !== entryMonth(first.entry)) &&
+                    monthLink(first.entry)}
                   {excerpt(first)}
                   {!!duplicates.length && (
                     <details className="browse-disclosure">
                       <summary>另有 {duplicates.length} 条相同描述</summary>
-                      {duplicates.map(excerpt)}
+                      {duplicates.map((row) =>
+                        excerpt(row, annual && entryMonth(row.entry) !== entryMonth(first.entry)),
+                      )}
                     </details>
                   )}
                 </section>

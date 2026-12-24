@@ -11,13 +11,29 @@ import android.content.Intent
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.Executors
 
 internal class Reminders(private val context: Context) {
-    data class Item(val id: String, val at: Long)
+    data class Item(val id: String, val at: Long, val localAt: Long? = null) {
+        fun inZone(zone: ZoneId): Item = localAt?.let {
+            val clock = LocalDateTime.ofInstant(Instant.ofEpochMilli(it), ZoneOffset.UTC)
+            copy(at = clock.atZone(zone).toInstant().toEpochMilli())
+        } ?: this
+    }
 
     data class Queue(val items: List<Item>, val waiting: List<Item>) {
+        fun inZone(zone: ZoneId): Queue =
+            Queue(items.map { it.inZone(zone) }, waiting.map { it.inZone(zone) })
+
+        // The old alarm can arrive before Android dispatches the time-zone broadcast.
+        fun due(now: Long, zone: ZoneId): List<Item> =
+            items.filter { it.at <= now && it.inZone(zone).at == it.at }
+
         fun refill(now: Long): Queue {
             val active = items.filter { it.at > now }
             val standby = waiting.filter { it.at > now }
@@ -43,7 +59,7 @@ internal class Reminders(private val context: Context) {
             } == true
 
     fun replace(items: List<Item>, waiting: List<Item> = emptyList()) {
-        val queue = Queue(items, waiting).refill(System.currentTimeMillis())
+        val queue = Queue(items, waiting).inZone(ZoneId.systemDefault()).refill(System.currentTimeMillis())
         remember(queue)
         schedule(queue.items)
         val times = queue.items.associate { it.id to it.at }
@@ -57,7 +73,7 @@ internal class Reminders(private val context: Context) {
 
     fun restore() {
         notifications.cancel(NOTIFICATION_ID)
-        refill(read(), System.currentTimeMillis())
+        refill(read(), System.currentTimeMillis(), ZoneId.systemDefault())
     }
 
     fun target(intent: Intent): String? {
@@ -70,18 +86,19 @@ internal class Reminders(private val context: Context) {
     fun deliver() {
         val queue = read()
         val now = System.currentTimeMillis()
-        val due = queue.items.filter { it.at <= now }
+        val zone = ZoneId.systemDefault()
+        val due = queue.due(now, zone)
         if (due.isNotEmpty()) {
             channel()
             if (enabled()) {
                 due.forEach(::post)
             }
         }
-        refill(queue, now)
+        refill(queue, now, zone)
     }
 
-    private fun refill(queue: Queue, now: Long) {
-        val next = queue.refill(now)
+    private fun refill(queue: Queue, now: Long, zone: ZoneId) {
+        val next = queue.inZone(zone).refill(now)
         if (next != queue) remember(next)
         schedule(next.items)
     }
@@ -131,7 +148,7 @@ internal class Reminders(private val context: Context) {
 
     private fun remember(queue: Queue) {
         fun encode(items: List<Item>) =
-            JSONArray(items.map { JSONObject().put("id", it.id).put("at", it.at) }).toString()
+            JSONArray(items.map { JSONObject().put("id", it.id).put("at", it.at).put("localAt", it.localAt) }).toString()
         check(preferences.edit()
             .putString(SCHEDULE, encode(queue.items))
             .putString(WAITING, encode(queue.waiting))
@@ -143,7 +160,7 @@ internal class Reminders(private val context: Context) {
             val encoded = JSONArray(preferences.getString(key, "[]"))
             return List(encoded.length()) { index ->
                 val item = encoded.getJSONObject(index)
-                Item(item.getString("id"), item.getLong("at"))
+                Item(item.getString("id"), item.getLong("at"), if (item.has("localAt")) item.getLong("localAt") else null)
             }
         }
         return Queue(decode(SCHEDULE), decode(WAITING))
@@ -152,6 +169,7 @@ internal class Reminders(private val context: Context) {
     companion object {
         val worker = Executors.newSingleThreadExecutor()
         const val ACTION_ALARM = "cn.daysji.android.REMINDER"
+        const val MAX_LOCAL_AT = 253_402_300_740_000L
         val idPattern = Regex("[a-zA-Z0-9_-]{1,80}")
         private const val ACTION_OPEN = "cn.daysji.android.OPEN_REMINDER"
         private const val TAP_KEY = "tapKey"

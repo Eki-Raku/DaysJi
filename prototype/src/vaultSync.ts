@@ -1,5 +1,5 @@
-import type { Data } from './types'
-import { bookRows, mergeImport, rowsBook, type Decisions, type Review } from './syncReview'
+import type { Data, Entry } from './types'
+import { bookRows, importReview, mergeImport, rowsBook, type Decisions, type Review } from './syncReview'
 import { canonical, fingerprint, type Change, type Row } from './replica'
 
 export type SealedBook = { data: Data; omitted: string[] }
@@ -8,7 +8,37 @@ export type Secret = {
   deviceId?: string
   version: number
   previous?: SealedBook
-  conflict?: { book: SealedBook; version: number }
+  conflict?: { book: SealedBook; version: number; withheld?: Entry[] }
+}
+
+// The unresolved edit exists only inside the encrypted review. Normal screens use the visible book.
+export function localForReview(book: SealedBook, conflict?: Secret['conflict']): SealedBook {
+  const held = conflict?.withheld
+  if (!held?.length) return book
+  const existing = new Set(book.data.entries.map((e) => e.id))
+  return { ...book, data: { ...book.data, entries: [...book.data.entries, ...held.filter((e) => !existing.has(e.id))] } }
+}
+
+export function quarantineDeletions(previous: SealedBook | undefined, local: SealedBook, incoming: SealedBook) {
+  const live = new Set(incoming.data.entries.map((e) => e.id))
+  const removed = new Set(previous?.data.entries.filter((e) => !live.has(e.id)).map((e) => e.id))
+  const withheld = local.data.entries.filter((e) => removed.has(e.id))
+  if (!withheld.length) return { visible: local, withheld: undefined }
+  const data = local.data
+  const visible = {
+    data: {
+      ...data,
+      entries: data.entries.filter((e) => !removed.has(e.id)).map((e) =>
+        e.source && removed.has(e.source) ? { ...e, source: undefined } : e),
+      chains: data.chains.map((c) => ({ ...c, ids: c.ids.filter((id) => !removed.has(id)) })),
+      plans: data.plans.map((p) => ({
+        ...p, source: p.source && removed.has(p.source) ? undefined : p.source,
+        completed: p.completed?.filter((id) => !removed.has(id)),
+      })),
+    },
+    omitted: local.omitted.filter((key) => !removed.has(key.replace(/^\d{4}(-\d{2})?-/, ''))),
+  }
+  return { visible, withheld }
 }
 const encoder = new TextEncoder()
 function encode(bytes: Uint8Array) {
@@ -72,18 +102,34 @@ export function authorizedSecret(secret: Secret | undefined, deviceId: string, a
   return secret?.deviceId === deviceId && authorized === true ? secret : undefined
 }
 
+export async function previewAuthorizedImport(secret: Secret, local: SealedBook, guest: SealedBook, vault: Row, userId: string) {
+  if (vault.deleted || vault.version < secret.version) throw Error('私密同步版本异常，已保留本机资料')
+  const incoming = await openSealed<SealedBook>(vault, secret.key, userId)
+  const guestRows = bookRows(guest.data)
+  const localRows = bookRows(local.data)
+  const first = importReview(guestRows, localRows).filter((item) => !item.similar)
+  const review = (decisions: Decisions) => reviewSecret(secret.previous, {
+    data: rowsBook(mergeImport(guestRows, localRows, first, decisions)),
+    omitted: [...new Set([...local.omitted, ...guest.omitted])],
+  }, incoming)
+  return { key: secret.key, vault, incoming, first, review, hasGuest: true }
+}
+
 // Unchanged items follow the changed side, while each concurrent edit is reviewed separately.
 export function reviewSecret(previous: SealedBook | undefined, local: SealedBook, remote: SealedBook) {
   const key = (r: Row) => r.kind + '/' + r.id
   const index = (b?: SealedBook) => new Map((b ? bookRows(b.data) : []).map((r) => [key(r), r]))
   const before = index(previous), left = index(local), right = index(remote)
   const rows: Row[] = []
-  const reviews: Review[] = []
+  const reviews: (Review & { deletion?: boolean })[] = []
   for (const id of new Set([...left.keys(), ...right.keys()])) {
     const old = canonical(before.get(id)?.value)
     const a = left.get(id), b = right.get(id)
     const av = canonical(a?.value), bv = canonical(b?.value)
-    if (av !== bv && av !== old && bv !== old) reviews.push({ key: id, local: a, remote: b })
+    if (av !== bv && av !== old && bv !== old) {
+      const deletion = before.get(id)?.kind === 'entry' && (!a || !b)
+      reviews.push({ key: id, local: a, remote: b, ...(deletion ? { deletion: true } : {}) })
+    }
     else {
       const item = av === old ? b : a
       if (item) rows.push(item)
@@ -94,14 +140,23 @@ export function reviewSecret(previous: SealedBook | undefined, local: SealedBook
   const omitted = [...new Set([...local.omitted, ...remote.omitted])].filter(
     (k) => !previous?.omitted.includes(k) || (local.omitted.includes(k) && remote.omitted.includes(k)),
   )
-  return { rows, reviews, omitted }
+  const deletedEntries = new Set(previous?.data.entries.filter(({ id }) =>
+    !left.has('entry/' + id) || !right.has('entry/' + id)).map(({ id }) => id))
+  return { rows, reviews, omitted, deletedEntries }
 }
 
 export function resolveSecret(review: ReturnType<typeof reviewSecret>, decisions: Decisions): SealedBook {
   if (review.reviews.some((item) => !decisions[item.key])) throw Error('请逐项确认不同版本')
-  const combine = review.reviews.filter((item) => ['both', 'merge'].includes(decisions[item.key]))
+  const regular = review.reviews.filter((item) => !item.deletion)
+  const combine = regular.filter((item) => ['both', 'merge'].includes(decisions[item.key]))
   const picked = review.reviews.flatMap((item) => {
     const choice = decisions[item.key]
+    if (item.deletion) {
+      if (choice !== 'both') return []
+      const edit = (item.local ?? item.remote)!
+      const id = crypto.randomUUID()
+      return [{ ...edit, id, value: { ...edit.value as Entry, id, source: undefined } }]
+    }
     if (choice === 'both' || choice === 'merge') return []
     const row = choice === 'remote' ? item.remote : item.local
     return row ? [row] : []
@@ -112,7 +167,18 @@ export function resolveSecret(review: ReturnType<typeof reviewSecret>, decisions
     combine,
     decisions,
   )
-  return { data: rowsBook(rows), omitted: review.omitted }
+  const data = rowsBook(rows)
+  const deleted = review.deletedEntries
+  if (!deleted.size) return { data, omitted: review.omitted }
+  data.entries = data.entries.map((entry) => entry.source && deleted.has(entry.source)
+    ? { ...entry, source: undefined } : entry)
+  data.plans = data.plans.map((plan) => ({
+    ...plan,
+    source: plan.source && deleted.has(plan.source) ? undefined : plan.source,
+    completed: plan.completed?.filter((id) => !deleted.has(id)),
+  }))
+  data.chains = data.chains.map((chain) => ({ ...chain, ids: chain.ids.filter((id) => !deleted.has(id)) }))
+  return { data, omitted: review.omitted.filter((value) => !deleted.has(value.replace(/^\d{4}(-\d{2})?-/, ''))) }
 }
 
 export function mergeSecret(previous: SealedBook | undefined, local: SealedBook, remote: SealedBook) {

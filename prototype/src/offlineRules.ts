@@ -56,9 +56,14 @@ export function planTime(plan: Plan, delivery: string, timeZone?: string): numbe
     const time = new Date(`${day}T${clock}${seconds}${zone}`)
     return zone ? +time : localTime(day, clock, timeZone) + (seconds ? Number(seconds.slice(1)) * 1000 : 0)
   }
+  const clock = planReminderClock(plan, delivery)
+  return clock ? localTime(clock.day, clock.time, timeZone) : NaN
+}
+
+export function planReminderClock(plan: Plan, delivery: string) {
   const advance = plan.advance ?? 0
-  if (!Number.isInteger(advance) || advance < 0 || advance > 365) return NaN
-  return localTime(add(plan.due, -advance), plan.clock || delivery, timeZone)
+  if (!Number.isInteger(advance) || advance < 0 || advance > 365) return
+  return { day: add(plan.due, -advance), time: plan.clock || delivery }
 }
 
 export function reviewTime(day: string, pref: ReminderPrefs): number {
@@ -310,6 +315,22 @@ function entryGroups(entry: Entry): string[] {
 }
 
 const offlineChainPrefix = 'offline:'
+
+// Generated names, IDs and cover targets may all contain a place or a person's name.
+// Keep explicit empty chains and manual exclusions, but never an orphaned automatic topic.
+export function pruneEmptyTopics(data: Data): Data {
+  const scope = new Map(data.entries.map((e) => [e.id, !!e.private]))
+  const removed = new Set(data.chains.filter((c) =>
+    c.id.startsWith(offlineChainPrefix) && !c.manual && !c.frozen &&
+    !c.ids.some((id) => scope.get(id) === !!c.private),
+  ).map((c) => c.id))
+  if (!removed.size) return data
+  return {
+    ...data,
+    chains: data.chains.filter((c) => !removed.has(c.id)),
+    reviewCovers: data.reviewCovers?.filter((c) => c.kind !== 'chain' || !removed.has(c.target)),
+  }
+}
 
 // 在新记录插入后调用。新链只选一个既有节点，后续只追加本次新节点。
 export function organize(data: Data, entry: Entry): Data {

@@ -29,13 +29,76 @@
 }
 
 .browse-excerpt {
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+
+.stack > .digest-month-link {
+  align-self: flex-start;
+  margin-block: -10px;
+}
+
+.digest-source,
+.digest-adjust {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 15px 16px;
-  border-bottom: 0;
-  border-radius: 18px;
-  background: var(--canvas);
+  align-items: stretch;
+  gap: 8px;
+  padding: 16px;
+  text-align: start;
+}
+
+.digest-source {
+  border-radius: inherit;
+  width: 100%;
+}
+
+.digest-meta,
+.digest-reason {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sub);
+  font-size: 0.875rem;
+}
+
+.digest-meta {
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+
+.digest-meta time,
+.digest-adjust strong {
+  color: var(--gold);
+  font-weight: 650;
+  font-size: 0.9375rem;
+}
+
+.digest-reason svg {
+  color: var(--gold);
+}
+
+.digest-meta > svg {
+  margin-inline-start: auto;
+}
+
+.digest-quote {
+  font-size: 1rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.digest-quote .spot {
+  width: 1.5em;
+  height: 1.5em;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+}
+
+.digest-adjust .between {
+  flex-wrap: wrap;
 }
 
 .browse-disclosure .browse-excerpt {
@@ -97,12 +160,20 @@
 .browse-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 0 16px;
+  margin-inline: 16px;
+  border-top: 1px solid var(--line);
 }
 
 .browse-links .link {
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
   text-align: start;
+}
+
+.browse-links svg {
+  flex: none;
 }
 
 .browse-undated {

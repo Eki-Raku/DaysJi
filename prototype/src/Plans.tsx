@@ -30,6 +30,19 @@ import type { Plan, Unit } from './types'
 import './plan.css'
 import './browse.css'
 
+function PlanDate({ value, max, onChange }: {
+  value: string
+  max?: string
+  onChange: (value: string) => void
+}) {
+  return (
+    <span className="time-field">
+      <span aria-hidden="true">{value || '选择日期'}</span>
+      <input type="date" max={max} value={value} onChange={(event) => onChange(event.target.value)} />
+    </span>
+  )
+}
+
 export function Plans() {
   const { plans, push } = useApp()
   const [group, setGroup] = useState('全部')
@@ -118,6 +131,8 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
   const [object, setObject] = useState(p?.object || src?.object || '')
   const [action, setAction] = useState(p?.action || src?.action || '')
   const [touched, setTouched] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const submitLock = useRef(false)
 
   const keepFixedRule = !!p && p.mode === '固定' && mode === '固定' && scope === 'current'
   const recur = mode !== '一次'
@@ -166,8 +181,18 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
 
   async function submit() {
     setTouched(true)
-    if (!check.ok) return
-    const saved = await savePlan(p ? previewPlan : { ...previewPlan, id: uid() })
+    if (!check.ok || submitLock.current) return
+    submitLock.current = true
+    setSaving(true)
+    let saved = false
+    try {
+      saved = await savePlan(p ? previewPlan : { ...previewPlan, id: uid() })
+    } finally {
+      if (!saved) {
+        submitLock.current = false
+        setSaving(false)
+      }
+    }
     if (!saved) return
     pop()
     if (isNative && !vault && pref.due && !enabled) void schedule(true)
@@ -227,11 +252,10 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
             <p className="hint">{mode === '固定' ? '按原日期重复' : '按每次完成日顺延'}</p>
             <label>
               {mode === '固定' ? '开始日期' : '上次完成日'}
-              <input
-                type="date"
+              <PlanDate
                 value={anchor}
-                onChange={(e) => {
-                  setAnchor(e.target.value)
+                onChange={(day) => {
+                  setAnchor(day)
                   change('')
                 }}
               />
@@ -279,7 +303,7 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
         )}
         <label>
           {keepFixedRule ? '本期到期日' : recur ? '下次到期日' : '到期日'}
-          <input type="date" value={due} onChange={(e) => change(e.target.value)} />
+          <PlanDate value={due} onChange={change} />
           {(touched || due) && check.errors.due && (
             <small className="plan-field-error" role="alert">
               {check.errors.due}
@@ -350,7 +374,7 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
             )}
           </p>
         )}
-        <button className="primary full" disabled={!check.ok} onClick={submit}>
+        <button className="primary full" disabled={saving || !check.ok} onClick={submit}>
           {p ? (keepFixedRule ? '保存本期' : '保存更改') : '启用计划'}
         </button>
       </div>
@@ -398,12 +422,11 @@ function Complete({ plan: p }: { plan: Plan }) {
         <h2>{p.title}</h2>
         <label>
           完成日期
-          <input
-            type="date"
+          <PlanDate
             max={today}
             value={actual}
-            onChange={(e) => {
-              set(e.target.value)
+            onChange={(day) => {
+              set(day)
               select('')
             }}
           />
@@ -554,7 +577,7 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
   )
 }
 export function PlanLayers({ layer: l }: { layer: Layer }) {
-  const { plans, pop, update, notify, pref } = useApp()
+  const { plans, pop, update, notify, pref, journal } = useApp()
   const p = plans.find((p) => p.id === l.id)
   if (l.page === 'rule') return <Rule plan={p} l={l} />
   if (!p) return <Sheet title="计划">该计划已更新</Sheet>
@@ -564,7 +587,13 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
     const now = new Date()
     const timeZone = pref.timeZone
     const current = p.snooze && snoozeLabel(p.snooze, timeZone)
-    const saveSnooze = async (snooze?: string) => {
+    const saveSnooze = async (choice?: string) => {
+      let snooze = choice
+      if (choice && !journal.session && !choice.endsWith('Z')) {
+        const at = planTime({ ...p, snooze: choice }, pref.delivery, timeZone)
+        if (!Number.isFinite(at)) return notify('提醒时间无效')
+        snooze = new Date(at).toISOString()
+      }
       const saved = await update((data) => {
         if (p.done || !data.plans.includes(p)) throw Error('内容已更新')
         return { ...data, plans: data.plans.map((plan) => plan === p ? { ...p, snooze } : plan) }

@@ -209,18 +209,24 @@ class AI:
     def consent(self, conn, session: Session, enabled: bool):
         if enabled and not self.model:
             raise APIError(503, "云端 AI 服务尚未配置")
-        if not enabled or not self.authorized(session):
+        policy = self.policy if enabled else None
+        changed = enabled != session.ai or policy != session.ai_policy
+        if changed:
             conn.execute("DELETE FROM jobs WHERE account = ? AND status = 'pending'", (session.account,))
+        epoch = session.ai_epoch + int(changed)
         conn.execute(
-            "UPDATE accounts SET ai = ?, ai_policy = ? WHERE id = ?",
-            (enabled, self.policy if enabled else None, session.account),
+            "UPDATE accounts SET ai = ?, ai_policy = ?, ai_epoch = ? WHERE id = ?",
+            (enabled, policy, epoch, session.account),
         )
+        return epoch
 
-    def enqueue(self, conn, session: Session, item: str, version: int, now: float):
+    def enqueue(self, conn, session: Session, item: str, version: int, epoch: int | None, now: float):
         if not self.model:
             raise APIError(503, "云端 AI 服务尚未配置")
         if not self.authorized(session):
             raise APIError(403, "请先开启云端 AI 授权")
+        if epoch != session.ai_epoch:
+            raise APIError(409, "云端 AI 授权已变更，请同步后重新选择记录")
         row = conn.execute(
             "SELECT 1 FROM items WHERE account = ? AND kind = 'entry' AND id = ? AND version = ? AND deleted = 0",
             (session.account, item, version),

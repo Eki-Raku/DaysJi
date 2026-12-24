@@ -2,6 +2,8 @@
 
 FastAPI 与 SQLite 提供 F09–F12 的账号、设备、普通同步、私密密文同步和云端 AI API。SQLite 开发库与任务处理适用于单实例、单 worker。默认没有账号、邮件投递或 AI 服务配置。
 
+[服务端架构设计](../docs/大世记服务端架构设计.md)列出了账号、数据边界、域名及上线检查。
+
 ## 启动与验证
 
 从仓库根目录使用已安装依赖的 Python 3.12，或先在 `server/.venv` 安装 `server/requirements.txt`。
@@ -33,11 +35,26 @@ server/.venv/bin/python -m unittest discover -s server/tests -v
 | `DAYSJI_GOOGLE_WEB_CLIENT_ID` | Android 原生登录要求的服务端客户端 ID，作为凭证的目标受众 |
 | `DAYSJI_GOOGLE_ANDROID_CLIENT_ID` | 已登记包名和调试证书对应的 Android 客户端 ID，验证签发给哪个客户端 |
 | `DAYSJI_GOOGLE_IOS_CLIENT_ID` | iOS 客户端 ID，须与 `ios/project.yml` 的前缀和回调配置对应 |
+| `DAYSJI_RESEND_API_KEY` | 仅服务端注入，限定 `daysji.rakux.online` 发信权限。与下面的通用 SMTP 配置互斥 |
 | `DAYSJI_SMTP_HOST`、`DAYSJI_SMTP_FROM` | SMTP 主机与发件邮箱，缺项时邮箱登录不可用，Google 登录独立配置 |
 | `DAYSJI_SMTP_TLS`、`DAYSJI_SMTP_PORT` | `starttls` 默认 587，`ssl` 默认 465，校验服务器证书 |
 | `DAYSJI_SMTP_USER`、`DAYSJI_SMTP_PASSWORD` | 邮件服务要求认证时成对设置 |
 | `DAYSJI_AI_BASE_URL`、`DAYSJI_AI_API_KEY`、`DAYSJI_AI_MODEL` | OpenAI-compatible 服务的 HTTPS 基地址、访问凭证、模型名。服务在基地址后追加 `/chat/completions` |
 | `DAYSJI_AI_PROVIDER`、`DAYSJI_AI_RETENTION` | 客户端展示的真实提供方和留存、删除说明。AI 配置缺项时 `me.configured` 为 `false` |
+
+### Resend 验证码邮件
+
+确认专用发信域名在 Resend 验证通过。将 [Resend 配置示例](resend.env.example) 中的变量通过密钥管理工具注入服务进程。不要把值写入项目文件、客户端或日志。使用 [SMTP 隐式 TLS](https://resend.com/docs/send-with-smtp) 连接 `smtp.resend.com:465`，用户名为 `resend`，发件人为 `大世记 <no-reply@daysji.rakux.online>`。启用前清除 `DAYSJI_SMTP_*`。两种配置同时出现时启动报错。
+
+在已配置本机钥匙串的 Mac 上，可在启动服务的同一个终端执行以下命令。关闭命令跟踪，读取失败时不启动。部署环境使用独立受限密钥。
+
+```sh
+set +x
+DAYSJI_RESEND_API_KEY="$(security find-generic-password -s cn.daysji.resend -a no-reply@daysji.rakux.online -w)" &&
+  test -n "$DAYSJI_RESEND_API_KEY" &&
+  DAYSJI_RESEND_API_KEY="$DAYSJI_RESEND_API_KEY" server/.venv/bin/python -m uvicorn server.app:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --no-proxy-headers
+unset DAYSJI_RESEND_API_KEY
+```
 
 验证码 10 分钟有效，验证成功后仅可使用一次，每码最多尝试 5 次。发码按邮箱设 60 秒间隔和每小时 5 次上限，同时按来源地址限制发码与验证。进程重启后需要重新取码。邮箱账号首次登录即注册。每次登录建立一个有效期 30 天的设备会话，撤销设备或退出立即使相应令牌失效。注销邮箱账号需以当前会话重新取码，成功后在一个事务中删除账号、设备、会话、同步项目、操作记录和 AI 结果。
 

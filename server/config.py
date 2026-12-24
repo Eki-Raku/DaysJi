@@ -77,7 +77,27 @@ class Settings:
     def from_env(cls):
         get = os.environ.get
         smtp = None
-        if get("DAYSJI_SMTP_HOST") and get("DAYSJI_SMTP_FROM"):
+        resend_api_key = get("DAYSJI_RESEND_API_KEY", "").strip()
+        if resend_api_key:
+            generic_smtp_vars = (
+                "DAYSJI_SMTP_HOST",
+                "DAYSJI_SMTP_PORT",
+                "DAYSJI_SMTP_FROM",
+                "DAYSJI_SMTP_USER",
+                "DAYSJI_SMTP_PASSWORD",
+                "DAYSJI_SMTP_TLS",
+            )
+            if any(get(name) for name in generic_smtp_vars):
+                raise ValueError("DAYSJI_RESEND_API_KEY 与 DAYSJI_SMTP_* 不能同时配置")
+            smtp = SMTP(
+                host="smtp.resend.com",
+                port=465,
+                sender="大世记 <no-reply@daysji.rakux.online>",
+                username="resend",
+                password=resend_api_key,
+                tls="ssl",
+            )
+        elif get("DAYSJI_SMTP_HOST") and get("DAYSJI_SMTP_FROM"):
             tls = get("DAYSJI_SMTP_TLS", "starttls")
             smtp = SMTP(
                 get("DAYSJI_SMTP_HOST"),

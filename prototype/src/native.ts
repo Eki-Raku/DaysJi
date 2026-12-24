@@ -3,6 +3,8 @@ export type Photo = {
   lines: string[]
   boxes?: { x: number; y: number; width: number; height: number }[]
 }
+export type NativeReminder = { id: string; at: number; localAt?: number }
+
 type Calls = {
   appInfo: [undefined, { version: string; build: string; platform: 'android' | 'ios' }]
   openProject: [{ page: 'issues' | 'repository' | 'releases' }, null]
@@ -23,7 +25,7 @@ type Calls = {
   lock: [undefined, null]
   unlock: [undefined, { vault: string | null }]
   scan: [{ source: 'camera' | 'photos'; imageOnly?: boolean }, Photo | null]
-  notifications: [{ request: boolean; items: { id: string; at: number }[]; waiting?: { id: string; at: number }[] }, { enabled: boolean }]
+  notifications: [{ request: boolean; items: NativeReminder[]; waiting?: NativeReminder[] }, { enabled: boolean }]
   inference: [
     { base: string; key: string; model?: string; text?: string; photo?: import('./photoAi').PhotoRequest },
     { models?: string[]; output?: string },

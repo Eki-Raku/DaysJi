@@ -319,7 +319,7 @@ export function Today() {
           {(isEmpty ? recent : records).map((item) => (
             <RecordRow
               entry={item}
-              stamp={isEmpty || (item.source === '纸页识别' && !item.time) ? item.date : item.time}
+              stamp={isEmpty || !item.time ? item.date : item.time}
               data-saved={item.id === toast?.entry || undefined}
               data-entry={item.id}
               key={item.id}

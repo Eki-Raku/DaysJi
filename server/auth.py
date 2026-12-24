@@ -33,6 +33,7 @@ class Session:
     created: float
     ai: bool
     ai_policy: str | None
+    ai_epoch: int = 0
 
 
 def normalize_email(email: str) -> str:
@@ -58,7 +59,7 @@ def token_digest(authorization: str | None) -> str:
 
 def active_session(conn, token: str, now: float) -> Session | None:
     row = conn.execute(
-        """SELECT s.token, d.account, a.email, d.id AS device, s.created, a.ai, a.ai_policy
+        """SELECT s.token, d.account, a.email, d.id AS device, s.created, a.ai, a.ai_policy, a.ai_epoch
            FROM sessions s JOIN devices d ON s.device = d.id JOIN accounts a ON d.account = a.id
            WHERE s.token = ? AND s.expires > ?""",
         (token, now),
@@ -73,6 +74,7 @@ def active_session(conn, token: str, now: float) -> Session | None:
         row["created"],
         bool(row["ai"]),
         row["ai_policy"],
+        row["ai_epoch"],
     )
 
 

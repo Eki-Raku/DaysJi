@@ -422,6 +422,30 @@ export function parseImportDraft(
   }
 }
 
+/** Run only inside an authenticated snapshot. Never expose vault IDs beyond matching rows. */
+export function reconcileImport(raw: string | undefined, entries: readonly { id: string; private?: boolean }[]) {
+  if (!raw) return raw
+  const parsed = parseImportDraft(raw)
+  if (!parsed.ok) return raw
+  const byId = new Map(entries.map((e) => [e.id, e]))
+  const { draft } = parsed
+  const saved = new Set(draft.savedEntryIds)
+  let changed = false
+  for (const item of draft.items) {
+    const match = byId.get(item.id)
+    if (!match) continue
+    if (item.status !== 'saved' || !saved.has(item.id) || (match.private && item.visibility !== 'private')) {
+      changed = true
+      item.status = 'saved'
+      if (match.private) item.visibility = 'private'
+      saved.add(item.id)
+    }
+  }
+  if (!changed) return raw
+  if (!draft.items.some((item) => item.status === 'pending')) return undefined
+  return JSON.stringify({ ...draft, savedEntryIds: [...saved] })
+}
+
 export function isUnsupportedScanImageError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '')
   return /不支持|未实现|unknown|unsupported|not implemented|invalid op|scanImage/i.test(msg)
