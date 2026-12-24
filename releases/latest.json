@@ -3,7 +3,7 @@
   "draft": false,
   "prerelease": false,
   "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.5",
-  "body": "## 这次更新\n\n- 打开大世记或从后台返回时，Android 和 iOS 会优先读取发布清单，减少频繁检查更新遇到的请求限制。清单无法读取或校验失败时，会自动改查 GitHub Releases。\n- 新版本刚发布时，可以到「设置 → 关于大世记」点「检查更新」，直接查询 GitHub。遇到请求限制时，应用会改读清单。\n- 正式发布后由 GitHub Actions 自动核验安装包并更新清单。Android 安装前仍会检查文件大小、SHA-256、包名、版本和签名。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
+  "body": "## 这次更新\n\n- 优化版本检查，减少请求受限。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
   "assets": [
     {
       "name": "DaysJi-0.1.5-Android.apk",
