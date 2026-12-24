@@ -11,6 +11,7 @@ import {
 import { ArrowDownToLine, Check, X } from 'lucide-react'
 import { isIOS, isNative, native } from './native'
 import { useNotice } from './useNotice'
+import { releaseSummary } from './releaseNotes'
 import './updates.css'
 
 type Release = Awaited<ReturnType<typeof native<'updateCheck'>>> & { version: string }
@@ -261,13 +262,6 @@ function ReleaseDialog({
 }) {
   const { busy, act } = transfer
   const dialog = useRef<HTMLDialogElement>(null)
-  // Only the changelog belongs in the modal. Older releases may use plain text.
-  const notes = release.notes?.replace(/\r\n/g, '\n').trim() || ''
-  const changes =
-    notes
-      .split(/^## 这次更新[ \t]*$/m)[1]
-      ?.split(/^## /m)[0]
-      ?.trim() || notes
   const [hint, showHint] = useState(0)
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -314,7 +308,7 @@ function ReleaseDialog({
         </button>
       </div>
       <div className="update-copy" tabIndex={0}>
-        {changes.replace(/^#{1,6} +/gm, '').replace(/^[-*] +/gm, '• ') || '此版本未提供更新说明。'}
+        {releaseSummary(release.notes)}
       </div>
       {message && (
         <div className="update-hint" role="status">

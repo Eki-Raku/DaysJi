@@ -67,6 +67,20 @@ export function milestone(entry: Entry): string {
   return ''
 }
 
+// A month-only date sorts after the known days of the same month.
+const newestFirst = (a: Entry, b: Entry) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time)
+
+// Rank each partition independently. Unlocking can add highlights but must
+// never displace an ordinary highlight or change a notification target.
+export function visibleDigestRows(
+  entries: Entry[], period: string, date: string, omitted: string[], unlocked: boolean,
+) {
+  const ordinary = digestRows(entries, period, date, omitted, false)
+  if (!unlocked) return ordinary
+  return ordinary.concat(digestRows(entries, period, date, omitted, true))
+    .sort((a, b) => newestFirst(a.entry, b.entry))
+}
+
 export function digestRows(
   entries: Entry[],
   period: string,
@@ -79,7 +93,7 @@ export function digestRows(
       (entry) =>
         reviewable(entry, date, vault) && (entry.date === period || entry.date.startsWith(period + '-')),
     )
-    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
+    .sort(newestFirst)
   const seen = new Set<string>()
   return records.map((entry, index) => {
     const phase = milestone(entry)

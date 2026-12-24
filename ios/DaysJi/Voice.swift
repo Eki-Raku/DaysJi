@@ -39,17 +39,19 @@ final class Voice {
     private let canRecord: () -> Bool
     private let onLevel: (String, Double) -> Void
     private let onPartial: (String, String) -> Void
+    private let onInterrupted: (String) -> Void
     private var active: Attempt?
     private var permissionRequest: Attempt?
     private let audio = AVAudioSession.sharedInstance()
 
     init(
         canRecord: @escaping () -> Bool, onLevel: @escaping (String, Double) -> Void,
-        onPartial: @escaping (String, String) -> Void
+        onPartial: @escaping (String, String) -> Void, onInterrupted: @escaping (String) -> Void
     ) {
         self.canRecord = canRecord
         self.onLevel = onLevel
         self.onPartial = onPartial
+        self.onInterrupted = onInterrupted
     }
 
     func start(_ session: String, reply: @escaping Reply) {
@@ -316,14 +318,14 @@ final class Voice {
                       raw == AVAudioSession.InterruptionType.began.rawValue else { return }
                 MainActor.assumeIsolated {
                     guard let self, let attempt, self.active === attempt else { return }
-                    self.discard(attempt, "麦克风被系统中断，请重新按住说话")
+                    self.interrupt(attempt, "麦克风被系统中断，请重新按住说话")
                 }
             },
             center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: audio, queue: .main) {
                 [weak self, weak attempt] _ in
                 MainActor.assumeIsolated {
                     guard let self, let attempt, self.active === attempt else { return }
-                    self.discard(attempt, "系统音频已重置，请重新按住说话")
+                    self.interrupt(attempt, "系统音频已重置，请重新按住说话")
                 }
             }
         ]
@@ -349,6 +351,12 @@ final class Voice {
         guard attempt.partial != text else { return }
         attempt.partial = text
         onPartial(attempt.session, text)
+    }
+
+    private func interrupt(_ attempt: Attempt, _ message: String) {
+        let holding = attempt.start == nil && attempt.stop == nil
+        discard(attempt, message)
+        if holding { onInterrupted(attempt.session) }
     }
 
     private func discard(_ attempt: Attempt, _ message: String) {

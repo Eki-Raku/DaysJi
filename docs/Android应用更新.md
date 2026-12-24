@@ -19,6 +19,12 @@
 - 上传唯一可直接安装的通用 APK，文件名为 `DaysJi-MAJOR.MINOR.PATCH-Android.apk`，例如 `DaysJi-0.1.2-Android.apk`。GitHub 资产必须为 `uploaded`，大小在 1 字节到 256 MiB 之间，`digest` 必须为 `sha256:` 加 64 位小写十六进制字符。上传后在 Release API 核对文件名、`size` 和 `digest`。 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)
 - APK 的包名固定为 `cn.daysji.android`。每次公开发布使用同一组现行生产签名证书。Debug 签名、不同商店的签名及签名轮换需要独立迁移方案。`versionCode` 用独立的正整数序列，每一版严格大于之前所有同渠道的值，禁止重复使用或回退。 [Android 应用版本](https://developer.android.com/studio/publish/versioning) [Android 签名信息](https://developer.android.com/reference/android/content/pm/SigningInfo)
 
+### 发布简介
+
+每版只写一到两条，保留用户能感受到的变化。每条一句，以句号结尾，含标点不超过 24 字。可写「优化语音转文字功能。」「引入端侧语音识别模型。」技术实现放到开发文档。
+
+发版前更新 [本版说明](../releases/notes.md) 的「这次更新」段。应用内的「更新记录」在构建时读取它，GitHub Release 创建时使用 `--notes-file releases/notes.md`。安装与许可说明放在独立段落。手动编辑 GitHub 简介后，如属当前 Latest，补跑一次清单同步。已经安装的应用内置更新记录会在下一次安装时替换。
+
 ### 发布后同步清单
 
 1. 在 GitHub 发布带有正式 APK 的 Release 并设为 Latest。发布标签和 `main` 均应包含[同步工作流](../.github/workflows/sync-release-manifest.yml)。工作流监听 [release.published](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)，跳过草稿和预发布。

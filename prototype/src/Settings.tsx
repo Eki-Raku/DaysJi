@@ -191,7 +191,8 @@ export function Settings({ layer: l }: { layer: Layer }) {
             <Row
               icon={<Settings2 />}
               onClick={() => push({ page: 'providers' })}
-              detail={journal.meta?.cloud || journal.providers?.allowed ? '已开启' : '未开启'}
+              detail={journal.meta?.cloud || journal.providers?.allowed ? '已开启'
+                : journal.providers?.items.length ? '已配置，未开启' : '未开启'}
             >
               AI 服务
             </Row>

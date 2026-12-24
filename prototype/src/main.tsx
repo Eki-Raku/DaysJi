@@ -11,11 +11,11 @@ import {
   PenLine,
   ScanLine,
   Settings as SettingsIcon,
-  LockKeyhole,
+  LockKeyholeOpen,
 } from 'lucide-react'
 import { useState, useRef, useEffect, type CSSProperties } from 'react'
 import { isDetail, useNavigationMotion } from './motion'
-import { Store, tabs, useStore, useApp, type Layer } from './store'
+import { Store, forLayer, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
 import { review } from './reminderTargets'
 import { factView } from './factView'
@@ -33,6 +33,7 @@ import './extras.css'
 import './motion.css'
 import './brand.css'
 import './capture.css'
+import './private-theme.css'
 
 const icons = [House, ChartNoAxesColumn, Layers, Bell]
 function Overlay({ layer: l }: { layer: Layer }) {
@@ -117,7 +118,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   useEffect(() => {
     const color = getComputedStyle(document.querySelector('.app')!).getPropertyValue('--paper').trim()
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', color)
-  }, [dark])
+  }, [dark, vault])
   const { leaving, setLeaving } = store
   const root = useNavigationMotion(tab, layers, vault, leaving, setLeaving)
   const add = useRef<HTMLButtonElement>(null)
@@ -196,7 +197,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   })
   return (
     <Store.Provider value={store}>
-      <div ref={root} className={'app' + (store.journal.dark ? ' dark' : '')}>
+      <div ref={root} data-vault={vault || undefined} className={'app' + (store.journal.dark ? ' dark' : '')}>
         <Updates idle={!vault && !menuOpen && !layers.length && !leaving}
           about={layers.at(-1)?.page === 'about' && !layers.at(-1)?.id}>
         <header className="top" inert={!!layers.length || menuOpen}>
@@ -206,19 +207,14 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
               <Search />
             </button>
             <button
-              className="icon"
+              className={vault ? 'icon vault-lock' : 'icon'}
               aria-label={vault ? '锁定私密区' : '设置'}
               onClick={() => (vault ? zone(false) : push({ page: 'profile' }))}
             >
-              {vault ? <LockKeyhole /> : <SettingsIcon />}
+              {vault ? <><LockKeyholeOpen aria-hidden size={18} /><span>私密态</span></> : <SettingsIcon />}
             </button>
           </div>
         </header>
-        {vault && (
-          <button className="vault-line" inert={!!layers.length} onClick={() => zone(false)}>
-            {isNative ? '私密区 · 已解锁　锁定' : '私密区 · 仅演示，刷新清空　锁定'}
-          </button>
-        )}
         {tabs.map((name, i) => (
           <main
             data-tab={name}
@@ -291,7 +287,9 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
               aria-hidden={!active || undefined}
             >
               <SheetDepth.Provider value={i}>
-                <Overlay layer={l} />
+                <Store.Provider value={forLayer(store, l)}>
+                  <Overlay layer={l} />
+                </Store.Provider>
               </SheetDepth.Provider>
             </div>
           )

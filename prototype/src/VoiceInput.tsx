@@ -224,6 +224,10 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       event.preventDefault()
       event.stopPropagation()
     }
+    const interrupted = ({ detail }: WindowEventMap['daysji-voice-interrupted']) => {
+      const t = take.current
+      if (t && detail?.session === t.session) finish(t, '语音输入已中断，请重新按住说话')
+    }
     const partial = ({ detail }: WindowEventMap['daysji-voice-partial']) => {
       const t = take.current
       if (
@@ -247,6 +251,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
     window.addEventListener('pagehide', stop)
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('daysji-back', back)
+    window.addEventListener('daysji-voice-interrupted', interrupted)
     window.addEventListener('daysji-voice-partial', partial)
     reduce.addEventListener('change', onReduce)
     return () => {
@@ -256,6 +261,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       window.removeEventListener('pagehide', stop)
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('daysji-back', back)
+      window.removeEventListener('daysji-voice-interrupted', interrupted)
       window.removeEventListener('daysji-voice-partial', partial)
       reduce.removeEventListener('change', onReduce)
     }
@@ -391,7 +397,25 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
     discard: '松开取消',
   }[phase]
   return (
-    <div className="voice-control" data-phase={phase} data-holding={holding || undefined}>
+    // WKWebView can deliver the final pointerup to the recording portal instead
+    // of the captured button. Both bubble to this owner before capture is lost.
+    <div
+      className="voice-control"
+      data-phase={phase}
+      data-holding={holding || undefined}
+      onPointerMove={(e) => {
+        const t = take.current
+        if (!t || t.pointer !== e.pointerId || t.finishing || !isCurrent(t)) return
+        const discard = e.clientY < t.y - 52
+        if (t.discard === discard) return
+        t.discard = discard
+        change(t.discard ? 'discard' : t.started !== undefined ? 'recording' : 'waiting')
+        showPreview(t, discard ? '' : t.partial)
+      }}
+      onPointerUp={(e) => void release(e.pointerId)}
+      onPointerCancel={(e) => interrupt(e.pointerId)}
+      onLostPointerCapture={(e) => interrupt(e.pointerId)}
+    >
       <button
         ref={button}
         type="button"
@@ -405,18 +429,6 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
           e.currentTarget.setPointerCapture(e.pointerId)
           void start(e.pointerId, e.clientY)
         }}
-        onPointerMove={(e) => {
-          const t = take.current
-          if (!t || t.pointer !== e.pointerId || t.finishing || !isCurrent(t)) return
-          const discard = e.clientY < t.y - 52
-          if (t.discard === discard) return
-          t.discard = discard
-          change(t.discard ? 'discard' : t.started !== undefined ? 'recording' : 'waiting')
-          showPreview(t, discard ? '' : t.partial)
-        }}
-        onPointerUp={(e) => void release(e.pointerId)}
-        onPointerCancel={(e) => interrupt(e.pointerId)}
-        onLostPointerCapture={(e) => interrupt(e.pointerId)}
         onKeyDown={(e) => {
           if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault()

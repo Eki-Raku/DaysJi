@@ -3,7 +3,7 @@ import { useChangeMotion } from './motion'
 import { SectionArt } from './SectionArt'
 import { useRef, useState } from 'react'
 import { CalendarClock, Check, Clock3, Plus, RotateCcw, SkipForward, Trash2, BookOpen } from 'lucide-react'
-import { Sheet, Row, Empty, Segment, Feed, TimeField } from './ui'
+import { Sheet, Row, Empty, Segment, Feed, TimeField, PrivateMark } from './ui'
 import { useApp, nice, type Layer } from './store'
 import { today, add, nextDue, planOccurrence, uid } from './model'
 import { planTime } from './offlineRules'
@@ -100,6 +100,7 @@ export function Plans() {
                   <Row
                     key={p.id}
                     onClick={(event) => push({ page: 'plan', id: p.id, origin: event.currentTarget })}
+                    privateItem={p.private}
                     icon={<Check />}
                   >
                     {p.title}
@@ -118,7 +119,7 @@ export function Plans() {
   )
 }
 function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
-  const { entries, pref, savePlan, vault, pop, notify, schedule, enabled, journal, network } = useApp()
+  const { entries, pref, savePlan, privateScope: vault, pop, notify, schedule, enabled, journal, network } = useApp()
   const src = entries.find((e) => e.id === (p?.source || l.source))
   const idea = !p && src && pref.ai ? suggestion(src) : undefined
   const [title, name] = useState(p?.title || src?.text.split(/[，。；\n]/)[0] || '')
@@ -511,6 +512,7 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
         <div className={fromList ? 'receipt panorama list-plan' : 'receipt panorama'}>
           <div aria-hidden className="hero-color alarm" />
           <small className="hero-label">
+            {p.private && <PrivateMark />}
             {p.done ? '已完成' : p.due < today ? '已逾期' : p.due === today ? '今日到期' : '到期计划'}
           </small>
           <SectionArt name="bell" />

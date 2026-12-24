@@ -38,11 +38,11 @@ function webPage(initialElements, hasBridge = true) {
 }
 
 test('background and foreground each require two consecutive safe frames', async () => {
-  const page = webPage(['.vault-line', '[data-page="ocr"]', '.photo-tab'])
+  const page = webPage(['[data-vault]', '[data-page="ocr"]', '.photo-tab'])
   const background = page.run('background')
   assert.deepEqual(page.events, ['background'])
   page.paint()
-  page.elements.delete('.vault-line')
+  page.elements.delete('[data-vault]')
   page.elements.delete('[data-page="ocr"]')
   page.paint()
   assert.equal(page.pendingFrames, 1)
@@ -78,10 +78,10 @@ test('missing web bridge or retained paper review fails closed', async () => {
 })
 
 test('foreground vault lock leaves the photo flow in place', async () => {
-  const page = webPage(['.vault-line', '[data-page="ocr"]', '[data-private-draft]'])
+  const page = webPage(['[data-vault]', '[data-page="ocr"]', '[data-private-draft]'])
   const locked = page.run('lock')
   page.paint()
-  page.elements.delete('.vault-line')
+  page.elements.delete('[data-vault]')
   page.paint()
   page.paint()
   assert.equal(await locked, true)
@@ -107,7 +107,12 @@ test('cold start and temporary loss of focus use the same visual and accessibili
     /covered = !canRevealPage \|\| safeFrame != nil[\s\S]*if covered \{ browser\.accessibilityElementsHidden = true \}[\s\S]*veil\.isHidden = !covered[\s\S]*if !covered \{ browser\.accessibilityElementsHidden = false \}/)
   const inactive = body('func resignActive', 'func suspend')
   assert.match(inactive, /sceneActive = false[\s\S]*safeFrameCheck = nil[\s\S]*updatePrivacyCover\(\)/)
-  assert.doesNotMatch(inactive, /cancelScan|invalidateExportAuthorization|lockForBackground/)
+  // Recents can return directly without sceneDidEnterBackground. Keep an in-flight
+  // authentication prompt alive, but revoke an already open vault on focus loss.
+  assert.match(inactive, /updatePrivacyCover\(\)[\s\S]*if vaultUnlocked && recordExport == nil \{ lockForBackground\(\) \}/)
+  assert.doesNotMatch(inactive, /cancelScan|invalidateExportAuthorization/)
+  assert.match(body('case "unlock":', 'case "lock":'), /try await store\.unlock\(\)[\s\S]*vaultUnlocked = true/)
+  assert.match(body('private func invalidateExportAuthorization', 'private func exportRecords'), /vaultUnlocked = false/)
 })
 
 test('device lock and true background revoke authorization and require a current safe frame', () => {

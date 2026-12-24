@@ -1,9 +1,10 @@
 import type { Data, Entry, Plan, Unit } from './types'
 
 const millisecondsPerDay = 86_400_000
-export function zonedTime(now: Date, timeZone?: string) {
+export function zonedTime(now: Date, timeZone?: string | null) {
   const date = new Intl.DateTimeFormat('sv-SE', {
-    timeZone,
+    // Legacy sync preferences may explicitly contain null for device time.
+    timeZone: timeZone ?? undefined,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

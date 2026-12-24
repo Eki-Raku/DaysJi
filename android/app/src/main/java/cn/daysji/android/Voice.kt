@@ -28,7 +28,8 @@ internal class Voice(
     private val canRecord: () -> Boolean,
     private val requestPermission: () -> Unit,
     private val onLevel: (session: String, level: Double) -> Unit,
-    private val onPartial: (session: String, text: String) -> Unit
+    private val onPartial: (session: String, text: String) -> Unit,
+    private val onInterrupted: (session: String) -> Unit
 ) {
     private class Attempt(val session: String, var start: VoiceReply?) {
         var stop: VoiceReply? = null
@@ -215,7 +216,11 @@ internal class Voice(
                     .build())
                 .setOnAudioFocusChangeListener({ change ->
                     if (change < 0 && active === attempt && attempt.focus != null) {
-                        finish(attempt, failure("麦克风被其他应用中断，请重试"), cancelEngine = true)
+                        // Unlike a normal end-of-speech, an interrupted take cannot be committed.
+                        // While the user is holding, neither start nor stop has a pending reply.
+                        val holding = attempt.start == null && attempt.stop == null
+                        discard(attempt, "麦克风被其他应用中断，请重试")
+                        if (holding) onInterrupted(attempt.session)
                     }
                 }, main)
                 .build()

@@ -26,7 +26,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useApp, nice, type Layer } from './store'
-import { Feed, Sheet, Empty, Row, Segment, useDayStrip, useKeyboardInset } from './ui'
+import { Feed, Sheet, Empty, PrivateMark, Row, Segment, useDayStrip, useKeyboardInset } from './ui'
 import { monthName } from './Today'
 import { today, uid, add } from './model'
 import type { Entry, Chain, Data } from './types'
@@ -35,7 +35,7 @@ import { inferAction, isFactEntry, isIsoDay, splitObjects } from './planRules'
 const unique = (list: string[]) => Array.from(new Set(list.filter(Boolean)))
 const toggle = (values: string[], v: string) =>
   values.includes(v) ? values.filter((i) => i !== v) : [...values, v]
-import { isMonth, entryMonth, reviewable, milestone, digestRows, reviewCover, reviewCoverIcon } from './reviewRules'
+import { isMonth, entryMonth, reviewable, milestone, digestRows, visibleDigestRows, reviewCover, reviewCoverIcon } from './reviewRules'
 export { digestRows } from './reviewRules'
 const browseDate = (date: string) =>
   isMonth(date) ? monthName(date) + ' · 日期未定' : isIsoDay(date) ? nice(date) : '年份待定'
@@ -124,7 +124,7 @@ function DateFilterRow({
 }
 
 export function Timeline({ search = false }: { search?: boolean }) {
-  const { entries: original, plans, timelineDate, setTimelineDate, push, evidence, pref } = useApp()
+  const { entries: original, plans, vault, timelineDate, setTimelineDate, push, evidence, pref } = useApp()
   const entries = original.map((e) => {
     const info = e.private ? undefined : evidence.get(e.id)
     // 试用版未对原文提取动作。仅补查找条件，不改写原文、手动字段或计划。
@@ -177,8 +177,8 @@ export function Timeline({ search = false }: { search?: boolean }) {
   const active = !!(selected.length || important || start || end || year || month || q)
   const invalidRange = !!(start && end && start > end)
   const manageObjects = expanded &&
-    (original.some((e) => splitObjects(e.object).length) ||
-      plans.some((p) => splitObjects(p.object).length)) && (
+    (original.some((e) => !!e.private === vault && splitObjects(e.object).length) ||
+      plans.some((p) => !!p.private === vault && splitObjects(p.object).length)) && (
       <button className="link" onClick={() => push({ page: 'objects' })}>
         管理对象
       </button>
@@ -454,7 +454,7 @@ function coverFor(c: Chain, entries: Entry[]) {
   return !c.hidden && c.ids.includes('sea') && entries.some((e) => e.id === 'sea' && !e.hidden)
 }
 export function Threads() {
-  const { chains, entries, push, pref, field, journal, vault } = useApp()
+  const { chains, entries, push, pref, field, journal } = useApp()
   const tab = ['年度', '事件链'].includes(pref.section) ? pref.section : '月度'
   const [hidden, toggleHidden] = useState(false)
   const panel = useChangeMotion<HTMLDivElement>(tab, ':scope > :not(.segment)')
@@ -479,12 +479,13 @@ export function Threads() {
             </button>
           </div>
           {visible.map((chain) => {
-            const items = entries.filter((entry) => chain.ids.includes(entry.id))
+            const items = entries.filter((entry) => !!entry.private === !!chain.private && chain.ids.includes(entry.id))
             const cover = coverFor(chain, items)
-            const icon = reviewCoverIcon(reviewCover(journal.data, 'chain', chain.id, vault))
+            const icon = reviewCoverIcon(reviewCover(journal.data, 'chain', chain.id, !!chain.private))
             return (
               <button
                 key={chain.id}
+                data-private-item={chain.private || undefined}
                 className={'chain-card surface ' + (cover ? 'cover' : '')}
                 onClick={(event) =>
                   push({ page: hidden ? 'manage' : 'chain', id: chain.id, origin: event.currentTarget })
@@ -492,7 +493,7 @@ export function Threads() {
               >
                 <ReviewCoverArt kind="chain" target={chain.id} icon={icon} />
                 <span className="chain-content">
-                  <strong>{chain.name}</strong>
+                  <strong>{chain.private && <PrivateMark />}{chain.name}</strong>
                   <small>{items.length} 条记录</small>
                   {span(items) && <small>{span(items)}</small>}
                 </span>
@@ -517,7 +518,7 @@ function Digests({ annual }: { annual: boolean }) {
   const length = annual ? 4 : 7
   const current = today.slice(0, length)
   const periods = new Map<string, Entry[]>([[current, []]])
-  for (const entry of entries.filter((item) => reviewable(item, today, vault))) {
+  for (const entry of entries.filter((item) => reviewable(item, today, !!item.private))) {
     const period = entry.date.slice(0, length)
     const group = periods.get(period)
     if (group) group.push(entry)
@@ -533,12 +534,12 @@ function Digests({ annual }: { annual: boolean }) {
     .sort()
     .reverse()
     .map((period) => {
-      const chosen = digestRows(periods.get(period)!, period, today, pref.omitted, vault).filter(
+      const chosen = visibleDigestRows(periods.get(period)!, period, today, pref.omitted, vault).filter(
         (row) => row.selected,
       )
       const first = chosen[0]?.entry
       const preview = first?.periods?.[period]?.title || first?.title || first?.text
-      return { period, count: chosen.length, preview: preview?.trim().slice(0, 92) }
+      return { period, count: chosen.length, hasPrivate: chosen.some((row) => row.entry.private), preview: preview?.trim().slice(0, 92) }
     })
   const feature = issues.find((issue) => issue.count) ?? issues[0]
   const rest = issues.filter((issue) => issue !== feature)
@@ -549,12 +550,13 @@ function Digests({ annual }: { annual: boolean }) {
     return (
       <button
         key={period}
+        data-private-item={issue.hasPrivate || undefined}
         className={'digest-card ' + (cover ? 'issue-cover' : 'issue-row')}
         onClick={(event) => push({ page: 'digest', date: period, origin: event.currentTarget })}
       >
         <ReviewCoverArt kind="period" target={period} icon={icon} />
         <div>
-          <h2>{periodName(period)}</h2>
+          <h2>{issue.hasPrivate && <PrivateMark />}{periodName(period)}</h2>
           {preview && <span className="issue-preview">{preview}</span>}
           <small>{count ? count + ' 条入选' : '暂无入选'}</small>
         </div>
@@ -585,7 +587,7 @@ export function foldDigestRows(rows: ReturnType<typeof digestRows>) {
   const groups = new Map<string, typeof rows>()
   for (const row of rows) {
     const text = row.entry.text.trim().replace(/\s+/g, ' ')
-    const key = text ? JSON.stringify([text, splitObjects(row.entry.object).sort()]) : row.entry.id
+    const key = text ? JSON.stringify([!!row.entry.private, text, splitObjects(row.entry.object).sort()]) : row.entry.id
     const group = groups.get(key)
     if (group) {
       if (row.entry.important && !group[0].entry.important) group.unshift(row)
@@ -603,7 +605,7 @@ function Digest({ period }: { period: string }) {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const originals = useRef(new Map<string, Entry>())
-  const rows = digestRows(entries, p, today, pref.omitted, vault)
+  const rows = visibleDigestRows(entries, p, today, pref.omitted, vault)
   const chosen = rows.filter((row) => draft[row.entry.id]?.selected ?? row.selected)
   const groups = foldDigestRows(chosen)
   const annual = p.length === 4
@@ -632,7 +634,7 @@ function Digest({ period }: { period: string }) {
     try {
       const ok = await update((data) => {
         const latest = data.entries.filter(
-          (entry) => !!entry.private === vault && Object.hasOwn(draft, entry.id),
+          (entry) => (vault || !entry.private) && Object.hasOwn(draft, entry.id),
         )
         if (
           latest.length !== Object.keys(draft).length ||
@@ -640,7 +642,8 @@ function Digest({ period }: { period: string }) {
             const original = originals.current.get(entry.id)
             return (
               !original ||
-              !reviewable(entry, today, vault) ||
+              !!entry.private !== !!original.private ||
+              !reviewable(entry, today, !!original.private) ||
               entry.date !== original.date ||
               entry.text !== original.text ||
               entry.periods?.[p]?.selected !== original.periods?.[p]?.selected ||
@@ -652,7 +655,7 @@ function Digest({ period }: { period: string }) {
         return {
           ...data,
           entries: data.entries.map((entry) => {
-            if (!!entry.private !== vault || !Object.hasOwn(draft, entry.id)) return entry
+            if ((!vault && entry.private) || !Object.hasOwn(draft, entry.id)) return entry
             const value = draft[entry.id]
             return {
               ...entry,
@@ -692,23 +695,24 @@ function Digest({ period }: { period: string }) {
 
   function excerpt({ entry, reason }: (typeof rows)[number], otherMonth = false) {
     const heading = entry.periods?.[p]?.title
-    const summary = evidence.get(entry.id)
-    const related = chains.filter((chain) => !chain.hidden && !chain.frozen && chain.ids.includes(entry.id))
+    const summary = entry.private ? undefined : evidence.get(entry.id)
+    const related = chains.filter((chain) => !!chain.private === !!entry.private && !chain.hidden && !chain.frozen && chain.ids.includes(entry.id))
     const aiTitle =
       !heading && summary?.state === 'fact' && summary.summary !== entry.text ? summary.summary : undefined
     const date = browseDate(entry.date)
     const caption = heading || (aiTitle && 'AI 整理 · ' + aiTitle)
     return (
-      <article className="browse-excerpt" key={entry.id}>
+      <article className="browse-excerpt" key={entry.id} data-private-item={entry.private || undefined}>
         <button
           className="digest-source"
-          aria-label={['查看原文', date, reason, caption, entry.text].filter(Boolean).join('，')}
+          aria-label={['查看原文', entry.private && '私密', date, reason, caption, entry.text].filter(Boolean).join('，')}
           onClick={(event) =>
             push({ page: 'entry', id: entry.id, origin: event.currentTarget.closest('article')! })
           }
         >
           <span className="digest-meta">
             <time dateTime={entry.date}>{date.replace(/^\d{4}年/, '')}</time>
+            {entry.private && <PrivateMark />}
             {reason !== '原文摘录' && (
               <span className="digest-reason">
                 {reason === '重要记录' && <Star aria-hidden size={14} fill="currentColor" />}
@@ -777,9 +781,9 @@ function Digest({ period }: { period: string }) {
               {rows.map(({ entry, selected }) => {
                 const included = draft[entry.id]?.selected ?? selected
                 return (
-                  <article className="browse-excerpt digest-adjust" key={entry.id}>
+                  <article className="browse-excerpt digest-adjust" key={entry.id} data-private-item={entry.private || undefined}>
                     <div className="between">
-                      <strong>{browseDate(entry.date)}</strong>
+                      <strong>{entry.private && <PrivateMark />}{browseDate(entry.date)}</strong>
                       <button
                         className="link"
                         disabled={busy}
@@ -898,7 +902,7 @@ export function applyChainChanges(data: Data, changes: ChainChange[], vault: boo
 }
 
 function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
-  const { chains, entries, vault, update, clear, notify, pop } = useApp()
+  const { chains, entries, privateScope: vault, update, clear, notify, pop } = useApp()
   const [original] = useState(chain)
   const source = entries.find((entry) => entry.id === layer.source)
   const [name, rename] = useState(original?.name || '')
@@ -1272,7 +1276,7 @@ export function ThreadLayers({ layer }: { layer: Layer }) {
         <Empty>内容已更新</Empty>
       </Sheet>
     )
-  const items = entries.filter((entry) => chain.ids.includes(entry.id)).reverse()
+  const items = entries.filter((entry) => !!entry.private === !!chain.private && chain.ids.includes(entry.id)).reverse()
   const cover = coverFor(chain, items)
   return (
     <Sheet
@@ -1291,7 +1295,7 @@ export function ThreadLayers({ layer }: { layer: Layer }) {
           <div>
             <h2>{chain.name}</h2>
             <small>
-              {items.length} 条记录{span(items) ? ' · ' + span(items) : ''}
+              {chain.private && <PrivateMark />}{items.length} 条记录{span(items) ? ' · ' + span(items) : ''}
             </small>
           </div>
         </div>

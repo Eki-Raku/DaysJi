@@ -143,6 +143,8 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     }, onPartial: { [weak self] session, text in
         guard let self, text.isEmpty || self.viewIfLoaded?.window?.isKeyWindow == true else { return }
         self.sendVoiceEvent("daysji-voice-partial", detail: ["session": session, "text": text])
+    }, onInterrupted: { [weak self] session in
+        self?.sendVoiceEvent("daysji-voice-interrupted", detail: ["session": session])
     })
     private var sceneActive = false
     private var protectedDataAvailable = false
@@ -155,6 +157,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private var pageGeneration = 0
     private var vaultGeneration = 0
     private var vaultAccessGeneration: Int?
+    private var vaultUnlocked = false
     private var exportAuthorization: Int?
     private var recordExport: RecordExport?
     private var lastAppearance: Bool?
@@ -279,6 +282,9 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         safeFrameCheck = nil
         updatePrivacyCover()
         voice.pause()
+        // The app switcher can return directly without a background transition.
+        // Do not interrupt the system prompt that is authorizing a new unlock.
+        if vaultUnlocked && recordExport == nil { lockForBackground() }
     }
 
     func suspend() {
@@ -366,11 +372,11 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     // part of a foreground photo flow, so only a background lock clears it.
     private static let waitForSafeFrame = """
         const sensitiveLayers = [
-            '.vault-line', '[data-private-draft]', '[data-page="ocr"]',
+            '[data-vault]', '[data-private-draft]', '[data-page="ocr"]',
             '[data-page="recovery"]', '[data-page="providers"]', '[data-page="account"]',
             '[data-page="export"]', '.photo-tab'
         ];
-        const selector = event === 'lock' ? '.vault-line' : sensitiveLayers.join(',');
+        const selector = event === 'lock' ? '[data-vault]' : sensitiveLayers.join(',');
         const isSafe = () => !document.querySelector(selector);
         if (event !== 'lock') {
             if (typeof window.daysjiEvent !== 'function') return false;
@@ -500,6 +506,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private func invalidateExportAuthorization() {
         vaultGeneration += 1
         vaultAccessGeneration = nil
+        vaultUnlocked = false
         exportAuthorization = nil
         if recordExport?.vaultGeneration != nil {
             cancelRecordExport("请重新验证后导出私密记录")
@@ -625,6 +632,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 }
                 let vault = try await store.unlock()
                 guard attempt == vaultGeneration, !backgrounded else { throw DeviceError.locked }
+                vaultUnlocked = true
                 exportAuthorization = attempt
                 reply(id, value: ["vault": vault as Any? ?? NSNull()])
             case "lock":

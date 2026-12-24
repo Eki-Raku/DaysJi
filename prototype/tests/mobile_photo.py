@@ -98,6 +98,17 @@ def photo(browser, case="page"):
                 shot("more")
                 assert page.evaluate("window.daysjiBack()")
                 expect(button(panel, "更多操作")).to_be_visible()
+                # In a mixed page, neither the marked item nor its ordinary
+                # neighbour may offer to upload the original paper.
+                expect(rows).to_have_count(2)
+                button(panel, "普通").tap()
+                expect(button(panel, "私密")).to_have_attribute("aria-pressed", "true")
+                for index in (1, 0):
+                    rows.nth(index).tap()
+                    expect(switch).to_have_count(0)
+                    expect(button(panel, "发送整页给 AI")).to_have_count(0)
+                    assert not calls(page, "inference", "cloud")
+                expect(button(panel, "私密")).to_have_attribute("aria-pressed", "true")
             assert not calls(page, "scan")[0]["args"].get("imageOnly")
             assert not calls(page, "inference")
             return

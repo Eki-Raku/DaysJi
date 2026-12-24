@@ -9,6 +9,8 @@ import { useApp } from './store'
 import { Row, Sheet } from './ui'
 import { useNotice } from './useNotice'
 import { CheckUpdates } from './Updates'
+import notes from '../../releases/notes.md?raw'
+import { releaseSummary } from './releaseNotes'
 import './about.css'
 
 const topics = {
@@ -51,8 +53,7 @@ function Info({ section }: { section: InfoPage }) {
     history: (
       <>
         <h2>{__APP_VERSION__}</h2>
-        <p>打开应用时优先读取发布清单，减少频繁检查更新遇到的请求限制。</p>
-        <p>想第一时间查看新版本，可以点「检查更新」直接查询 GitHub。遇到请求限制时会自动改读清单。</p>
+        <p className="release-summary">{releaseSummary(notes)}</p>
         <div className="about-group about-copy-group">
           <ProjectLink page="releases" text="在 GitHub 查看所有版本" />
         </div>

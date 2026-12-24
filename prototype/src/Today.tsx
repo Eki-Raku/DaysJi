@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useApp, nice } from './store'
 import { add, today, diff } from './model'
-import { Empty, Sheet, useDayStrip } from './ui'
+import { Empty, PrivateMark, Sheet, useDayStrip } from './ui'
 import Spot, { isMotif } from './Spot'
 import { Brand } from './Brand'
 import { RecordRow } from './RecordRow'
@@ -128,13 +128,13 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
   const info = (event: MouseEvent<HTMLButtonElement>) =>
     push({ page: 'plan', id: p.id, origin: event.currentTarget.closest('article')! })
   return (
-    <article className="surface deadline">
+    <article className="surface deadline" data-private-item={p.private || undefined}>
       <button className="summary full" onClick={info}>
         <span className="clock">
           <AlarmClock size={29} strokeWidth={1.65} />
         </span>
         <span className="plan-card-copy">
-          <strong>{p.title}</strong>
+          <strong>{p.title}{p.private && <PrivateMark />}</strong>
           <small className={delta < 0 ? 'danger' : ''}>
             {delta === 0 ? '今天到期' : delta < 0 ? '已逾期 ' + -delta + ' 天' : p.due + ' 到期'} ·{' '}
             {planLabel(p)}
@@ -208,7 +208,7 @@ export function Today() {
       {(p || e) && (
         <div className="duo">
           {p && (
-            <article className="focus-card sky">
+            <article className="focus-card sky" data-private-item={p.private || undefined}>
               <button
                 className="feature"
                 onClick={(event) =>
@@ -220,7 +220,7 @@ export function Today() {
                   {due.length > 1 ? ' · ' + due.length : ''}
                   <ArrowUpRight />
                 </span>
-                <strong>{p.title}</strong>
+                <strong>{p.private && <PrivateMark />}{p.title}</strong>
                 <small>{p.snooze ? '已延后提醒' : planLabel(p)}</small>
                 <SectionArt name="bell" />
               </button>
@@ -245,7 +245,7 @@ export function Today() {
             </article>
           )}
           {e && (
-            <article className="focus-card peach">
+            <article className="focus-card peach" data-private-item={e.private || undefined}>
               <button
                 className="feature"
                 onClick={(event) =>
@@ -256,7 +256,7 @@ export function Today() {
                   往年今日{memories.length > 1 ? ' · ' + memories.length : ''}
                   <ArrowUpRight />
                 </span>
-                <strong>{e.title || e.text}</strong>
+                <strong>{e.private && <PrivateMark />}{e.title || e.text}</strong>
                 <small>{+date.slice(0, 4) - +e.date.slice(0, 4)} 年前的今天</small>
                 {isMotif(e.icon) ? <Spot name={e.icon} /> : <SectionArt name="memory" seed={e.date} />}
               </button>
@@ -287,9 +287,10 @@ export function Today() {
         <button
           className="row"
           key={a.id}
+          data-private-item={a.private || undefined}
           onClick={(event) => push({ page: 'plan', id: a.id, origin: event.currentTarget })}
         >
-          <span>{a.title}</span>
+          <span>{a.private && <PrivateMark />}{a.title}</span>
           <ChevronRight size={16} />
         </button>
       ))}
@@ -298,10 +299,11 @@ export function Today() {
         <button
           className="row"
           key={a.id}
+          data-private-item={a.private || undefined}
           onClick={(event) => push({ page: 'entry', id: a.id, origin: event.currentTarget })}
         >
           <span>
-            {a.date} · {a.title || a.text}
+            {a.private && <PrivateMark />}{a.date} · {a.title || a.text}
           </span>
           <ChevronRight size={16} />
         </button>

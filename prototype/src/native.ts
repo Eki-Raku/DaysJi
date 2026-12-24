@@ -52,6 +52,7 @@ type Response = { id: string; ok: boolean; value: unknown; error?: string }
 declare global {
   interface WindowEventMap {
     'daysji-keyboard': CustomEvent<{ visible: boolean }>
+    'daysji-voice-interrupted': CustomEvent<{ session: string }>
     'daysji-voice-partial': CustomEvent<{ session: string; text: string }>
   }
 
@@ -86,7 +87,7 @@ window.daysjiBack = () => {
     active.click()
     return true
   }
-  const lock = document.querySelector<HTMLButtonElement>('.vault-line')
+  const lock = document.querySelector<HTMLButtonElement>('.vault-lock')
   if (lock) {
     lock.click()
     return true

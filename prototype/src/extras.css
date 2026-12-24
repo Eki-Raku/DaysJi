@@ -86,11 +86,6 @@ p {
   color: var(--on);
   border-color: var(--blue);
 }
-.vault-line {
-  color: var(--blue);
-  font-size: 0.83rem;
-  background: var(--tint);
-}
 .page {
   padding: 12px 1px;
 }
@@ -204,9 +199,6 @@ p {
   .top {
     padding-right: 4px;
   }
-  .top .icon {
-    min-width: 42px;
-  }
   .summary small {
     font-size: 0.79rem;
   }
@@ -274,6 +266,7 @@ main {
   padding-bottom: calc(105px + env(safe-area-inset-bottom));
 }
 .top {
+  container: topbar / inline-size;
   padding: calc(14px + env(safe-area-inset-top)) calc(var(--pad) - 4px) 10px var(--pad);
 }
 .top h1 {
@@ -281,6 +274,11 @@ main {
   color: var(--ink);
   font-weight: 750;
   letter-spacing: -0.04em;
+}
+@container topbar (width < 13rem) {
+  .top h1 {
+    font-size: 1.15rem;
+  }
 }
 .top .icons {
   gap: 3px;
@@ -616,11 +614,16 @@ main {
   backdrop-filter: blur(14px);
 }
 .tabbar button {
-  font-size: min(.72rem, 5.8cqi);
+  font-size: min(.72rem, 6.3cqi);
+  line-height: 1.2;
+  padding-block: 4px;
   min-height: 51px;
   gap: 2px;
   border-radius: 40px;
   font-weight: 520;
+}
+.tabbar button:active {
+  opacity: 1;
 }
 .tabbar button[aria-current='page'] {
   background: var(--soft);

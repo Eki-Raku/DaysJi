@@ -19,7 +19,7 @@ export function ReviewCoverArt({ kind, target, icon }: Target & { icon?: Motif }
 }
 
 export function EditableReviewCover({ kind, target }: Target) {
-  const { journal, update, vault, notify } = useApp()
+  const { journal, update, privateScope: vault, notify } = useApp()
   const cover = reviewCover(journal.data, kind, target, vault)
   const icon = reviewCoverIcon(cover)
   const [detail, setDetail] = useState<HTMLElement>()

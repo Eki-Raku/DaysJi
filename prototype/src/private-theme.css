@@ -1,0 +1,295 @@
+/*
+ * Private vault theme — quiet ink-purple / dusk (安静墨紫 / 暮色).
+ * The inline lock is shared with photo review. Only an unlocked session
+ * gets the dusk palette.
+ * Never targets broad [data-private] attributes used by form controls.
+ */
+
+/* Desktop frame backdrop echoes the dusk paper while unlocked. */
+:root:has(.app[data-vault]:not(.dark)) {
+  background: #e6ddf0;
+}
+:root:has(.app.dark[data-vault]) {
+  background: #100c18;
+}
+
+/* Light vault: warm twilight lavender-paper & deep ink plum. */
+.app[data-vault] {
+  --paper: #f8f4fb;
+  --canvas: #efe9f6;
+  --tint: #e8dff4;
+  --soft: #dfd3ef;
+  --line: #dcd2e8;
+  --control-line: #7a6890;
+  --blue: #4a2d70;
+  --ink: #1f152c;
+  --sub: #58486c;
+  --on: #fdfbff;
+  --gold: #8a5620;
+  --danger: #a62639;
+  --green: #4a2d70;
+  --pastel-ink: #241636;
+  --secondary: #4a3761;
+  --leaf: #ded1f2;
+  --sky: #d4dcf5;
+  --peach: #f2d8e0;
+  --cream: #f0e2d6;
+  --shade: 0 2px 14px rgb(47 26 74 / 10%);
+
+  --vault-glow-a: rgb(154 110 206 / 22%);
+  --vault-glow-b: rgb(198 148 186 / 16%);
+  --vault-card-sheen: rgb(255 255 255 / 46%);
+  --vault-border: rgb(74 45 112 / 14%);
+  --vault-shadow-a: rgb(52 28 84 / 13%);
+  --vault-shadow-b: rgb(52 28 84 / 6%);
+  --vault-scrim: rgb(32 18 48 / 34%);
+  --vault-badge-bg: #4a2d70;
+  --vault-badge-ink: #fdfbff;
+  --vault-badge-shadow: 0 2px 8px rgb(74 45 112 / 24%);
+  --vault-clock-bg: rgb(255 255 255 / 58%);
+  --vault-bar: #8269b0;
+  --vault-bar-active: #4a2d70;
+  --vault-day-active-bg: #3e2363;
+  --vault-day-active-fg: #fdfbff;
+  --vault-pill-bg: rgb(255 255 255 / 56%);
+  --vault-pill-shadow: 0 2px 8px rgb(52 28 84 / 10%), inset 0 0 0 1px rgb(255 255 255 / 52%);
+
+  --private-accent: #5e3891;
+
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(ellipse 92% 32% at 88% -4%, var(--vault-glow-a), transparent 72%),
+    radial-gradient(ellipse 72% 24% at 8% 3%, var(--vault-glow-b), transparent 70%);
+}
+
+/* Dark vault: midnight aubergine ink-paper & soft luminous wisteria. */
+.app.dark[data-vault] {
+  --paper: #171221;
+  --canvas: #221b30;
+  --tint: #2d233f;
+  --soft: #382b50;
+  --line: #43355c;
+  --control-line: #9180ab;
+  --blue: #d6baf8;
+  --ink: #f5effb;
+  --sub: #c2b4d6;
+  --on: #231338;
+  --gold: #ecc98e;
+  --danger: #f6aab6;
+  --green: #d6baf8;
+  --pastel-ink: #f7f2fc;
+  --secondary: #d9cce9;
+  --leaf: #35274e;
+  --sky: #282c4b;
+  --peach: #472a3e;
+  --cream: #42333e;
+  --shade: 0 4px 18px rgb(8 4 16 / 38%);
+
+  --vault-glow-a: rgb(166 120 226 / 22%);
+  --vault-glow-b: rgb(112 108 198 / 16%);
+  --vault-card-sheen: rgb(235 218 255 / 11%);
+  --vault-border: rgb(214 186 248 / 14%);
+  --vault-shadow-a: rgb(8 4 16 / 38%);
+  --vault-shadow-b: rgb(8 4 16 / 20%);
+  --vault-scrim: rgb(8 4 16 / 54%);
+  --vault-badge-bg: #d6baf8;
+  --vault-badge-ink: #231338;
+  --vault-badge-shadow: 0 2px 10px rgb(214 186 248 / 22%);
+  --vault-clock-bg: rgb(255 255 255 / 12%);
+  --vault-bar: #8c70bd;
+  --vault-bar-active: #d6baf8;
+  --vault-day-active-bg: #d6baf8;
+  --vault-day-active-fg: #231338;
+  --vault-pill-bg: rgb(255 255 255 / 12%);
+  --vault-pill-shadow: 0 2px 10px rgb(0 0 0 / 28%), inset 0 0 0 1px rgb(214 186 248 / 16%);
+
+  --private-accent: #c9a4f7;
+}
+
+/* Keep full-page detail sheets within the same subtle twilight atmosphere. */
+.app[data-vault] .detail-page .sheet {
+  background-color: var(--paper);
+  background-image:
+    radial-gradient(ellipse 88% 26% at 92% -4%, var(--vault-glow-a), transparent 72%),
+    radial-gradient(ellipse 64% 18% at 6% 2%, var(--vault-glow-b), transparent 70%);
+}
+.app[data-vault] .detail-page[data-preview] {
+  filter: drop-shadow(0 4px 12px var(--vault-shadow-a));
+}
+.app[data-vault] .shade:not(.detail-page) {
+  background: var(--vault-scrim);
+}
+
+/* Subtle paper edge & localized dusk sheen on primary Today card. */
+.app[data-vault] .day-paper {
+  background-image: radial-gradient(
+    ellipse 76% 78% at 96% 8%,
+    var(--vault-card-sheen),
+    transparent 68%
+  );
+  box-shadow: inset 0 1px 0 var(--vault-card-sheen);
+}
+.app[data-vault] .week {
+  border-top-color: var(--vault-border);
+}
+.app[data-vault] .dot {
+  background: var(--sub);
+}
+.app[data-vault] .gold {
+  background: var(--gold);
+}
+.app[data-vault] .week .dot,
+.app[data-vault] .week .gold {
+  background: var(--secondary);
+}
+
+/* Override hardcoded green/blue shadows & accents on shared components. */
+.app[data-vault] .tabbar {
+  background: color-mix(in srgb, var(--paper) 92%, var(--tint));
+  border-color: var(--vault-border);
+  box-shadow:
+    0 6px 22px var(--vault-shadow-a),
+    0 1px 7px var(--vault-shadow-b);
+}
+.app[data-vault] .deadline .clock {
+  background: var(--vault-clock-bg);
+  color: var(--blue);
+}
+.app[data-vault] .wm-rhythm {
+  --wm-pill-bg: var(--vault-pill-bg);
+  --wm-pill-shadow: var(--vault-pill-shadow);
+  --wm-bar: var(--vault-bar);
+  --wm-bar-active: var(--vault-bar-active);
+  --wm-day-active-bg: var(--vault-day-active-bg);
+  --wm-day-active-fg: var(--vault-day-active-fg);
+}
+.app[data-vault] .bar i {
+  background: var(--vault-bar);
+}
+.app[data-vault] .bars button[aria-pressed='true'] i {
+  background: var(--vault-bar-active);
+}
+.app[data-vault] .bars button[aria-pressed='true'] b {
+  background: var(--vault-day-active-bg);
+  color: var(--vault-day-active-fg);
+}
+.app.dark[data-vault] .controls button:not(.link),
+.app.dark[data-vault] .date-info .return {
+  background: rgb(255 255 255 / 12%);
+}
+
+/*
+ * Top bar: zero extra layout row. Replaces the gear with a prominent unlocked
+ * ink-purple capsule ("私密态") while keeping a >=48px touch target and leaving
+ * the brand artwork colors untouched.
+ */
+.app[data-vault] .top {
+  gap: 4px 8px;
+  padding-left: max(var(--pad), env(safe-area-inset-left));
+  padding-right: max(calc(var(--pad) - 4px), env(safe-area-inset-right));
+}
+.app[data-vault] .top > h1 {
+  min-width: 0;
+}
+.app[data-vault] .top .icons {
+  flex: none;
+  margin-inline-start: auto;
+  gap: 4px;
+}
+.app[data-vault] .top .icon:not(.vault-lock)::before {
+  background: color-mix(in srgb, var(--canvas) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--vault-border);
+}
+.app[data-vault] .top .icon.vault-lock {
+  width: auto;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 11px;
+  gap: 5px;
+  flex: none;
+  border-radius: 999px;
+  color: var(--vault-badge-ink);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.app[data-vault] .top .icon.vault-lock::before {
+  inset: 6px 0;
+  border-radius: 999px;
+  background: var(--vault-badge-bg);
+  box-shadow: var(--vault-badge-shadow);
+}
+.app[data-vault] .top .icon.vault-lock svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.85;
+}
+.app[data-vault] .top .icon.vault-lock span {
+  display: inline-block;
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+.app[data-vault] .top .icon.vault-lock:active {
+  opacity: 0.82;
+}
+.app[data-vault] .top .icon.vault-lock:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Privacy is a property of the content. Keep each component's own surface and geometry. */
+.app .private-mark {
+  flex: none;
+  width: clamp(14px, 0.9em, 20px);
+  height: auto;
+  aspect-ratio: 1;
+  color: var(--private-accent, var(--blue));
+  stroke-width: 2.15;
+  vertical-align: -0.1em;
+}
+.app :is(strong, small, h2, .stamp) > .private-mark:first-child {
+  margin-inline-end: 0.32em;
+}
+
+.app :is(.plan-card-copy strong, .row > span) > .private-mark:last-child {
+  margin-inline-start: 0.32em;
+}
+
+/* Preserve the red cancellation wave in both themes. */
+.app[data-vault] .recording {
+  --wash: 231, 217, 246;
+  --wash-glow: 197, 165, 229;
+}
+.app.dark[data-vault] .recording {
+  --wash: 58, 42, 84;
+  --wash-glow: 128, 90, 175;
+}
+.app[data-vault] .recording:not([data-discard]) {
+  --signal: var(--blue);
+}
+.app[data-vault] .composer-overlay {
+  background: var(--vault-scrim);
+}
+
+/* Narrow screens (down to 320px). */
+@media (max-width: 350px) {
+  .app[data-vault] .top {
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    gap: 4px 6px;
+  }
+  .app[data-vault] .top .icon.vault-lock {
+    padding: 0 9px;
+    gap: 4px;
+  }
+  .app[data-vault] .top .icons {
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app[data-vault] .top .icon.vault-lock::before {
+    transition: background-color 145ms ease-out, box-shadow 145ms ease-out;
+  }
+}

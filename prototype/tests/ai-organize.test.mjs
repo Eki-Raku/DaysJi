@@ -155,3 +155,21 @@ test('ISO 日期紧接时间仍可定位，电话和长数字仍遮挡', () => {
   assert.equal(prompt({ ...record, text:'日期 2026-04-05 09:00，电话 138 1234 5678，编号 123456789012' }),
     '日期 2026-04-05 09:00，电话 █，编号 █')
 })
+
+test('保存同一渠道和改名不撤回授权、不丢队列，换渠道、地址、密钥或模型必须重新授权', async () => {
+  const { selectProvider } = await import('../src/provider.ts')
+  const active = { id: 'a', name: '渠道', base: 'https://model.invalid/v1', key: 'fixture', model: 'vision' }
+  const state = { active: 'a', items: [active], allowed: true, queue: ['pending'], results: [reply] }
+  assert.equal(selectProvider(state, { ...active }), state)
+  const renamed = selectProvider(state, { ...active, name: '新名称' })
+  assert.equal(renamed.allowed, true)
+  assert.deepEqual(renamed.queue, ['pending'])
+  assert.equal(renamed.items[0].name, '新名称')
+  for (const change of [{ id: 'b' }, { key: 'new' }, { base: 'https://other.invalid/v1' }, { model: 'new' }]) {
+    const selected = selectProvider(state, { ...active, ...change })
+    assert.equal(selected.allowed, false)
+    assert.deepEqual(selected.queue, [])
+    assert.equal(selected.results, state.results)
+  }
+  assert.equal(selectProvider({ ...state, allowed: false }, active).allowed, false)
+})

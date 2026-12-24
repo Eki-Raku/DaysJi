@@ -114,6 +114,11 @@ internal class TrustedPage(
         send(JSONObject().put("event", "daysji-voice-level").put("detail", detail))
     }
 
+    fun sendVoiceInterrupted(session: String) {
+        val detail = JSONObject().put("session", session)
+        runCatching { send(JSONObject().put("event", "daysji-voice-interrupted").put("detail", detail)) }
+    }
+
     fun sendVoicePartial(session: String, text: String) {
         val detail = JSONObject().put("session", session).put("text", text)
         // The recognizer may clear a preview after the renderer has retired its port.
@@ -159,7 +164,8 @@ internal class TrustedPage(
                         window.dispatchEvent(new Event(packet.event));
                       } else if (packet.event === 'daysji-keyboard') {
                         window.dispatchEvent(new CustomEvent(packet.event, {detail: packet.detail}));
-                      } else if (packet.event === 'daysji-voice-level' || packet.event === 'daysji-voice-partial') {
+                      } else if (packet.event === 'daysji-voice-level' || packet.event === 'daysji-voice-partial' ||
+                                 packet.event === 'daysji-voice-interrupted') {
                         if (document.visibilityState === 'visible') {
                           window.dispatchEvent(new CustomEvent(packet.event, {detail: packet.detail}));
                         }

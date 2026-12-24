@@ -20,18 +20,28 @@ export function useDayStrip(ref: React.RefObject<HTMLDivElement | null>, page: s
   useLayoutEffect(() => {
     const strip = ref.current
     if (!strip) return
+    const edges = () => {
+      const overflow = strip.scrollWidth - strip.clientWidth
+      strip.toggleAttribute('data-scroll-start', overflow > 1 && strip.scrollLeft > 1)
+      strip.toggleAttribute('data-scroll-end', overflow - strip.scrollLeft > 1)
+    }
     const reveal = () => {
-      if (!strip.clientWidth || strip.clientWidth >= 7 * 48) return
+      if (!strip.clientWidth || strip.clientWidth >= 7 * 48) return edges()
       const index = Array.from(strip.querySelectorAll('button')).findIndex(
         (node) => node.getAttribute('aria-pressed') === 'true',
       )
       // Align to an edge so the dates at both ends are never half hidden together.
       strip.scrollLeft = index >= 0 && index % 7 < 3 ? 0 : 7 * 48 - strip.clientWidth
+      edges()
     }
     reveal()
+    strip.addEventListener('scroll', edges, { passive: true })
     const resize = new ResizeObserver(reveal)
     resize.observe(strip)
-    return () => resize.disconnect()
+    return () => {
+      resize.disconnect()
+      strip.removeEventListener('scroll', edges)
+    }
   }, [ref, page])
 }
 
@@ -230,23 +240,28 @@ export function Sheet({
     </div>
   )
 }
+export function PrivateMark() {
+  return <LockKeyhole className="private-mark" size={14} role="img" aria-label="私密" />
+}
 export function Row({
   children,
   onClick,
   detail,
   icon,
+  privateItem,
   danger = false,
 }: {
   children: ReactNode
   onClick: MouseEventHandler<HTMLButtonElement>
   detail?: ReactNode
   icon?: ReactNode
+  privateItem?: boolean
   danger?: boolean
 }) {
   return (
-    <button onClick={onClick} className={'row ' + (danger ? 'danger' : '')}>
+    <button onClick={onClick} data-private-item={privateItem || undefined} className={'row ' + (danger ? 'danger' : '')}>
       {icon}
-      <span>{children}</span>
+      <span>{children}{privateItem && <PrivateMark />}</span>
       {detail && <small>{detail}</small>}
       <ChevronRight size={18} />
     </button>
@@ -299,13 +314,14 @@ export function Segment({
   )
 }
 export function Feed({ items, short = false }: { items: Entry[]; short?: boolean }) {
-  const { push, vault } = useApp()
+  const { push } = useApp()
   return (
     <div className="feed">
       {items.map((e) => (
         <button
           className="node"
           data-entry={e.id}
+          data-private-item={e.private || undefined}
           key={e.id}
           onClick={(event) => push({ page: 'entry', id: e.id, origin: event.currentTarget })}
         >
@@ -313,7 +329,7 @@ export function Feed({ items, short = false }: { items: Entry[]; short?: boolean
             {!short && dayName(e.date) + '  '}
             {e.time}
             {e.important && <Star size={14} fill="currentColor" role="img" aria-label="重要" />}
-            {vault && <LockKeyhole size={13} role="img" aria-label="私密" />}
+            {e.private && <PrivateMark />}
           </span>
           <span className="node-copy">
             {e.icon && <Spot name={e.icon} />}

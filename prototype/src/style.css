@@ -245,17 +245,16 @@ main {
   margin: 9px -7px 21px;
   row-gap: 4px;
 }
-/* Local edge covers move with the dates. A shaded edge marks a hidden column. */
-.dates {
-  --date-surface: var(--paper);
-  background:
-    linear-gradient(to right, var(--date-surface) 65%, transparent) left / 24px 100% local no-repeat,
-    linear-gradient(to left, var(--date-surface) 65%, transparent) right / 24px 100% local no-repeat,
-    linear-gradient(to right, #0c261727, transparent) left / 12px 100% scroll no-repeat,
-    linear-gradient(to left, #0c261727, transparent) right / 12px 100% scroll no-repeat;
+/* Only fade an edge that actually hides scrollable dates. No overlay on a full week. */
+:is(.dates, .wm-bars-viewport)[data-scroll-start] {
+  --fade-start: 26px;
 }
-.dates.week {
-  --date-surface: var(--leaf);
+:is(.dates, .wm-bars-viewport)[data-scroll-end] {
+  --fade-end: 26px;
+}
+:is(.dates, .wm-bars-viewport):is([data-scroll-start], [data-scroll-end]) {
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-start, 0px),
+    #000 calc(100% - var(--fade-end, 0px)), transparent);
 }
 .dates.month {
   margin-inline: clamp(-20px, calc(50% - 168px), -7px);
@@ -413,6 +412,8 @@ main {
   bottom: 14px;
 }
 .time {
+  max-width: 100%;
+  flex-wrap: wrap;
   gap: 6px;
   font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
@@ -574,15 +575,19 @@ main {
   background: var(--paper);
 }
 .segment {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   border-radius: 14px;
   padding: 4px;
   background: var(--tint);
 }
 .segment button {
-  flex: 1;
+  min-width: 0;
   min-height: 48px;
-  font-size: 0.94rem;
+  padding-inline: 4px;
+  text-wrap: balance;
+  font-size: min(0.94rem, 8.3vw);
+  line-height: 1.3;
   color: var(--sub);
   border-radius: 11px;
 }

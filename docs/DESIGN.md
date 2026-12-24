@@ -11,7 +11,7 @@ This file defines visual roles, dimensions, components and motion. The interacti
 
 《大世记》 is a personal life-chronicle and cycle-management application designed as an intelligent, self-organizing notebook. Its visual personality is **calm, sincere, and dependable**—evoking the quiet permanence of archival ink on fine paper while delivering crisp Material Design 3 utility for daily capture, multi-dimensional filtering, and deadline tracking.
 
-The design system defaults to a **light paper-like theme** for comfortable long-form reading and rapid scanning, paired with a deliberately tuned **dark ink theme** for nighttime journaling and private vault viewing. Tonal layers separate content. Keep original text, AI summaries and privacy status recognizable in both themes. Opening 「私密区」 keeps the current theme.
+The design system defaults to a **light paper-like theme** for comfortable long-form reading and rapid scanning, paired with a deliberately tuned **dark ink theme** for nighttime journaling and private vault viewing. Tonal layers separate content. Keep original text, AI summaries and privacy status recognizable in both themes. Unlocking 「私密区」 applies a dusk palette across all screens while preserving the current light or dark preference.
 
 The offline mobile build packages a single React DOM and TypeScript interface in Android WebView and iOS WKWebView. Native Kotlin and Swift handle device services. The browser demo retains fixtures. See the [mobile architecture decision](./大世记应用技术可行性设计方案.md).
 
@@ -44,7 +44,8 @@ The palette is anchored in **Archival Ink Blue** (`#13345B` in light mode, `#ABC
 - **Primary:** Core actions (quick capture FAB, save, confirm completion), active navigation indicators, and primary date anchors.
 - **Secondary:** Filter chips, object/person tags, and timeline connectors.
 - **Tertiary:** "On This Day" (往年今日) memory accents and user-starred milestones.
-- **Error:** Overdue deadlines, OCR items requiring review and destructive actions. Pair color with a label such as 「已逾期 1 天」 or 「年份待核对」. The private state uses a lock and 「私密」 in the normal foreground color.
+- **Error:** Overdue deadlines, OCR items requiring review and destructive actions. Pair color with a label such as 「已逾期 1 天」 or 「年份待核对」.
+- **Privacy.** Use the [dusk palette](../prototype/src/private-theme.css) across the unlocked session. The open lock in the top bar identifies the active mode. Mark private items with one inline closed lock named 「私密」. Preserve the same surface, padding and timeline geometry as ordinary items. Do not add a stripe, outline, inset panel or separate fill to a private row or its links.
 - **Tonal Surfaces:** Five-step neutral surface hierarchy (`lowest` to `highest`) separates the canvas, entry cards, AI-organized drawers, and modal sheets without relying on heavy borders.
 
 ```yaml
@@ -229,7 +230,7 @@ The grid uses a 4 / 8 rhythm. All spacing, radii, type sizes and line heights be
 
 Use the available window width after safe insets. At widths below 600, use four fluid columns, 16-unit margins and 12–16-unit gutters. At 600 and above, use 8–12 columns and cap the reading column at 720. Never size text or hit areas directly from raw display pixels.
 
-- Compact navigation reads **今天 · 时间线 · ＋ · 大事记 · 提醒**. The central action announces 「记一条」. In the ordinary area on phones it opens 「手动录入」 and 「照片识别」 above the bar. In the private area it opens the editor directly. Preserve the selected destination. Place the gear 「设置」 in the top bar. A wide navigation rail keeps the same four destinations and a separate capture action.
+- Compact navigation reads **今天 · 时间线 · ＋ · 大事记 · 提醒**. The central action announces 「记一条」. In the ordinary area on phones it opens 「手动录入」 and 「照片识别」 above the bar. In the private area it opens the editor directly. Preserve the selected destination. Place the gear 「设置」 in the top bar. When unlocked, replace it in place with an open lock and 「私密态」. Tap to lock. Keep the header height unchanged. Today, Timeline, Search, Reviews and Reminders show both kinds of content in their usual order. Keep private associations scoped to private records. A wide navigation rail keeps the same four destinations and a separate capture action.
 - Reserve safe space for the bottom bar, keyboard and WeChat capsule. Keep capture within thumb reach. Let text wrap and controls stack at larger sizes. Expand the hit box of small icons without overlap. A removable filter chip has a separately labeled remove action. A seven-day strip needs 336 units. In smaller spaces, scroll only the dates and keep the selected day in view.
 - Show the paper above the record list. Use the Today row for every candidate. Expand the current text fully and keep its decision next to the content. Open form controls only on edit.
 
@@ -287,10 +288,12 @@ Keep one title per task. Put the available actions first. Show help when a choic
 | `Login` | One 「登录」 title and equal buttons for Google and email. | Show the email form only after selection. Ask about importing records after verification. |
 | `CaptureSheet` | Use the lock in the title bar to set the destination without a dialog. A draft stays in its original area. Authenticate on the first protected write. A calendar icon and date share a row with the record icon selector. Optional tools sit beside the writing area. | Open date granularity inside the date picker. Keep the bottom save action in reach above the keyboard. |
 | `VoiceInput` | The note remains readable. A curved bottom scrim fades in and out below the note. | Show elapsed time and live input levels below the text. When native supplies partials, preview and replace while holding; commit once on release, restore on slide-up cancel, or insert only on final return when partials are unavailable. |
-| `PhotoStart` / `KmsPhotoEditor` | Choose local OCR or whole-page AI before capture. AI starts off. | With AI on, go straight from camera or gallery to the editor. Show masking tools, recipient and cost notice next to 「发送整页给 AI」. Only a tap sends the full flattened PNG, including areas outside the zoomed view. No selection or adoption screen. Never send existing drafts or private entries. |
+| `PhotoStart` / `KmsPhotoEditor` | Choose local OCR or whole-page AI before capture. AI starts off. | With AI on, go straight from camera or gallery to the editor. Show masking tools, recipient and cost notice next to 「发送整页给 AI」. Enabling AI, choosing a photo and editing never send it. Only a tap sends the current full flattened PNG once, including areas outside the zoomed view. No selection or adoption screen. |
 | `PhotoDock` | Return to the current tab after sending. Keep one draggable status tab clear of the header and navigation. | Snap to either edge. Show a scan, the number awaiting review or a retry indicator. Tap to check progress, review or return to the editor. Hide behind forms and clear on lock. |
-| `RecordRow` in photo review | Use the Today illustration, text, tags and date for each result. | Show the scope and actions on the current row only. A single 「通过」 commits the visible record. 「编辑」 opens corrections. Private items require authentication. Keep advanced tools under 「更多操作」 and draft actions in the exit drawer. |
+| `RecordRow` in photo review | Use the Today illustration, text, tags and date for each result. | Show the scope and actions on the current row only. A single 「通过」 commits the visible record. 「编辑」 opens corrections. Private items require authentication. Keep advanced tools under 「更多操作」 and draft actions in the exit drawer. Pages with a private mark in the current import and all review drafts, including resumed drafts, have no send action. Private records never go to AI. |
 | `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore only after authorization. |
+
+When the user finishes or discards the import and exits, clear temporary photos and edits. Keep no photo fingerprint across imports. Choosing the original again starts a fresh import even when its bytes match. The previous consent and masking do not carry over. Mask sensitive areas again or use local OCR. Sending the new flattened page requires another explicit tap on 「发送整页给 AI」.
 
 ## Motion & Micro-interaction
 

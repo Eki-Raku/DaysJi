@@ -148,3 +148,10 @@ test('同刻打开一条不清掉其他通知，元旦合并回顾仍可点开�
   assert.ok(!(await notificationSchedule(state, after)).keepDelivered.includes(reviewId))
   assert.ok(!(await notificationSchedule(state, new Date('2026-01-02T08:00:00+08:00'))).keepDelivered)
 })
+
+test('旧账号同步返回空时区时使用设备时区，保留显式设置', async () => {
+  const { zonedTime } = await import('../src/model.ts')
+  assert.equal(zonedTime(now, null), zonedTime(now))
+  assert.equal(zonedTime(now, 'UTC'), '2026-04-01T00:00')
+  assert.equal(zonedTime(now, 'Asia/Shanghai'), '2026-04-01T08:00')
+})

@@ -7,7 +7,7 @@ const hooks = registerHooks({
     return next(/^\.\/(?:planRules|model)$/.test(name) ? name + '.ts' : name, context)
   },
 })
-const { digestRows, milestone } = await import('../src/reviewRules.ts')
+const { digestRows, milestone, visibleDigestRows } = await import('../src/reviewRules.ts')
 hooks.deregister()
 
 const entry = (id, text, extra = {}) => ({
@@ -52,4 +52,27 @@ test('本期移除的完成节点不再占用其他候选的推荐名额，其�
   const pick = period => digestRows(rows, period, '2026-04-30', [], false).filter(r => r.selected).map(r => r.entry.id)
   assert.deepEqual(pick('2026-04'), ['prior'])
   assert.deepEqual(pick('2026'), ['new'])
+})
+
+test('解锁后分区选取再按日期汇排，私密项不挤掉普通摘录', () => {
+  const a = entry('public', '看了一本书')
+  const b = entry('private', a.text, { private: true, time: '11:00' })
+  for (const period of ['2026-04', '2026']) {
+    const rows = (open) => visibleDigestRows([a, b], period, '2026-04-30', [], open)
+      .filter(row => row.selected).map(row => row.entry.id)
+    assert.deepEqual(rows(false), [a.id])
+    assert.deepEqual(rows(true), [b.id, a.id])
+    assert.deepEqual(rows(false), [a.id])
+  }
+})
+
+test('仅年月排在同月已知日期之后，普通与混合月报顺序一致', () => {
+  const input = [
+    entry('month', '收到了新相机', { date: '2026-04', time: '23:00' }),
+    entry('day', '拍了玉兰花', { date: '2026-04-10', time: '08:00' }),
+    entry('private', '整理了相册', { date: '2026-04-10', time: '10:00', private: true }),
+  ]
+  const ids = open => visibleDigestRows(input, '2026-04', '2026-04-30', [], open).map(r => r.entry.id)
+  assert.deepEqual(ids(false), ['day', 'month'])
+  assert.deepEqual(ids(true), ['private', 'day', 'month'])
 })

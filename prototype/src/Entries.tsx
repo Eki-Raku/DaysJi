@@ -375,7 +375,7 @@ function EntryDatePicker({
 
 function Write({ l }: { l: Layer }) {
   const app = useApp()
-  const { entries, chains, plans, clear, pop, notify, push, vault, pref, setDraft, setDate, tab } = app
+  const { entries, chains, plans, clear, pop, notify, push, privateScope: vault, pref, setDraft, setDate, tab } = app
   const { save: saveEntry } = app
 
   const src = entries.find((item) => item.id === l.source)
@@ -777,6 +777,7 @@ function Write({ l }: { l: Layer }) {
         ref={composerRef}
         className="composer"
         data-private-draft={e.private || undefined}
+        data-private-target={toPrivate || undefined}
         data-keyboard={keyboardOpen ? 'true' : undefined}
       >
         <div className="composer-scroll">
@@ -1227,7 +1228,7 @@ export function suggestion(e: Entry) {
 
 function Detail({ e, memory, page }: { e: ComposerEntry; memory: boolean; page: Layer['page'] }) {
   const app = useApp()
-  const { chains, plans, push, notify, clear, update, vault, pref, entries, date } = app
+  const { chains, plans, push, notify, clear, update, privateScope: vault, pref, entries, date } = app
   const { save: saveEntry, authenticate } = app
 
   const motif = resolveDetailMotif(e, memory)

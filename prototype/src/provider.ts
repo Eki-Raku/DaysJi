@@ -10,6 +10,23 @@ export type ProviderState = {
   queue?: string[]
   results?: Digest[]
 }
+// Consent belongs to the selected destination. Saving again or renaming it
+// must not discard pending work, even if a result arrived while editing.
+export function selectProvider(state: ProviderState, selected: Provider): ProviderState {
+  const current = state.items.find((item) => item.id === selected.id)
+  const same = state.active === selected.id && current &&
+    current.base === selected.base && current.model === selected.model && current.key === selected.key
+  if (same && current.name === selected.name) return state
+  return {
+    ...state,
+    items: current
+      ? state.items.map((item) => item.id === selected.id ? selected : item)
+      : [...state.items, selected],
+    active: selected.id,
+    ...(same ? {} : { allowed: false, queue: [] }),
+  }
+}
+
 export function endpoint(value: string) {
   const raw = value.trim()
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?(\/[a-z0-9._~/-]*)?$/i.test(raw) || /\/\.{1,2}(\/|$)/.test(raw))

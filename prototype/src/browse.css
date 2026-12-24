@@ -80,7 +80,7 @@
   color: var(--gold);
 }
 
-.digest-meta > svg {
+.digest-meta > svg:last-child {
   margin-inline-start: auto;
 }
 

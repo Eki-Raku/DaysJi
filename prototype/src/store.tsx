@@ -160,7 +160,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const update = (transform: (d: Data) => Data) =>
     journal.change((s) => ({ ...s, data: revise(s, transform) }))
   const draft = journal.drafts.find((e) => !!e.private === vault)
-  const setDraft = (entry?: Entry) => journal.setDraft(entry, entry ? !!entry.private : vault)
+  const setDraft = (entry?: Entry, scope = vault) => journal.setDraft(entry, entry ? !!entry.private : scope)
   const ask = (title: string, text: string, ok: string, run: () => void) =>
     push({ page: 'confirm', title, text, ok, run })
   const zone = async (v: boolean) => {
@@ -258,9 +258,11 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       clearTimeout(deadline)
     }
   }, [notification, editing, journal.session, endingSession, guestSnapshot])
-  const entries = factView(journal).data.entries.filter((e) => !!e.private === vault).sort(compare)
-  const plans = data.plans.filter((p) => !!p.private === vault).sort((a, b) => a.due.localeCompare(b.due))
-  const chains = [...data.chains, ...derivedChains(journal, evidence)].filter((c) => !!c.private === vault)
+  // Authorisation for browsing is independent of the destination of an edit.
+  const visible = (item: { private?: boolean }) => vault || !item.private
+  const entries = factView(journal).data.entries.filter(visible).sort(compare)
+  const plans = data.plans.filter(visible).sort((a, b) => a.due.localeCompare(b.due))
+  const chains = [...data.chains, ...derivedChains(journal, evidence)].filter(visible)
   const save = (entry: Entry, chainId?: string, transfer: 'move' | 'detach' | 'cancel' = 'move') => {
     return journal.change((s) => {
       const d = s.data
@@ -414,6 +416,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     enabled,
     schedule,
     vault,
+    privateScope: vault,
     zone,
     reset,
     cover,
@@ -425,6 +428,40 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     setDraft,
     timelineDate,
     setTimelineDate,
+  }
+}
+// Detail pages and editors can reference only one partition. Never infer ownership
+// from the theme: an ordinary entry stays ordinary while the vault is open.
+export function forLayer(app: ReturnType<typeof useStore>, layer: Layer) {
+  if (!app.vault) return app
+  const { page, id, source, chain, draft } = layer
+  const entry = (key?: string) => key ? app.entries.find((e) => e.id === key) : undefined
+  let owner: { private?: boolean } | undefined
+  switch (page) {
+    case 'entry': case 'entryDelete': case 'entryVisibility': case 'write':
+      owner = entry(id) ?? entry(source) ?? draft ?? app.chains.find((c) => c.id === chain)
+      break
+    case 'plan': case 'complete': case 'snooze': case 'rule':
+      owner = app.plans.find((p) => p.id === id) ?? entry(source)
+      break
+    case 'objects':
+      // Management operates on one partition, even when the search feed mixes both.
+      break
+    case 'chain': case 'manage':
+      owner = app.chains.find((c) => c.id === id) ?? entry(source)
+      break
+    default:
+      return app
+  }
+  const privateScope = owner ? !!owner.private : true
+  const belongs = (item: { private?: boolean }) => !!item.private === privateScope
+  return {
+    ...app,
+    privateScope,
+    entries: app.entries.filter(belongs),
+    plans: app.plans.filter(belongs),
+    chains: app.chains.filter(belongs),
+    setDraft: (entry?: Entry) => app.setDraft(entry, privateScope),
   }
 }
 export const Store = createContext<ReturnType<typeof useStore>>(null!)

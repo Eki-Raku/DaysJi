@@ -36,7 +36,7 @@ export function bridgesSheets(parent?: Layer, child?: Layer) {
     !isDetail(child) &&
     parent.page !== 'ocr' &&
     child.page !== 'ocr' &&
-    !document.querySelector('[data-private-draft]')
+    !document.querySelector('[data-private-draft], [data-private-target]')
   )
 }
 
@@ -487,7 +487,7 @@ export function returnFromSheet(layer: Layer | undefined, vault: boolean) {
   const root = document.querySelector<HTMLElement>('.app')!
   const sheet = root.querySelector<HTMLElement>('[data-layer=active] > .shade > .sheet')
   if (!sheet) return
-  if (sheet.querySelector('[data-private-draft]')) return
+  if (sheet.querySelector('[data-private-draft], [data-private-target]')) return
   const base = decoration(root, sheet.getBoundingClientRect(), 'motion-paper')
   const close = layer.origin?.matches('.add') ? 'translateY(75%) scale(.68)' : 'translateY(100%)'
   removeAfter(base, play(base, [{ opacity: 0.86 }, { opacity: 0, transform: close }], 180, 0, 'ease-out'))

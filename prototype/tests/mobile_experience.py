@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.5', build: '6', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.6', build: '7', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -351,6 +351,37 @@ def voice(page):
         sessions.update(ids)
         offset += len(take)
 
+    # Audio focus can be lost with the finger still down. Never wait for release.
+    queue(page, "voiceStart", ok(), ok())
+    queue(page, "voiceStop", ok({"text": "重录"}))
+    before_call = field.input_value()
+    press()
+    phase("recording")
+    interrupted = calls(page, "voiceStart")[-1]["args"]["session"]
+    def event(name, text=""):
+        page.evaluate("""([name, session, text]) =>
+          window.dispatchEvent(new CustomEvent('daysji-voice-' + name, {detail:{session, text}}))""",
+          [name, interrupted, text])
+    event("partial", "预览")
+    event("interrupted")
+    phase("idle")
+    expect(field).to_have_value(before_call)
+    page.mouse.up()
+    mic.evaluate("el => el.addEventListener('pointerdown', e => window.testPointer = e.pointerId, {once:true})")
+    press()
+    phase("recording")
+    event("interrupted")
+    event("partial", "迟到结果")
+    phase("recording")
+    # WKWebView can deliver the release to the overlay before capture is lost.
+    stops = len(calls(page, "voiceStop"))
+    overlay.locator(".recording-mic").evaluate("""el => el.dispatchEvent(
+        new PointerEvent('pointerup', {bubbles:true, pointerId:window.testPointer}))""")
+    phase("idle")
+    page.mouse.up()
+    assert len(calls(page, "voiceStop")) == stops + 1
+    assert field.input_value().replace("重录", "") == before_call and field.input_value().count("重录") == 1
+
     # On small screens a translucent overlay alone can still hide the last line.
     page.set_viewport_size(dict(width=320, height=568))
     field.fill("上一段。\n" * 32 + "仍可读到末行。")
@@ -562,7 +593,7 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.5 (6)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.6 (7)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
@@ -639,9 +670,11 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    expect(active.locator("h2").filter(has_text="0.1.5")).to_have_count(1)
-    expect(active).not_to_contain_text("0.1.4")
-    expect(active).to_contain_text("发布清单")
+    expect(active.locator("h2").filter(has_text="0.1.6")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.5")
+    expect(active).to_contain_text("· 解锁私密区后，普通和私密记录一起看。")
+    expect(active).to_contain_text("· 修复 AI 配置状态和语音中断问题。")
+    expect(active).not_to_contain_text("GPL-2.0")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},

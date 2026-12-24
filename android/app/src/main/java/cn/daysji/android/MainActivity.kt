@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import android.hardware.biometrics.BiometricPrompt
@@ -61,7 +62,8 @@ class MainActivity : Activity() {
     private val updater by lazy { AppUpdate(this) }
     private val voicePack by lazy { VoiceModels.pack(applicationContext) }
     private val voice by lazy {
-        Voice(this, voicePack, ::canStartVoice, ::requestVoicePermission, page::sendVoiceLevel, page::sendVoicePartial)
+        Voice(this, voicePack, ::canStartVoice, ::requestVoicePermission, page::sendVoiceLevel,
+            page::sendVoicePartial, page::sendVoiceInterrupted)
     }
 
     private var pageClosed = false
@@ -178,7 +180,14 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (::page.isInitialized) {
-            if (hasFocus) returnToForeground() else voice.pause()
+            if (hasFocus) {
+                returnToForeground()
+            } else {
+                voice.pause()
+                // Recents can take focus without pausing the top activity. Never
+                // reuse an open vault on return. Leave our system prompts intact.
+                if (systemFlow == null && session.isOpen()) enterBackground()
+            }
         }
         refreshCover()
     }
@@ -523,7 +532,6 @@ class MainActivity : Activity() {
         if (!interactive() || background || systemFlow != null || authentication != null || scanRequest != null) {
             throw BridgeFailure("请返回大世记后再解锁私密区")
         }
-        if (!keyguard.isDeviceSecure) throw BridgeFailure("请先在系统设置中启用屏幕锁")
         val generation = session.generation()
         exportAuthorization = null
         if (session.isOpen()) {
@@ -536,13 +544,21 @@ class MainActivity : Activity() {
         val attempt = Authentication(id, generation)
         authentication = attempt
         JournalStore.worker.execute {
+            // A lock-screen status query cannot authorize or veto a Keystore operation.
+            // Only use enrollment status to explain an actual preparation failure.
             val prepared = runCatching { store.prepareUnlock() }.getOrNull()
+            val missingCredential = prepared == null && runCatching {
+                getSystemService(BiometricManager::class.java)
+                    .canAuthenticate(BIOMETRIC_STRONG or DEVICE_CREDENTIAL) ==
+                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED && !keyguard.isDeviceSecure
+            }.getOrDefault(false)
             runOnUiThread {
                 if (authentication !== attempt) return@runOnUiThread
-                if (prepared == null || !interactive() || background) {
-                    finishAuthentication(attempt, "无法解锁私密区，请重试")
-                } else {
-                    prompt(attempt, prepared)
+                when {
+                    !interactive() || background -> finishAuthentication(attempt, "请返回大世记后再解锁私密区")
+                    missingCredential -> finishAuthentication(attempt, SET_UP_CREDENTIAL)
+                    prepared == null -> finishAuthentication(attempt, "无法使用本机密钥，请解锁手机后重试")
+                    else -> prompt(attempt, prepared)
                 }
             }
         }
@@ -561,7 +577,12 @@ class MainActivity : Activity() {
                     mainExecutor,
                     object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationError(code: Int, message: CharSequence) {
-                            finishAuthentication(attempt, "系统认证未完成")
+                            finishAuthentication(attempt, when (code) {
+                                BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> SET_UP_CREDENTIAL
+                                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+                                BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> "已取消验证"
+                                else -> "系统验证未完成，请重试"
+                            })
                         }
 
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -942,6 +963,7 @@ class MainActivity : Activity() {
         opt(field) as? Boolean ?: throw BridgeFailure("操作参数无效")
 
     companion object {
+        private const val SET_UP_CREDENTIAL = "请先为手机设置锁屏密码、图案或 PIN，无需开启应用锁"
         private const val IMAGE_REQUEST = 1
         private const val NOTIFICATION_REQUEST = 2
         private const val EXPORT_REQUEST = 3

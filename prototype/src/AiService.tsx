@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react'
 import { Sheet, Row, Toggle } from './ui'
 import { useApp } from './store'
-import { type Provider, type ProviderState, validate } from './provider'
+import { type Provider, type ProviderState, selectProvider, validate } from './provider'
 import { useOperation } from './operation'
 import { native } from './native'
-import { request } from './sync'
+import { request, requestProfile } from './sync'
 import { type Profile, type Digest, fresh } from './replica'
 import { uid } from './model'
 import { suggestionsFor } from './insights'
@@ -37,8 +37,13 @@ export function Providers({ editId }: { editId?: string }) {
   const [list, models] = useState<string[]>([])
   const [changed, dirty] = useState(false)
   const { busy, status, run } = useOperation()
-  const save = async (value: ProviderState) => {
-    if (!(await journal.change((s) => ({ ...s, providers: value })))) throw Error('未能保存本机配置')
+  const save = async (updateConfig: (current: ProviderState) => ProviderState) => {
+    if (!await journal.change((s) => {
+      if (s.session !== journal.session || s.providers?.items !== journal.providers?.items ||
+          s.providers?.active !== journal.providers?.active) throw Error('账号或渠道已更改，请重新确认')
+      const providers = updateConfig(s.providers ?? { items: [] })
+      return providers === s.providers ? s : { ...s, providers }
+    })) throw Error('未能保存本机配置')
   }
   function update(value: Partial<Provider>) {
     if (!edit) return
@@ -134,15 +139,9 @@ export function Providers({ editId }: { editId?: string }) {
               onClick={() =>
                 run(async () => {
                   const active = validate(edit)
-                  await save({
-                    ...config,
-                    items: [...config.items.filter((x) => x.id !== active.id), active],
-                    active: active.id,
-                    allowed: false,
-                    queue: [],
-                  })
+                  await save((current) => selectProvider(current, active))
                   pop()
-                  notify('已保存，开启前请确认发送范围')
+                  notify(journal.get().providers?.allowed ? '已保存' : '已保存，开启前请确认发送范围')
                 })
               }
             >
@@ -159,13 +158,11 @@ export function Providers({ editId }: { editId?: string }) {
                     '删除',
                     () =>
                       void run(async () => {
-                        const reset =
-                          config.active === edit.id ? { active: undefined, allowed: false, queue: [] } : {}
-                        await save({
-                          ...config,
-                          ...reset,
-                          items: config.items.filter((p) => p.id !== edit.id),
-                        })
+                        await save((current) => ({
+                          ...current,
+                          ...(current.active === edit.id ? { active: undefined, allowed: false, queue: [] } : {}),
+                          items: current.items.filter((p) => p.id !== edit.id),
+                        }))
                         pop()
                       }),
                   )
@@ -196,7 +193,7 @@ export function Providers({ editId }: { editId?: string }) {
                       <button
                         className="link"
                         disabled={busy}
-                        onClick={() => run(() => save({ ...config, active: p.id, allowed: false, queue: [] }))}
+                        onClick={() => run(() => save((current) => selectProvider(current, p)))}
                       >
                         选用
                       </button>
@@ -231,7 +228,7 @@ export function Providers({ editId }: { editId?: string }) {
 
 function Consent() {
   const { journal, network, entries, ask, push } = useApp()
-  const [profile, set] = useState<Profile>()
+  const [profile, setProfile] = useState<Profile | null>()
   const [selection, pick] = useState<string[]>([])
   const [history, show] = useState(false)
   const { run, status, busy } = useOperation()
@@ -240,7 +237,14 @@ function Consent() {
   const cfg = journal.providers
   const direct = cfg?.items.find((p) => p.id === cfg.active)
   useEffect(() => {
-    if (user) void run(async () => set(await request<Profile>('me', {}, user)))
+    if (!user) return
+    // The account lookup must not block a local channel's consent controls.
+    let live = true
+    void requestProfile(user).then(
+      (data) => { if (live) setProfile(data) },
+      () => { if (live) setProfile(null) },
+    )
+    return () => { live = false }
   }, [user])
   const message =
     '自动整理仅发送新增普通记录的必要文字片段，历史记录需手动选择。照片识别的 AI 增强需每次单独确认。私密记录不发送。'
@@ -251,14 +255,14 @@ function Consent() {
     if (enabled && (personal ? now.meta?.cloud || now.meta?.optOut : now.providers?.allowed))
       throw Error('请先关闭另一渠道的整理授权，避免重复发送')
     if (personal) {
-      if (!cfg) return
-      if (
-        !(await journal.change((s) => ({
-          ...s,
-          providers: { ...(s.providers || cfg), allowed: enabled, queue: [] },
-        })))
-      )
-        throw Error('设置未保存，请重试')
+      if (!direct) return
+      if (!await journal.change((s) => {
+        const provider = s.providers
+        if (s.session !== user || provider?.active !== direct.id ||
+            provider.items.find((p) => p.id === direct.id) !== direct ||
+            (enabled && (s.meta?.cloud || s.meta?.optOut))) throw Error('账号或渠道已更改，请重新确认')
+        return { ...s, providers: { ...provider, allowed: enabled, queue: [] } }
+      })) throw Error('设置未保存，请重试')
     } else if (user) {
       const granted = enabled ? await request<{ aiEpoch: number }>('ai/consent', { enabled: true }, user) : undefined
       if (enabled && !Number.isSafeInteger(granted?.aiEpoch)) throw Error('请重新确认整理授权')
@@ -323,12 +327,13 @@ function Consent() {
           />
         </div>
       )}
-      {user ? (
+      {user && (profile?.configured || meta.cloud || meta.optOut || (!direct && profile === null)) && (
         <section className="ai-section">
           <h3 className="ai-section-title">账号云端整理</h3>
           <div className="ai-group">
             <p className="ai-group-note">
-              {profile?.configured ? profile.provider + ' · ' + profile.retention : '暂未配置可用服务'}
+              {profile?.configured ? profile.provider + ' · ' + profile.retention
+                : profile === null ? '暂时无法连接账号服务' : profile ? '账号云端整理暂不可用' : '正在查询账号服务…'}
             </p>
             {meta.optOut ? (
               <p className="ai-group-note">已关闭发送，将在联网后同步。</p>
@@ -352,7 +357,8 @@ function Consent() {
             )}
           </div>
         </section>
-      ) : (
+      )}
+      {!user && (
         <div className="ai-group">
           <Row onClick={() => push({ page: 'account' })}>登录后可使用账号云端整理</Row>
         </div>

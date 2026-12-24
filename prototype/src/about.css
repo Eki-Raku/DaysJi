@@ -77,6 +77,9 @@
   pointer-events: auto;
 }
 
+.release-summary {
+  white-space: pre-line;
+}
 .about-copy-group {
   margin-top: 12px;
 }
