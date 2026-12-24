@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.1.7",
+  "tag_name": "v0.1.8",
   "draft": false,
   "prerelease": false,
-  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.7",
-  "body": "## 这次更新\n\n- 修复点击旧提醒时闪现已删除或转私密内容的问题。\n- 修复切回应用后遮罩偶尔不消失的问题。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
+  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.8",
+  "body": "## 这次更新\n\n- 安卓私密区优先使用指纹等强生物识别。\n- 生物识别不可用时可改用锁屏密码。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
   "assets": [
     {
-      "name": "DaysJi-0.1.7-Android.apk",
+      "name": "DaysJi-0.1.8-Android.apk",
       "state": "uploaded",
-      "size": 74246969,
-      "digest": "sha256:be66213d7c2aa09d3558b6c1bf9b604f29f2dd864813c9278592d8f2ffbb96fa",
-      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.7/DaysJi-0.1.7-Android.apk"
+      "size": 74251065,
+      "digest": "sha256:42cdce78bfed10ce17bd4fe562ded643363e01d55837183181f63b6dd329c7bf",
+      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.8/DaysJi-0.1.8-Android.apk"
     }
   ]
 }
