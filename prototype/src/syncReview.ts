@@ -1,5 +1,5 @@
 import type { Data, Entry } from './types'
-import { canonical, keyOf, type Row } from './replica'
+import { canonical, isReviewCoverRow, keyOf, readReviewCovers, reviewCoverRows, type Row } from './replica'
 
 export type Decision = 'local' | 'remote' | 'both' | 'merge'
 export type Review = { key: string; local?: Row; remote?: Row; similar?: boolean }
@@ -69,8 +69,11 @@ export function mergeImport(local: Row[], remote: Row[], reviews: Review[], deci
     const choice = decisions[key]
     if (choice === 'remote' || (right.has(key) && !match)) continue
     const other = match?.remote
+    // A period or chain has a single cover slot. Never discard either side silently.
+    if (isReviewCoverRow(row) && (choice === 'both' || choice === 'merge'))
+      throw Error('请为同一封面选择本机或云端版本')
     let id = row.kind === 'entry' ? remapped.get(row.id) || row.id : row.id
-    if (row.kind !== 'entry' && ((choice === 'both' && !match?.similar) || other?.deleted))
+    if (row.kind !== 'entry' && !isReviewCoverRow(row) && ((choice === 'both' && !match?.similar) || other?.deleted))
       id = crypto.randomUUID()
     const value = { ...row.value } as { id: string; source?: string; completed?: string[]; ids?: string[] }
     const link = (ref: string) => remapped.get(ref) || ref
@@ -87,12 +90,13 @@ export function mergeImport(local: Row[], remote: Row[], reviews: Review[], deci
 }
 
 export function bookRows(data: Data): Row[] {
-  return (['entries', 'plans', 'chains'] as const).flatMap((part) =>
+  const rows = (['entries', 'plans', 'chains'] as const).flatMap<Row>((part) =>
     data[part].map((value) => ({
       kind: part === 'entries' ? 'entry' : part === 'plans' ? 'plan' : 'chain',
       id: value.id, value, version: 0, deleted: false,
     })),
   )
+  return [...rows, ...reviewCoverRows(data.reviewCovers)]
 }
 
 export function rowsBook(rows: Row[]): Data {
@@ -100,6 +104,7 @@ export function rowsBook(rows: Row[]): Data {
   return {
     entries: live.filter((r) => r.kind === 'entry').map((r) => r.value as Data['entries'][number]),
     plans: live.filter((r) => r.kind === 'plan').map((r) => r.value as Data['plans'][number]),
-    chains: live.filter((r) => r.kind === 'chain').map((r) => r.value as Data['chains'][number]),
+    chains: live.filter((r) => r.kind === 'chain' && !isReviewCoverRow(r)).map((r) => r.value as Data['chains'][number]),
+    ...readReviewCovers(live),
   }
 }

@@ -1,6 +1,7 @@
 import { useChangeMotion } from './motion'
 import Spot from './Spot'
 import { SectionArt } from './SectionArt'
+import { EditableReviewCover, ReviewCoverArt } from './ReviewCoverPicker'
 import { useId, useRef, useState, type CSSProperties } from 'react'
 import './week-motion.css'
 import './browse.css'
@@ -25,7 +26,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useApp, nice, type Layer } from './store'
-import { Feed, Sheet, Empty, Row, Segment, useKeyboardInset } from './ui'
+import { Feed, Sheet, Empty, Row, Segment, useDayStrip, useKeyboardInset } from './ui'
 import { monthName } from './Today'
 import { today, uid, add } from './model'
 import type { Entry, Chain, Data } from './types'
@@ -34,14 +35,14 @@ import { isFactEntry, isIsoDay, splitObjects } from './planRules'
 const unique = (list: string[]) => Array.from(new Set(list.filter(Boolean)))
 const toggle = (values: string[], v: string) =>
   values.includes(v) ? values.filter((i) => i !== v) : [...values, v]
-import { isMonth, entryMonth, reviewable, milestone, digestRows } from './reviewRules'
+import { isMonth, entryMonth, reviewable, milestone, digestRows, reviewCover, reviewCoverIcon } from './reviewRules'
 export { digestRows } from './reviewRules'
 const browseDate = (date: string) =>
   isMonth(date) ? monthName(date) + ' · 日期未定' : isIsoDay(date) ? nice(date) : '年份待定'
 const filterFields = [
-  { label: '标签', heading: '记录标签', icon: Tags, values: (entry: Entry) => entry.tags },
-  { label: '对象', heading: '相关对象', icon: Shapes, values: (entry: Entry) => splitObjects(entry.object) },
-  { label: '动作', heading: '做了什么', icon: Activity, values: (entry: Entry) => [entry.action] },
+  { label: '标签', heading: '标签', icon: Tags, values: (entry: Entry) => entry.tags },
+  { label: '对象', heading: '对象', icon: Shapes, values: (entry: Entry) => splitObjects(entry.object) },
+  { label: '动作', heading: '动作', icon: Activity, values: (entry: Entry) => [entry.action] },
 ]
 
 type TimelineFilters = {
@@ -162,9 +163,15 @@ export function Timeline({ search = false }: { search?: boolean }) {
   )
   if (selected.length !== choices.length) choose(selected)
   const months = unique(entries.map(entryMonth)).sort().reverse()
+  const years = unique(months.map((value) => value.slice(0, 4)))
+  const hasUndated = entries.some((entry) => !entryMonth(entry))
+  const visibleMonths = months.filter((value) => !year || value.startsWith(year))
+  const showYears = years.length > 1 || (years.length === 1 && hasUndated)
+  const showMonths = visibleMonths.length > 1 || (visibleMonths.length === 1 && hasUndated && !year)
   const filtered = entries.filter((entry) =>
     timelineMatches(entry, { day, year, month, start, end, q, important, selected }),
   )
+  const hasFilterChips = !!(day || year || month || selected.length || important || start || end)
   const active = !!(selected.length || important || start || end || year || month || q)
   const invalidRange = !!(start && end && start > end)
   const manageObjects = expanded &&
@@ -190,6 +197,42 @@ export function Timeline({ search = false }: { search?: boolean }) {
     selectMonth('')
     query('')
   }
+  const periodFilters = (
+    <>
+      {showYears && (
+        <div className="chips years-rail">
+          {['', ...years].map((value) => (
+            <button
+              key={value}
+              className="pill"
+              aria-pressed={year === value}
+              onClick={() => {
+                selectYear(value)
+                selectMonth('')
+              }}
+            >
+              {value || '全部年份'}
+            </button>
+          ))}
+        </div>
+      )}
+      {showMonths && (!showYears || year) && (
+        <select
+          className="browse-month-select"
+          aria-label="按月份筛选"
+          value={month}
+          onChange={(event) => selectMonth(event.target.value)}
+        >
+          <option value="">全部月份</option>
+          {visibleMonths.map((value) => (
+            <option key={value} value={value}>
+              {monthName(value)}
+            </option>
+          ))}
+        </select>
+      )}
+    </>
+  )
   const removeFilter = (label: string, action: () => void) => (
     <button className="pill" aria-label={'移除' + label} onClick={action}>
       {label}
@@ -256,6 +299,7 @@ export function Timeline({ search = false }: { search?: boolean }) {
                 只看重要
               </button>
             </div>
+            {search && periodFilters}
             <div className="browse-date-rows">
               <DateFilterRow
                 id={startDateId}
@@ -345,41 +389,12 @@ export function Timeline({ search = false }: { search?: boolean }) {
       ) : (
         <>
           {!search && !active && <WeekChart offset={offset} setOffset={setOffset} />}
-          {!!months.length && (
-            <div className="chips years-rail">
-              {['', ...unique(months.map((value) => value.slice(0, 4)))].map((value) => (
-                <button
-                  key={value}
-                  className="pill"
-                  aria-pressed={year === value}
-                  onClick={() => {
-                    selectYear(value)
-                    selectMonth('')
-                  }}
-                >
-                  {value || '全部年份'}
-                </button>
-              ))}
-            </div>
-          )}
-          {!!months.length && (
-            <label>
-              月份
-              <select value={month} onChange={(event) => selectMonth(event.target.value)}>
-                <option value="">全部月份</option>
-                {months
-                  .filter((value) => !year || value.startsWith(year))
-                  .map((value) => (
-                    <option key={value} value={value}>
-                      {monthName(value)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {(active || day) && (
+          {!search && periodFilters}
+          {hasFilterChips && (
             <div className="chips browse-applied">
               {day && removeFilter(nice(day), () => setTimelineDate(''))}
+              {year && !month && removeFilter(year + '年', () => selectYear(''))}
+              {month && removeFilter(monthName(month), () => selectMonth(''))}
               {selected.map((value) => (
                 <span key={value}>
                   {removeFilter(filterFields[Number(value[0])].label + ' ' + value.slice(2), () =>
@@ -395,7 +410,11 @@ export function Timeline({ search = false }: { search?: boolean }) {
               </button>
             </div>
           )}
-          {invalidRange && <p role="alert">开始日期不能晚于结束日期</p>}
+          {invalidRange && (
+            <p className="browse-filter-error" role="alert">
+              开始日期不能晚于结束日期
+            </p>
+          )}
           {!filtered.length && <Empty>{entries.length ? '没有匹配的记录' : '还没有记录'}</Empty>}
           {[...new Set(filtered.map(entryMonth))]
             .sort()
@@ -433,7 +452,7 @@ function coverFor(c: Chain, entries: Entry[]) {
   return !c.hidden && c.ids.includes('sea') && entries.some((e) => e.id === 'sea' && !e.hidden)
 }
 export function Threads() {
-  const { chains, entries, push, pref, field } = useApp()
+  const { chains, entries, push, pref, field, journal, vault } = useApp()
   const tab = ['年度', '事件链'].includes(pref.section) ? pref.section : '月度'
   const [hidden, toggleHidden] = useState(false)
   const panel = useChangeMotion<HTMLDivElement>(tab, ':scope > :not(.segment)')
@@ -460,6 +479,7 @@ export function Threads() {
           {visible.map((chain) => {
             const items = entries.filter((entry) => chain.ids.includes(entry.id))
             const cover = coverFor(chain, items)
+            const icon = reviewCoverIcon(reviewCover(journal.data, 'chain', chain.id, vault))
             return (
               <button
                 key={chain.id}
@@ -468,17 +488,17 @@ export function Threads() {
                   push({ page: hidden ? 'manage' : 'chain', id: chain.id, origin: event.currentTarget })
                 }
               >
-                <SectionArt name="archive" seed={chain.id} />
+                <ReviewCoverArt kind="chain" target={chain.id} icon={icon} />
                 <span className="chain-content">
                   <strong>{chain.name}</strong>
                   <small>{items.length} 条记录</small>
-                  <small>{span(items)}</small>
+                  {span(items) && <small>{span(items)}</small>}
                 </span>
                 {hidden ? <span>恢复</span> : <ChevronRight size={19} />}
               </button>
             )
           })}
-          {!visible.length && <Empty>{hidden ? '还没有隐藏的事件链' : '选择几条记录，串起一段经历。'}</Empty>}
+          {!visible.length && <Empty>{hidden ? '暂无隐藏的事件链' : '暂无事件链'}</Empty>}
         </>
       ) : (
         <Digests annual={tab === '年度'} />
@@ -491,7 +511,7 @@ const periodName = (period: string) => (period.length === 4 ? period + ' 年' : 
 type PeriodEdit = NonNullable<Entry['periods']>[string]
 
 function Digests({ annual }: { annual: boolean }) {
-  const { entries, pref, push, vault } = useApp()
+  const { entries, pref, push, vault, journal } = useApp()
   const length = annual ? 4 : 7
   const current = today.slice(0, length)
   const periods = new Map<string, Entry[]>([[current, []]])
@@ -501,29 +521,40 @@ function Digests({ annual }: { annual: boolean }) {
     if (group) group.push(entry)
     else periods.set(period, [entry])
   }
-  const issues = [...periods.keys()].sort().reverse().map((period) => {
-    const chosen = digestRows(periods.get(period)!, period, today, pref.omitted, vault)
-      .filter(row => row.selected)
-    const first = chosen[0]?.entry
-    const preview = first?.periods?.[period]?.title || first?.title || first?.text
-    return { period, count: chosen.length, preview: preview?.trim().slice(0, 92) }
-  })
-  const feature = issues.find(issue => issue.count) ?? issues[0]
-  const rest = issues.filter(issue => issue !== feature)
+  for (const cover of journal.data.reviewCovers ?? []) {
+    if (
+      cover.kind === 'period' && !!cover.private === vault && reviewCoverIcon(cover) &&
+      cover.target.length === length && cover.target <= current && !periods.has(cover.target)
+    ) periods.set(cover.target, [])
+  }
+  const issues = [...periods.keys()]
+    .sort()
+    .reverse()
+    .map((period) => {
+      const chosen = digestRows(periods.get(period)!, period, today, pref.omitted, vault).filter(
+        (row) => row.selected,
+      )
+      const first = chosen[0]?.entry
+      const preview = first?.periods?.[period]?.title || first?.title || first?.text
+      return { period, count: chosen.length, preview: preview?.trim().slice(0, 92) }
+    })
+  const feature = issues.find((issue) => issue.count) ?? issues[0]
+  const rest = issues.filter((issue) => issue !== feature)
   function issueRow(issue: typeof feature) {
     const { period, count, preview } = issue
     const cover = issue === feature
+    const icon = reviewCoverIcon(reviewCover(journal.data, 'period', period, vault))
     return (
       <button
         key={period}
         className={'digest-card ' + (cover ? 'issue-cover' : 'issue-row')}
         onClick={(event) => push({ page: 'digest', date: period, origin: event.currentTarget })}
       >
-        <SectionArt name="issue" seed={period} />
+        <ReviewCoverArt kind="period" target={period} icon={icon} />
         <div>
           <h2>{periodName(period)}</h2>
           {preview && <span className="issue-preview">{preview}</span>}
-          <small>{count ? count + ' 条入选' : '暂无入选内容'}</small>
+          <small>{count ? count + ' 条入选' : '暂无入选'}</small>
         </div>
         <ChevronRight size={18} />
       </button>
@@ -535,11 +566,14 @@ function Digests({ annual }: { annual: boolean }) {
       {rest.map((issue, index) => {
         const year = issue.period.slice(0, 4)
         const startsYear = year !== rest[index - 1]?.period.slice(0, 4)
-        return <div key={issue.period}>
-          {(!annual && startsYear || annual && index === 0) &&
-            <h3 className="issue-year">{annual ? '其他年份' : year + ' 年'}</h3>}
-          {issueRow(issue)}
-        </div>
+        return (
+          <div key={issue.period}>
+            {((!annual && startsYear) || (annual && index === 0)) && (
+              <h3 className="issue-year">{annual ? '其他年份' : year + ' 年'}</h3>
+            )}
+            {issueRow(issue)}
+          </div>
+        )
       })}
     </div>
   )
@@ -647,7 +681,7 @@ function Digest({ period }: { period: string }) {
     const summary = evidence.get(entry.id)
     const related = chains.filter((chain) => !chain.hidden && !chain.frozen && chain.ids.includes(entry.id))
     return (
-      <article className="excerpt" key={entry.id}>
+      <article className="excerpt browse-excerpt" key={entry.id}>
         <div className="between">
           <strong>{browseDate(entry.date)}</strong>
           <small>{reason}</small>
@@ -725,22 +759,20 @@ function Digest({ period }: { period: string }) {
       <div className="stack">
         <div className="chain-lead digest-lead">
           <div aria-hidden className="hero-color" />
-          <SectionArt name="issue" seed={p} />
+          <EditableReviewCover key={p} kind="period" target={p} />
           <div>
             <h2>{title}</h2>
-            <small>
-              {chosen.length} 条入选 · 共 {rows.length} 条可回顾记录
-            </small>
+            <small>{rows.length ? `${chosen.length} 条入选 · 共 ${rows.length} 条` : '暂无记录'}</small>
           </div>
         </div>
         <div className="detail-body stack">
           {editing ? (
             <>
-              <p className="hint">补选、改标题或移除只影响本期。</p>
+              <p className="hint">仅调整本期，不影响原文。</p>
               {rows.map(({ entry, selected }) => {
                 const included = draft[entry.id]?.selected ?? selected
                 return (
-                  <article className="excerpt" key={entry.id}>
+                  <article className="excerpt browse-excerpt" key={entry.id}>
                     <div className="between">
                       <strong>{browseDate(entry.date)}</strong>
                       <button
@@ -755,6 +787,7 @@ function Digest({ period }: { period: string }) {
                     <label>
                       本期标题
                       <input
+                        placeholder="选填"
                         value={draft[entry.id]?.title ?? entry.periods?.[p]?.title ?? ''}
                         disabled={busy}
                         onChange={(event) => patch(entry, { title: event.target.value })}
@@ -769,10 +802,10 @@ function Digest({ period }: { period: string }) {
               })}
               <div className="actions">
                 <button className="soft" disabled={busy} onClick={stopEditing}>
-                  取消调整
+                  取消
                 </button>
                 <button className="primary" disabled={busy} onClick={() => void save()}>
-                  保存本期调整
+                  保存
                 </button>
               </div>
             </>
@@ -788,9 +821,7 @@ function Digest({ period }: { period: string }) {
                   <ChevronRight size={17} />
                 </button>
               </div>
-              {!groups.length && (
-                <Empty>{rows.length ? '这段时间暂无入选内容' : '这段时间暂无可回顾的记录'}</Empty>
-              )}
+              {!groups.length && <Empty>{rows.length ? '本期暂无入选内容' : '本期暂无记录'}</Empty>}
               {groups.map(([first, ...duplicates]) => (
                 <section className="stack" key={first.entry.id}>
                   {excerpt(first)}
@@ -984,7 +1015,7 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
         {preview ? (
           <>
             <h3>{preview.label}预览</h3>
-            <p className="hint">只调整下方的事件链，原文、大事记和计划不变。</p>
+            <p className="hint">仅调整事件链，原文与计划不变。</p>
             {preview.changes.map(({ before, after }) => {
               const added = after?.ids.filter((id) => !before?.ids.includes(id)) ?? []
               const removed = before?.ids.filter((id) => !after?.ids.includes(id)) ?? []
@@ -997,11 +1028,11 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
                       : (after ?? before)!.name}
                   </h3>
                   {after?.frozen ? (
-                    <p>来源链将并入目标链</p>
+                    <p className="hint">将并入所选事件链</p>
                   ) : after?.hidden ? (
-                    <p>从常规事件链列表隐藏</p>
+                    <p className="hint">将移至「已隐藏」，可随时恢复</p>
                   ) : before?.hidden ? (
-                    <p>恢复到常规事件链列表</p>
+                    <p className="hint">将恢复显示</p>
                   ) : null}
                   <ChainPreviewNodes entries={entries} ids={added} heading="加入" />
                   <ChainPreviewNodes entries={entries} ids={removed} heading="移出" />
@@ -1016,7 +1047,7 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
             })}
             <div className="actions">
               <button className="soft" disabled={busy} onClick={() => setPreview(undefined)}>
-                返回调整
+                返回
               </button>
               <button className="primary" disabled={busy} onClick={() => void commit(preview)}>
                 确认{preview.label}
@@ -1026,9 +1057,9 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
         ) : original?.hidden ? (
           <>
             <h3>{original.name}</h3>
-            <p>{initial.length} 条记录</p>
+            <p className="hint">{initial.length} 条记录</p>
             <button
-              className="primary"
+              className="primary full"
               onClick={() =>
                 setPreview({
                   label: '恢复',
@@ -1041,29 +1072,32 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
           </>
         ) : (
           <>
-            {source &&
-              available
-                .filter((item) => !item.ids.includes(source.id))
-                .map((item) => (
-                  <Row
-                    key={item.id}
-                    icon={<Layers size={18} />}
-                    detail="加入此链"
-                    onClick={() =>
-                      setPreview({
-                        label: '加入',
-                        changes: [
-                          {
-                            before: item,
-                            after: { ...item, manual: true, ids: clean([...item.ids, source.id]) },
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    {item.name}
-                  </Row>
-                ))}
+            {source && !!available.filter((item) => !item.ids.includes(source.id)).length && (
+              <div className="browse-list">
+                {available
+                  .filter((item) => !item.ids.includes(source.id))
+                  .map((item) => (
+                    <Row
+                      key={item.id}
+                      icon={<Layers size={18} />}
+                      detail="加入"
+                      onClick={() =>
+                        setPreview({
+                          label: '加入',
+                          changes: [
+                            {
+                              before: item,
+                              after: { ...item, manual: true, ids: clean([...item.ids, source.id]) },
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      {item.name}
+                    </Row>
+                  ))}
+              </div>
+            )}
             {original && (
               <Segment
                 items={['编辑', '拆分', '合并']}
@@ -1076,9 +1110,9 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
             )}
             {mode === '合并' ? (
               <label>
-                合入事件链
+                合并到
                 <select value={target} onChange={(event) => setTarget(event.target.value)}>
-                  <option value="">选择要合并到的事件链</option>
+                  <option value="">选择事件链</option>
                   {available.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
@@ -1089,38 +1123,38 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
             ) : (
               <>
                 <label>
-                  {mode === '拆分' ? '新链名称' : source ? '也可新建事件链' : '名称'}
+                  {mode === '拆分' ? '新事件链名称' : source ? '新建事件链' : '名称'}
                   <input
                     placeholder="给这段经历起个名字"
                     value={mode === '拆分' ? split : name}
                     onChange={(event) => (mode === '拆分' ? setSplit : rename)(event.target.value)}
                   />
                 </label>
-                <p className="hint">
-                  {mode === '拆分'
-                    ? '勾选要放到新链的节点，原链至少保留一条。'
-                    : '取消勾选可将节点从这条链移出。'}
-                </p>
-                <div>
-                  {selectable.map((entry) => (
-                    <button
-                      className="row pick"
-                      aria-pressed={selected.includes(entry.id)}
-                      key={entry.id}
-                      onClick={() => pick((current) => toggle(current, entry.id))}
-                    >
-                      <i>{selected.includes(entry.id) && <Check size={15} />}</i>
-                      <span>
-                        <small>{browseDate(entry.date)}</small>
-                        {entry.text}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                {mode === '拆分' && <p className="hint">勾选要拆出的记录，原事件链至少保留 1 条。</p>}
+                {selectable.length ? (
+                  <div className="browse-list">
+                    {selectable.map((entry) => (
+                      <button
+                        className="row pick"
+                        aria-pressed={selected.includes(entry.id)}
+                        key={entry.id}
+                        onClick={() => pick((current) => toggle(current, entry.id))}
+                      >
+                        <i>{selected.includes(entry.id) && <Check size={15} />}</i>
+                        <span>
+                          <small>{browseDate(entry.date)}</small>
+                          {entry.text}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty>暂无可选记录</Empty>
+                )}
               </>
             )}
             <button
-              className="primary"
+              className="primary full"
               onClick={previewEdit}
               disabled={
                 mode === '合并'
@@ -1137,18 +1171,20 @@ function ChainEditor({ layer, chain }: { layer: Layer; chain?: Chain }) {
               预览{mode === '编辑' ? '变更' : mode}
             </button>
             {original && mode === '编辑' && (
-              <Row
-                icon={<EyeOff />}
-                onClick={() =>
-                  setPreview({
-                    label: '隐藏',
-                    closeDetail: true,
-                    changes: [{ before: original, after: { ...original, ids: initial, hidden: true } }],
-                  })
-                }
-              >
-                隐藏事件链
-              </Row>
+              <div className="browse-list">
+                <Row
+                  icon={<EyeOff />}
+                  onClick={() =>
+                    setPreview({
+                      label: '隐藏',
+                      closeDetail: true,
+                      changes: [{ before: original, after: { ...original, ids: initial, hidden: true } }],
+                    })
+                  }
+                >
+                  隐藏事件链
+                </Row>
+              </div>
             )}
           </>
         )}
@@ -1201,8 +1237,8 @@ function chainEvidence(chain: Chain, entry: Entry, nodes: Entry[]) {
   )
   const links = peers.filter((peer) => peer.source === entry.id || entry.source === peer.id)
   const lines = []
-  if (objects.length) lines.push('相同对象名称：' + objects.join('、'))
-  if (links.length) lines.push('有 ' + links.length + ' 条直接续记关系')
+  if (objects.length) lines.push('相同对象：' + objects.join('、'))
+  if (links.length) lines.push('关联续记 ' + links.length + ' 条')
   const group = /^offline:[01]:(.+)$/.exec(chain.id)?.[1]
   if (group && !chain.manual) {
     const place = group.match(/^(.+?(?:大道|路|街|巷|弄|小区))/)?.[1]
@@ -1211,7 +1247,7 @@ function chainEvidence(chain: Chain, entry: Entry, nodes: Entry[]) {
   }
   const phase = isFactEntry(entry) ? milestone(entry) : ''
   if (lines.length && phase) lines.push(phase)
-  return lines.length ? lines.join(' · ') : chain.manual ? '此链经过手动调整' : '来自已保存的事件链'
+  return lines.length ? lines.join(' · ') : chain.manual ? '手动整理' : '已保存关联'
 }
 
 export function ThreadLayers({ layer }: { layer: Layer }) {
@@ -1242,11 +1278,11 @@ export function ThreadLayers({ layer }: { layer: Layer }) {
       <div className="stack">
         <div className={'chain-lead' + (cover ? ' cover' : '')}>
           <div aria-hidden className="hero-color" />
-          <SectionArt name="archive" seed={chain.id} />
+          <EditableReviewCover key={chain.id} kind="chain" target={chain.id} />
           <div>
             <h2>{chain.name}</h2>
             <small>
-              {items.length} 条记录　{span(items)}
+              {items.length} 条记录{span(items) ? ' · ' + span(items) : ''}
             </small>
           </div>
         </div>
@@ -1263,13 +1299,13 @@ export function ThreadLayers({ layer }: { layer: Layer }) {
               续记
             </button>
           </div>
-          {!items.length && <Empty>这条事件链暂无记录</Empty>}
+          {!items.length && <Empty>暂无记录</Empty>}
           <div className="chain-path">
             {why ? (
               items.map((entry) => (
                 <section key={entry.id}>
                   <Feed items={[entry]} />
-                  <p className="hint">{chainEvidence(chain, entry, items)}</p>
+                  <p className="hint browse-evidence">{chainEvidence(chain, entry, items)}</p>
                 </section>
               ))
             ) : (
@@ -1287,6 +1323,8 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
   const dates = Array.from({ length: 7 }, (_, i) => add(today, i + offset - 6))
   const counts = dates.map((d) => entries.filter((e) => e.date === d))
   const selectedIndex = dates.indexOf(day)
+  const viewport = useRef<HTMLDivElement>(null)
+  useDayStrip(viewport, dates[0] + day)
   const n = day ? counts[selectedIndex]?.length || 0 : counts.flat().length
   const spotName = day || dates[0]
   const label = day || (!offset ? '最近七天' : '这七天')
@@ -1364,7 +1402,7 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
           </span>
         </div>
       </div>
-      <div className="wm-bars-viewport">
+      <div ref={viewport} className="wm-bars-viewport">
         <div
           key={offset}
           className="bars wm-bars"

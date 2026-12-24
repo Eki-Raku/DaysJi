@@ -5,7 +5,7 @@
  */
 
 .wm-rhythm {
-  --wm-gap: 4px;
+  --wm-gap: 0px;
   --wm-spatial-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --wm-effects-ease: cubic-bezier(0.2, 0, 0, 1);
   --wm-pill-bg: #ffffff6b;
@@ -70,8 +70,20 @@
   overflow: clip;
   padding: 3px;
   margin: -3px;
+  margin-inline: clamp(-17px, calc(50% - 171px), -3px);
+  padding-inline: clamp(0px, calc(50% - 151px), 3px);
 }
 
+@container week-chart (width < 302px) {
+  .wm-bars-viewport {
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-inline: contain;
+  }
+  .wm-rhythm .wm-bars {
+    min-width: 336px;
+  }
+}
 .wm-rhythm .wm-bars {
   position: relative;
   gap: var(--wm-gap);
@@ -138,7 +150,30 @@
 
 .wm-range-label {
   display: inline-block;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
+  line-height: 1.45;
+}
+.wm-rhythm {
+  container: week-chart / inline-size;
+}
+@container week-chart (max-width: 14rem) {
+  .wm-rhythm .wm-spot-stage {
+    display: none;
+  }
+  .wm-rhythm .bars b {
+    width: 100%;
+    height: auto;
+    min-height: 1.45em;
+  }
+  .wm-rhythm .wm-controls-center {
+    overflow: visible;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wm-rhythm .controls {
+    gap: 10px;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -17,9 +17,10 @@ const { outputFiles: [module] } = await build({
   stdin: {
     resolveDir: new URL('..', import.meta.url).pathname,
     contents: `
-      export { blank } from './src/journal'
-      export { signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict, previewVault, enableVault } from './src/sync'
-      export { recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf } from './src/replica'
+      export { blank, partition } from './src/journal'
+      export { signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict, previewVault, enableVault, privateBook, withPrivate } from './src/sync'
+      export { recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId } from './src/replica'
+      export { reviewCover, reviewCoverIcon, saveReviewCover } from './src/reviewRules'
       export { encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret } from './src/vaultSync'
     `,
   },
@@ -28,8 +29,10 @@ const { outputFiles: [module] } = await build({
 const bundled = { exports: {} }
 new Function('module', 'exports', module.text)(bundled, bundled.exports)
 const {
-  blank, signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict, previewVault, enableVault,
-  recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf,
+  blank, partition, signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict,
+  previewVault, enableVault, privateBook, withPrivate,
+  recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId,
+  reviewCover, reviewCoverIcon, saveReviewCover,
   encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret,
 } = bundled.exports
 const user = { userId: 'account', deviceId: 'device-a', token: 'fixture', email: 'fixture@example.test' }
@@ -70,6 +73,92 @@ function mock(initial = [], options = {}) {
   return { records, batches }
 }
 const sync = (s, progress) => syncBook(s, () => true, progress)
+
+test('封面图标按月份、年份和事件链独立保存，重载和另一设备收到同一封面', async () => {
+  const state = { ...blank(), session: user, meta: fresh() }
+  const source = { ...make('original', '原文'), icon: 'journal', periods: { '2026-04': { title: '本期标题' } } }
+  const chain = { id: 'home', name: '安家', ids: [source.id] }
+  state.data = { entries: [source], chains: [chain], plans: [] }
+  const icon = (data, kind, target) => reviewCoverIcon(reviewCover(data, kind, target, false))
+  const setCover = async (data, kind, target, motif, expected = null) =>
+    saveReviewCover(data, { id: await reviewCoverId(kind, target), kind, target, icon: motif }, expected)
+  assert.equal(icon(state.data, 'period', '2026-04'), undefined)
+  assert.equal(icon(state.data, 'chain', chain.id), undefined)
+  let data = await setCover(state.data, 'period', '2026-04', 'boat')
+  data = await setCover(data, 'period', '2026', 'house')
+  data = await setCover(data, 'period', '2026-03', 'cup')
+  data = await setCover(data, 'chain', chain.id, 'camera')
+  assert.equal(data.entries, state.data.entries)
+  assert.equal(data.chains, state.data.chains)
+  await assert.rejects(setCover(data, 'chain', chain.id, 'car'), /封面图标已更新/)
+  await assert.rejects(setCover({ ...data, chains: [] }, 'chain', chain.id, 'car', 'camera'), /事件链已更新/)
+  assert.equal(icon(data, 'period', '2026-05'), undefined)
+  assert.equal(icon(data, 'period', '2025'), undefined)
+  const options = {}
+  mock([], options)
+  const saved = await sync(JSON.parse(JSON.stringify({ ...state, data })))
+  const second = { ...user, deviceId: 'device-b' }
+  options.deviceId = second.deviceId
+  const received = await sync({ ...blank(), session: second, meta: fresh() })
+  assert.deepEqual(received.data.entries, [source])
+  assert.deepEqual(received.data.chains, [chain])
+  assert.equal(icon(received.data, 'period', '2026-03'), 'cup')
+  assert.equal(icon(received.data, 'period', '2026-04'), 'boat')
+  assert.equal(icon(received.data, 'period', '2026'), 'house')
+  assert.equal(icon(received.data, 'chain', chain.id), 'camera')
+  const reset = await setCover(received.data, 'period', '2026-04', null, 'boat')
+  await sync({ ...received, data: reset })
+  options.deviceId = user.deviceId
+  const restored = await sync(saved)
+  assert.equal(icon(restored.data, 'period', '2026-04'), undefined)
+  assert.equal(icon(restored.data, 'period', '2026'), 'house')
+  assert.equal(icon(restored.data, 'chain', chain.id), 'camera')
+  const editedAgain = await setCover(restored.data, 'period', '2026-04', 'plant')
+  assert.equal(icon((await sync({ ...restored, data: editedAgain })).data, 'period', '2026-04'), 'plant')
+})
+
+test('私密封面图标只进入私密分区，同期普通封面与密文恢复独立', async () => {
+  const state = blank()
+  const target = '2026-04'
+  const id = await reviewCoverId('period', target)
+  const common = { id, target, kind: 'period' }
+  const publicCover = { ...common, icon: 'cup' }
+  const privateCover = { ...common, icon: 'heart', private: true }
+  const chain = { id: 'private-chain', name: '私密事件链', ids: [], private: true }
+  const chainCover = {
+    id: await reviewCoverId('chain', chain.id), kind: 'chain', target: chain.id, icon: 'books', private: true,
+  }
+  state.data.chains = [chain]
+  const ordinary = saveReviewCover(state.data, publicCover, null)
+  state.data = saveReviewCover(ordinary, privateCover, null)
+  state.data = saveReviewCover(state.data, chainCover, null)
+  assert.deepEqual(partition(state, false).data.reviewCovers, [publicCover])
+  assert.deepEqual(partition(state, true).data.reviewCovers, [privateCover, chainCover])
+  assert.deepEqual(publicRows(state.data, state.pref), publicRows(ordinary, state.pref))
+  const variant = privateBook({ ...state, data: { ...state.data,
+    reviewCovers: [{ ...privateCover, icon: 'books' }, chainCover] } })
+  const conflict = reviewSecret(undefined, privateBook(state), variant)
+  assert.equal(conflict.reviews.length, 1)
+  const coverKey = conflict.reviews[0].key
+  assert.throws(() => resolveSecret(conflict, { [coverKey]: 'both' }), /同一封面/)
+  for (const [choice, icon] of [['local', 'heart'], ['remote', 'books']]) {
+    const choiceState = withPrivate(state, resolveSecret(conflict, { [coverKey]: choice }))
+    assert.equal(reviewCoverIcon(reviewCover(choiceState.data, 'period', target, true)), icon)
+  }
+  const local = privateBook(state)
+  const empty = privateBook(blank())
+  const key = recoveryCode()
+  const row = { ...await encryptedChange('vault', user.userId, 0, local, key), version: 1 }
+  const incoming = await openSealed(row, key, user.userId)
+  const restored = withPrivate({ ...state, data: ordinary }, resolveSecret(reviewSecret(undefined, empty, incoming), {}))
+  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'period', target, false)), 'cup')
+  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'period', target, true)), 'heart')
+  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'chain', chain.id, true)), 'books')
+  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'chain', chain.id, false)), undefined)
+  const changed = { data: saveReviewCover(local.data, { ...privateCover, icon: null }, 'heart'), omitted: [] }
+  const reconciled = resolveSecret(reviewSecret(local, local, changed), {})
+  assert.equal(reviewCover(reconciled.data, 'period', target, true).icon, null)
+})
 
 test('首次提交已收、回执丢失、删除后从持久状态重试只产生墓碑', async () => {
   const state = { ...blank(), session: user, meta: fresh() }

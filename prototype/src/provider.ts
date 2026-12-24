@@ -76,3 +76,46 @@ export function suggestion(raw: string, e: Entry): Digest {
           : 'pending',
   }
 }
+
+// Port of KnowMyShare 8e9f257, kms/ai/AiProtocol.kt. Unknown aliases stay selectable.
+const textOnlyModelPrefixes = [
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'deepseek-coder',
+  'deepseek-v2',
+  'deepseek-v3',
+  'deepseek-r1',
+  'gpt-3.5',
+  'o1-mini',
+  'o1-preview',
+  'o3-mini',
+  'babbage-002',
+  'davinci-002',
+  'text-davinci',
+  'text-curie',
+  'text-babbage',
+  'text-ada',
+  'text-embedding',
+  'embedding-',
+  'bge-',
+  'voyage-',
+  'whisper-',
+  'tts-',
+  'dall-e-',
+  'text-moderation',
+  'omni-moderation',
+  'claude-2',
+  'claude-instant',
+  'qwq-',
+  'qwen-coder',
+  'qwen2.5-coder',
+  'qwen3-coder',
+]
+export function isKnownTextOnlyModel(id: string) {
+  const name = id.trim().toLowerCase().split('/').pop()?.split(':')[0] ?? ''
+  return textOnlyModelPrefixes.some((prefix) =>
+    prefix.endsWith('-')
+      ? name.startsWith(prefix)
+      : name === prefix || name.startsWith(prefix + '-') || name.startsWith(prefix + '.'),
+  )
+}

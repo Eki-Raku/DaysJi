@@ -58,7 +58,9 @@ class MainActivity : Activity() {
     private val session = VaultSession()
     private val googleAuth = GoogleAuth()
     private val updater by lazy { AppUpdate(this) }
-    private val voice by lazy { Voice(this, ::canStartVoice, ::requestVoicePermission) }
+    private val voice by lazy {
+        Voice(this, ::canStartVoice, ::requestVoicePermission, page::sendVoiceLevel, page::sendVoicePartial)
+    }
 
     private var pageClosed = false
     private var ready = false
@@ -358,6 +360,7 @@ class MainActivity : Activity() {
                 "unlock" -> unlock(id)
                 "save" -> save(id, args)
                 "lock" -> {
+                    voice.cancelAll()
                     lock()
                     reply(id, Outcome(null, null))
                 }

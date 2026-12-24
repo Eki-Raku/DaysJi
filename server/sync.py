@@ -5,7 +5,7 @@ import json
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from .auth import APIError, Session
 from . import vault_access
@@ -74,12 +74,35 @@ class Entry(Ordinary):
     ignored: bool | None = None
 
 
+class ReviewCover(Input):
+    target: Identifier
+    icon: Literal[
+        "journal", "alarm", "camera", "shoe", "cup", "books", "house", "boat", "plant",
+        "cake", "gift", "heart", "case", "car", "mountain", "music", "flower", "meal",
+    ] | None
+
+
 class Chain(Ordinary):
     name: str
     ids: list[Identifier]
     hidden: bool | None = None
     manual: bool | None = None
     frozen: bool | None = None
+    reviewCover: ReviewCover | None = None
+
+    @model_validator(mode="after")
+    def validate_review_cover(self):
+        slot = re.fullmatch(r"review-cover:(period|chain):[a-f0-9]{64}", self.id)
+        if not slot and self.reviewCover is None:
+            return self
+        if not slot or self.reviewCover is None or not self.hidden or not self.frozen or self.ids:
+            raise ValueError("invalid review cover")
+        target = self.reviewCover.target
+        if slot[1] == "period" and not re.fullmatch(r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]))?", target):
+            raise ValueError("invalid period")
+        if self.id.rsplit(":", 1)[1] != hashlib.sha256(json_text(target).encode("utf-8")).hexdigest():
+            raise ValueError("invalid review cover target")
+        return self
 
 
 class Plan(Ordinary):

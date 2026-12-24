@@ -10,10 +10,8 @@ import { useState, useEffect, useRef, useLayoutEffect, type KeyboardEvent } from
 import {
   Bell,
   CalendarDays,
-  Camera,
   Check,
   ChevronDown,
-  ChevronRight,
   Hash,
   Layers,
   LockKeyhole,
@@ -28,7 +26,7 @@ import {
 } from 'lucide-react'
 import { useApp, createEntry, nice, type Layer } from './store'
 import { today, add } from './model'
-import { Sheet, Row, useKeyboardInset } from './ui'
+import { Sheet, Row, focusableIn } from './ui'
 import type { Entry, Unit } from './types'
 import {
   buildDraftPayload,
@@ -42,6 +40,7 @@ import {
   hasMeaningfulText,
   isEmptyLegacyDraft,
   isFutureEntryDate,
+  isValidEntryDate,
   isSnapshotDirty,
   isUnoccurredText,
   mergeInferredFields,
@@ -49,7 +48,6 @@ import {
   resolveDetailMotif,
   switchDatePrecision,
   type ComposerEntry,
-  type EntryDatePrecision,
   type LeaveAction,
   type PlanMoveMode,
 } from './composerLogic'
@@ -91,9 +89,7 @@ function trapDialogKeyDown(
     return
   }
   if (event.key === 'Tab' && container) {
-    const list = container.querySelectorAll<HTMLElement>(
-      'button:enabled,input:enabled,select:enabled,textarea:enabled',
-    )
+    const list = focusableIn(container)
     if (!list.length) return
     const first = list[0]
     const last = list[list.length - 1]
@@ -229,6 +225,98 @@ function IconPickerDialog({
   )
 }
 
+function composerDateLabel(value: string) {
+  if (!value) return '选择日期'
+  if (value === '待定') return '年份待定'
+  const [year, month, day] = value.split('-')
+  return year + '年' + (month ? Number(month) + '月' : '') + (day ? Number(day) + '日' : '')
+}
+
+function EntryDatePicker({
+  value,
+  onDone,
+  close,
+  trigger,
+}: {
+  value: string
+  onDone: (date: string) => void
+  close: () => void
+  trigger: React.RefObject<HTMLButtonElement | null>
+}) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useOverlayFocus(true, dialog, trigger)
+  const [mode, select] = useState(getDatePrecision(value))
+  const [day, setDay] = useState(switchDatePrecision(value, 'day'))
+  const [month, setMonth] = useState(switchDatePrecision(value, 'month'))
+  const date =
+    mode === 'day' ? day : mode === 'month' ? month : getDatePrecision(value) === 'pending' ? value : '待定'
+  return (
+    <div
+      className="composer-overlay"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) close()
+      }}
+    >
+      <div
+        ref={dialog}
+        className="composer-dialog"
+        role="dialog"
+        aria-modal
+        aria-label="发生日期"
+        onKeyDown={(ev) => trapDialogKeyDown(ev, dialog.current, close)}
+      >
+        <div className="composer-dialog-head">
+          <h3>发生日期</h3>
+          <button
+            type="button"
+            className="link"
+            disabled={!isValidEntryDate(date)}
+            onClick={() => onDone(date)}
+          >
+            完成
+          </button>
+        </div>
+        <div className="composer-dialog-body">
+          <div className="composer-precision" role="group" aria-label="日期范围">
+            {(
+              [
+                ['day', '年月日'],
+                ['month', '仅年月'],
+                ['pending', '年份待定'],
+              ] as const
+            ).map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={mode === key} onClick={() => select(key)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode !== 'pending' && (
+            <label className="composer-date-input">
+              <CalendarDays size={18} aria-hidden />
+              {date ? composerDateLabel(date) : mode === 'month' ? '选择年月' : '选择日期'}
+              <input
+                key={mode}
+                type={mode === 'day' ? 'date' : 'month'}
+                aria-label={mode === 'day' ? '选择日期' : '选择年月'}
+                value={date}
+                onChange={(ev) => {
+                  if (mode === 'day') {
+                    setDay(ev.target.value)
+                    setMonth(switchDatePrecision(ev.target.value, 'month'))
+                  } else {
+                    setMonth(ev.target.value)
+                    if (!day.startsWith(ev.target.value + '-')) setDay('')
+                  }
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Write({ l }: { l: Layer }) {
   const app = useApp()
   const { entries, chains, plans, clear, pop, notify, push, ask, vault, pref, setDraft, setDate, tab } = app
@@ -245,7 +333,7 @@ function Write({ l }: { l: Layer }) {
     tags: string
     chain: string
     remind: boolean
-    extra: boolean
+    manual: boolean
   } | null>(null)
   if (!initRef.current) {
     const base: ComposerEntry = editing
@@ -267,7 +355,7 @@ function Write({ l }: { l: Layer }) {
     const initTags = base.tags.join('、')
     const initChain = l.chain ?? (hasRestoredDraft ? rawDraft?.draftChain || '' : '')
     const initRemind = hasRestoredDraft && !!base.private === vault ? Boolean(rawDraft?.draftRemind) : false
-    const initExtra =
+    const initManual =
       !!src ||
       !!editing ||
       (hasRestoredDraft &&
@@ -283,7 +371,7 @@ function Write({ l }: { l: Layer }) {
       tags: initTags,
       chain: initChain,
       remind: initRemind,
-      extra: initExtra,
+      manual: initManual,
     }
   }
 
@@ -298,11 +386,9 @@ function Write({ l }: { l: Layer }) {
   )
 
   const [e, set] = useState<ComposerEntry>(initRef.current.entry)
-  const [precision, setPrecision] = useState<EntryDatePrecision>(
-    getDatePrecision(initRef.current.entry.date),
-  )
+  const precision = getDatePrecision(e.date)
   const [precisionOpen, setPrecisionOpen] = useState(false)
-  const [extra, expand] = useState(initRef.current.extra)
+  const [extra, expand] = useState(false)
   const [tags, setTags] = useState(initRef.current.tags)
   const [chain, join] = useState(initRef.current.chain)
   const [remind, alarm] = useState(initRef.current.remind)
@@ -312,16 +398,25 @@ function Write({ l }: { l: Layer }) {
   const [leaveMode, setLeaveMode] = useState<Exclude<LeaveAction, 'close'> | null>(null)
   const [editPlanConfirm, setEditPlanConfirm] = useState(false)
 
-  const composerRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const [preview, setPreview] = useState<{text: string; caret: number} | null>(null)
+  useLayoutEffect(() => {
+    const editor = bodyRef.current
+    if (!editor || !preview) return
+    editor.setSelectionRange(preview.caret, preview.caret)
+    if (preview.caret === preview.text.length) editor.scrollTop = editor.scrollHeight
+  }, [preview])
+  const dateBtnRef = useRef<HTMLButtonElement>(null)
   const iconBtnRef = useRef<HTMLButtonElement>(null)
+  const tagsDialogRef = useRef<HTMLDivElement>(null)
+  const tagsButtonRef = useRef<HTMLButtonElement>(null)
   const leaveDialogRef = useRef<HTMLDivElement>(null)
   const planDialogRef = useRef<HTMLDivElement>(null)
   const savingRef = useRef(false)
   const cleanedLegacyRef = useRef(false)
   const touchedFieldsRef = useRef({ tags: false, object: false, action: false })
 
-  useKeyboardInset(composerRef)
+  useOverlayFocus(extra, tagsDialogRef, tagsButtonRef)
   useOverlayFocus(!!leaveMode, leaveDialogRef)
   useOverlayFocus(editPlanConfirm, planDialogRef)
 
@@ -380,12 +475,6 @@ function Write({ l }: { l: Layer }) {
     if (saveError) setSaveError('')
   }
 
-  const handlePrecisionChange = (nextPrecision: EntryDatePrecision) => {
-    setPrecision(nextPrecision)
-    setPrecisionOpen(false)
-    patch({ date: switchDatePrecision(e.date, nextPrecision) })
-  }
-
   const executeSave = async () => {
     if (savingRef.current || !canSubmit) return
     savingRef.current = true
@@ -440,7 +529,8 @@ function Write({ l }: { l: Layer }) {
       if (
         (pref.ai || e.private) &&
         !editing &&
-        !extra &&
+        !initRef.current?.manual &&
+        !Object.values(touchedFieldsRef.current).some(Boolean) &&
         !isUnoccurred &&
         !isFuture &&
         !changed &&
@@ -461,13 +551,16 @@ function Write({ l }: { l: Layer }) {
         return
       }
       setEditPlanConfirm(false)
-      if (tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
-      clear()
+      const parent = app.layers.at(-2)
+      const returning = !!parent && !changed
+      if (!returning && tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
+      if (returning) pop()
+      else clear()
       if (remind && !changed) push({ page: 'rule', source: next.id })
-      else if (!changed && pref.ai && suggestion(next)) push({ page: 'entry', id: next.id })
+      else if (!changed && !editing && pref.ai && suggestion(next)) push({ page: 'entry', id: next.id })
       notify(
         changed ? '已保存到私密区' : editing ? '已更新记录' : '已保存到本机',
-        changed ? undefined : next.id,
+        changed || (returning && editing) ? undefined : next.id,
       )
     } catch (err) {
       setSaveError(err instanceof Error && err.message ? err.message : '保存未完成，已保留当前内容，请重试')
@@ -478,6 +571,7 @@ function Write({ l }: { l: Layer }) {
   }
 
   const done = () => {
+    if (preview) return
     if (savingRef.current || !canSubmit) return
     if (editing && linkedEditPlans.length > 0 && e.date.trim() !== editing.date.trim()) {
       setEditPlanConfirm(true)
@@ -548,6 +642,14 @@ function Write({ l }: { l: Layer }) {
 
   const leave = () => {
     if (savingRef.current) return
+    if (extra) {
+      expand(false)
+      return
+    }
+    if (precisionOpen) {
+      setPrecisionOpen(false)
+      return
+    }
     if (pickerOpen) {
       setPickerOpen(false)
       return
@@ -600,106 +702,47 @@ function Write({ l }: { l: Layer }) {
 
   const title = editing ? '编辑记录' : src || chain ? '续记' : hasRestoredDraft ? '继续草稿' : '记一条'
   const bottomLabel = saving ? '保存中…' : editing ? '保存修改' : '保存记录'
-  const showDraftButton = mode === 'draft' || (mode === 'new' && dirty)
-  const precisionLabels: Record<EntryDatePrecision, string> = {
-    day: '具体日',
-    month: '仅年月',
-    pending: '年份待定',
-  }
   const hasExtraValues = Boolean(parsedTags.length || e.object.trim() || e.action.trim())
-  const dateNote =
-    e.date === today
-      ? ''
-      : precision === 'pending'
-        ? e.date === '待定'
-          ? '不计入具体日、间隔或自动提醒'
-          : `将记录在 ${formatEntryDateLabel(e.date, today)}`
-        : precision === 'month'
-          ? e.date
-            ? `将记录在 ${e.date} · 不计入具体日或提醒`
-            : '请选择年月'
-          : `将记录在 ${e.date || '所选具体日期'}`
+  const dateLabel = composerDateLabel(e.date)
 
   return (
     <Sheet
       title={title}
       onClose={leave}
       right={
-        <button
-          type="button"
-          className="composer-top-save"
-          disabled={!canSubmit || saving}
-          aria-busy={saving || undefined}
-          onClick={done}
-        >
-          {saving ? '保存中' : '保存'}
-        </button>
+        editing ? (
+          <span className="composer-scope-static" data-private={vault || undefined}>
+            {vault ? <LockKeyhole size={14} aria-hidden /> : <LockKeyholeOpen size={14} aria-hidden />}
+            <span>{vault ? '私密' : '普通'}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className={`composer-scope${e.private ? ' composer-scope--private' : ''}`}
+            onClick={flip}
+          >
+            {e.private ? <LockKeyhole size={15} aria-hidden /> : <LockKeyholeOpen size={15} aria-hidden />}
+            <span>{e.private ? '私密' : '普通'}</span>
+          </button>
+        )
       }
     >
-      <div className="composer" ref={composerRef} data-private-draft={e.private || undefined}>
+      <div className="composer" data-private-draft={e.private || undefined}>
         <div className="composer-scroll">
           <div className="composer-header">
             <div className="composer-meta-row">
-              {precision === 'pending' ? (
-                <button
-                  type="button"
-                  className="composer-date-trigger composer-date-trigger--pending"
-                  aria-label="发生日期：年份待定"
-                  aria-expanded={precisionOpen}
-                  onClick={() => setPrecisionOpen((v) => !v)}
-                >
-                  <CalendarDays size={16} aria-hidden />
-                  <span>{formatEntryDateLabel(e.date, today)}</span>
-                  <ChevronDown
-                    size={14}
-                    aria-hidden
-                    className={precisionOpen ? 'composer-caret composer-caret--open' : 'composer-caret'}
-                  />
-                </button>
-              ) : precision === 'month' ? (
-                <label className="composer-date-trigger">
-                  <CalendarDays size={16} aria-hidden />
-                  <span>{formatEntryDateLabel(e.date, today)}</span>
-                  <ChevronDown size={14} aria-hidden className="composer-caret" />
-                  <input
-                    type="month"
-                    aria-label="发生年月"
-                    value={/^\d{4}-(?:0[1-9]|1[0-2])$/.test(e.date) ? e.date : ''}
-                    onChange={(ev) => patch({ date: ev.target.value })}
-                  />
-                </label>
-              ) : (
-                <label className="composer-date-trigger">
-                  <CalendarDays size={16} aria-hidden />
-                  <span>{formatEntryDateLabel(e.date, today)}</span>
-                  <ChevronDown size={14} aria-hidden className="composer-caret" />
-                  <input
-                    type="date"
-                    aria-label="发生日期"
-                    value={e.date.length === 10 ? e.date : ''}
-                    onChange={(ev) => patch({ date: ev.target.value })}
-                  />
-                </label>
-              )}
-
-              {editing ? (
-                <span className="composer-scope-static" data-private={vault || undefined}>
-                  {vault ? <LockKeyhole size={14} aria-hidden /> : <LockKeyholeOpen size={14} aria-hidden />}
-                  <span>{vault ? '私密' : '普通'}</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className={`composer-scope${e.private ? ' composer-scope--private' : ''}`}
-                  onClick={flip}
-                >
-                  {e.private ? <LockKeyhole size={15} aria-hidden /> : <LockKeyholeOpen size={15} aria-hidden />}
-                  <span>{e.private ? '私密' : '普通'}</span>
-                </button>
-              )}
-            </div>
-
-            <div className="composer-submeta-row">
+              <button
+                type="button"
+                className="composer-date"
+                ref={dateBtnRef}
+                aria-haspopup="dialog"
+                aria-expanded={precisionOpen}
+                aria-label={`发生日期，${dateLabel}`}
+                onClick={() => setPrecisionOpen(true)}
+              >
+                <CalendarDays size={18} aria-hidden />
+                <span>{dateLabel}</span>
+              </button>
               <button
                 ref={iconBtnRef}
                 type="button"
@@ -713,60 +756,14 @@ function Write({ l }: { l: Layer }) {
                 <span>{e.icon ? motifLabels[e.icon] : '自动'}</span>
                 <ChevronDown size={13} aria-hidden className="composer-caret" />
               </button>
-
-              <button
-                type="button"
-                className={`composer-precision-toggle${precisionOpen || precision !== 'day' ? ' is-open' : ''}`}
-                aria-expanded={precisionOpen}
-                aria-controls="composer-precision-panel"
-                aria-label={`日期精度：${precisionLabels[precision]}`}
-                onClick={() => setPrecisionOpen((v) => !v)}
-              >
-                <span>{precisionLabels[precision]}</span>
-                <ChevronDown
-                  size={13}
-                  aria-hidden
-                  className={precisionOpen ? 'composer-caret composer-caret--open' : 'composer-caret'}
-                />
-              </button>
-
-              {chain && (
-                <button type="button" className="composer-chain-chip" onClick={() => join('')}>
-                  <span>加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」</span>
-                  <X size={13} aria-hidden />
-                </button>
-              )}
             </div>
-
-            {precisionOpen && (
-              <div
-                id="composer-precision-panel"
-                className="composer-precision"
-                role="group"
-                aria-label="日期精度"
-              >
-                {(
-                  [
-                    ['day', '具体日'],
-                    ['month', '仅年月'],
-                    ['pending', '年份待定'],
-                  ] as const
-                ).map(([modeKey, label]) => (
-                  <button
-                    key={modeKey}
-                    type="button"
-                    aria-pressed={precision === modeKey}
-                    onClick={() => handlePrecisionChange(modeKey)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+            {chain && (
+              <button type="button" className="composer-chain-chip" onClick={() => join('')}>
+                <span>加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」</span>
+                <X size={13} aria-hidden />
+              </button>
             )}
-
-            {dateNote && <p className="composer-date-note">{dateNote}</p>}
           </div>
-
           {saveError && (
             <div className="composer-error" role="alert">
               <span>{saveError}</span>
@@ -784,8 +781,9 @@ function Write({ l }: { l: Layer }) {
               className="composer-textarea"
               data-focus
               placeholder="今天发生了什么？"
-              rows={6}
-              value={e.text}
+              rows={3}
+              value={preview?.text ?? e.text}
+              readOnly={preview !== null}
               onChange={(ev) => patch({ text: ev.target.value })}
               onKeyDown={(ev) => {
                 if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
@@ -794,17 +792,6 @@ function Write({ l }: { l: Layer }) {
                 }
               }}
             />
-            <div className="composer-voice-slot">
-              <VoiceInput
-                textarea={bodyRef}
-                value={e.text}
-                onChange={(nextText) => patch({ text: nextText })}
-                disabled={saving}
-              />
-            </div>
-          </div>
-
-          <div className="composer-tools-block">
             <div className="composer-toolbar" role="group" aria-label="记录属性">
               <button
                 type="button"
@@ -812,18 +799,20 @@ function Write({ l }: { l: Layer }) {
                 aria-pressed={!!e.important}
                 onClick={() => patch({ important: !e.important })}
               >
-                <Star size={16} fill={e.important ? 'currentColor' : 'none'} aria-hidden />
+                <Star size={19} fill={e.important ? 'currentColor' : 'none'} aria-hidden />
                 <span>重要</span>
               </button>
               <button
                 type="button"
                 className="composer-tool-chip"
-                aria-pressed={extra}
+                ref={tagsButtonRef}
+                data-filled={hasExtraValues || undefined}
+                aria-haspopup="dialog"
                 aria-expanded={extra}
-                onClick={() => expand(!extra)}
+                onClick={() => expand(true)}
               >
-                <Hash size={16} aria-hidden />
-                <span>标签和对象</span>
+                <Hash size={19} aria-hidden />
+                <span>标签</span>
                 {!extra && hasExtraValues && <i className="composer-tool-dot" aria-hidden />}
               </button>
               {!!e.private === vault && (
@@ -833,18 +822,77 @@ function Write({ l }: { l: Layer }) {
                   aria-pressed={remind}
                   onClick={() => alarm(!remind)}
                 >
-                  <Bell size={16} aria-hidden />
+                  <Bell size={19} aria-hidden />
                   <span>提醒</span>
                 </button>
               )}
             </div>
+          </div>
+          {remind && !!e.private === vault && <p className="composer-remind-note">保存后设置提醒</p>}
+          {mode === 'draft' && (
+            <button
+              type="button"
+              className="composer-discard-btn"
+              disabled={saving}
+              onClick={() => setLeaveMode('confirm-delete-draft')}
+            >
+              删除草稿
+            </button>
+          )}
+        </div>
+        <div className="composer-footer">
+          <VoiceInput
+            textarea={bodyRef}
+            value={e.text}
+            onPreview={(text, caret) => setPreview(text === null ? null : {text, caret})}
+            onChange={(nextText) => patch({ text: nextText })}
+            disabled={saving}
+          />
+          <button
+            type="button"
+            className="primary composer-submit"
+            disabled={!canSubmit || saving || !!preview}
+            aria-busy={saving || undefined}
+            onClick={done}
+          >
+            {bottomLabel}
+          </button>
+        </div>
 
-            {remind && !!e.private === vault && (
-              <p className="composer-remind-note">先保存记录，再设置提醒</p>
-            )}
-
-            {extra && (
-              <div className="composer-extra">
+        {precisionOpen && (
+          <EntryDatePicker
+            value={e.date}
+            trigger={dateBtnRef}
+            close={() => setPrecisionOpen(false)}
+            onDone={(date) => {
+              patch({ date })
+              setPrecisionOpen(false)
+            }}
+          />
+        )}
+        {extra && (
+          <div
+            className="composer-overlay"
+            onClick={(ev) => {
+              if (ev.target === ev.currentTarget) expand(false)
+            }}
+          >
+            <div
+              className="composer-dialog"
+              ref={tagsDialogRef}
+              role="dialog"
+              aria-modal
+              aria-label="标签与对象"
+              tabIndex={-1}
+              onKeyDown={(ev) => trapDialogKeyDown(ev, tagsDialogRef.current, () => expand(false))}
+            >
+              <div className="composer-dialog-head">
+                <h3>标签与对象</h3>
+                <button type="button" className="link" onClick={() => expand(false)}>
+                  完成
+                </button>
+              </div>
+              <div className="composer-dialog-body">
                 <label className="composer-field">
                   <span>标签</span>
                   <input
@@ -882,55 +930,9 @@ function Write({ l }: { l: Layer }) {
                   </label>
                 </div>
               </div>
-            )}
-
-            {(!editing && !vault && !e.private) || showDraftButton ? (
-              <div className="composer-secondary-bar">
-                {!editing && !vault && !e.private && (
-                  <button
-                    type="button"
-                    className="composer-ocr-entry"
-                    onClick={() => push({ page: 'ocr' })}
-                  >
-                    <Camera size={17} aria-hidden />
-                    <span className="composer-ocr-label">识别纸质笔记</span>
-                    <small className="composer-ocr-detail">{isNative ? '拍照或相册' : '样例'}</small>
-                    <ChevronRight size={15} aria-hidden className="composer-ocr-arrow" />
-                  </button>
-                )}
-
-                {showDraftButton && (
-                  <button
-                    type="button"
-                    className={`composer-discard-btn${mode === 'draft' ? ' is-danger' : ''}`}
-                    disabled={saving}
-                    onClick={() => {
-                      if (mode === 'draft') {
-                        setLeaveMode('confirm-delete-draft')
-                      } else {
-                        setLeaveMode('confirm-discard-attrs')
-                      }
-                    }}
-                  >
-                    {mode === 'draft' ? '删除草稿' : '放弃更改'}
-                  </button>
-                )}
-              </div>
-            ) : null}
+            </div>
           </div>
-        </div>
-
-        <div className="composer-footer">
-          <button
-            type="button"
-            className="primary composer-submit"
-            disabled={!canSubmit || saving}
-            aria-busy={saving || undefined}
-            onClick={done}
-          >
-            {bottomLabel}
-          </button>
-        </div>
+        )}
 
         {pickerOpen && (
           <IconPickerDialog
@@ -992,7 +994,7 @@ function Write({ l }: { l: Layer }) {
               <div className="composer-dialog-body">
                 <p>
                   {leaveMode === 'confirm-delete-draft'
-                    ? '正文已清空，确认后将删除原草稿，无法恢复。'
+                    ? '确认删除这份草稿？删除后无法恢复。'
                     : leaveMode === 'confirm-discard-edit'
                       ? '原记录将保持不变。'
                       : leaveMode === 'confirm-discard-attrs'
@@ -1074,8 +1076,7 @@ function Write({ l }: { l: Layer }) {
               </div>
               <div className="composer-dialog-body">
                 <p>
-                  发生日期将从{' '}
-                  <strong>{formatEntryDateLabel(editing?.date || '', today)}</strong> 改为{' '}
+                  发生日期将从 <strong>{formatEntryDateLabel(editing?.date || '', today)}</strong> 改为{' '}
                   <strong>{formatEntryDateLabel(e.date.trim(), today)}</strong>。
                 </p>
                 <div className="composer-plan-impacts">
@@ -1272,7 +1273,9 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
       notify(
         app.journal.session
           ? toPrivate
-            ? navigator.onLine === false ? '本机已加密，待联网后验证私密同步' : '本机已加密，请在账号与同步中确认云端转换'
+            ? navigator.onLine === false
+              ? '本机已加密，待联网后验证私密同步'
+              : '本机已加密，请在账号与同步中确认云端转换'
             : '已转为普通，等待同步'
           : toPrivate
             ? '已移入私密区'
@@ -1302,6 +1305,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
   if (deleting) {
     return (
       <Sheet
+        key="delete"
         title="删除记录？"
         onClose={() => {
           if (busyRef.current) return
@@ -1362,6 +1366,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
     const toPrivate = !vault
     return (
       <Sheet
+        key="visibility"
         title={toPrivate ? '移入私密区？' : '转为普通？'}
         onClose={() => {
           if (busyRef.current) return
@@ -1494,6 +1499,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
     )
   }
 
+  const detailTags = [...new Set([e.object, e.action, ...(memory ? e.tags : [])].filter(Boolean))].join(' · ')
   const suggest = pref.ai && !ignored && !e.ignored && !attached.length && suggestion(e)
   return (
     <Sheet
@@ -1569,9 +1575,11 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
               .filter((x) => x.id === e.id)
               .slice(0, 1)
               .map((item) => <Suggestion key={item.id} item={item} />)}
-          <div className="tags">
-            <small>{[e.object, e.action, ...(memory ? e.tags : [])].filter(Boolean).join(' · ')}</small>
-          </div>
+          {detailTags && (
+            <div className="tags">
+              <small>{detailTags}</small>
+            </div>
+          )}
           <div className="actions">
             <button className="primary" onClick={() => push({ page: 'write', source: e.id })}>
               <PencilLine size={18} />
@@ -1601,9 +1609,6 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
                   }
                 >
                   忽略
-                </button>
-                <button className="link" onClick={() => push({ page: 'rule', source: e.id })}>
-                  设置提醒
                 </button>
               </div>
             </div>
@@ -1684,10 +1689,7 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
   const ocrRef = useRef<OcrHandle>(null)
   if (l.page === 'ocr')
     return (
-      <Sheet
-        title="校对纸质笔记"
-        onClose={() => (ocrRef.current ? ocrRef.current.requestClose() : pop())}
-      >
+      <Sheet title="照片识别" onClose={() => (ocrRef.current ? ocrRef.current.requestClose() : pop())}>
         <Ocr
           ref={ocrRef}
           entries={entries}

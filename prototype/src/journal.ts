@@ -52,7 +52,7 @@ function read(json: string | null, priv: boolean) {
   const state = JSON.parse(json) as Journal
   const { data } = state
   if (
-    ![data.entries, data.plans, data.chains].every(
+    ![data.entries, data.plans, data.chains, data.reviewCovers ?? []].every(
       (items) =>
         Array.isArray(items) && items.every((item) => !!item.private === priv && typeof item.id === 'string'),
     )
@@ -62,7 +62,7 @@ function read(json: string | null, priv: boolean) {
   return {
     ...state,
     data,
-    pref: { ...prefInit, ...state.pref, theme },
+    pref: { ...prefInit, ...state.pref, theme, delivery: state.pref?.delivery || prefInit.delivery },
     drafts: (state.drafts || []).filter((e) => !!e.private === priv),
   }
 }
@@ -90,6 +90,7 @@ export function partition(state: Journal, priv: boolean): Journal {
     completed: p.completed?.filter((id) => ids.has(id)),
   }))
   const chains = data.chains.filter(include).map((c) => ({ ...c, ids: c.ids.filter((id) => ids.has(id)) }))
+  const reviewCovers = data.reviewCovers?.filter(include)
   const omitted = pref.omitted.filter((k) => ids.has(k.replace(/^\d{4}(-\d{2})?-/, '')))
   const extra = priv
     ? { secret, privateShelves, importDraft, releaseCopies: state.releaseCopies, transferTargets: state.transferTargets }
@@ -100,6 +101,7 @@ export function partition(state: Journal, priv: boolean): Journal {
       entries: entries.map((e) => ({ ...e, source: e.source && ids.has(e.source) ? e.source : undefined })),
       plans,
       chains,
+      ...(reviewCovers?.length ? { reviewCovers } : {}),
     },
     pref: { ...(priv ? prefInit : pref), omitted },
     drafts: drafts.filter(include),
@@ -120,6 +122,7 @@ function pack(state: Journal) {
   return JSON.stringify({ byOwner: { ...privateShelves, [owner(state)]: privateData } })
 }
 export function join(a: Journal, b: Journal): Journal {
+  const reviewCovers = [...(a.data.reviewCovers ?? []), ...(b.data.reviewCovers ?? [])]
   return {
     ...a,
     secret: a.session && b.secret?.deviceId === a.session.deviceId ? b.secret : undefined,
@@ -131,6 +134,7 @@ export function join(a: Journal, b: Journal): Journal {
       entries: [...a.data.entries, ...b.data.entries],
       chains: [...a.data.chains, ...b.data.chains],
       plans: [...a.data.plans, ...b.data.plans],
+      ...(reviewCovers.length ? { reviewCovers } : {}),
     },
     pref: { ...a.pref, omitted: [...a.pref.omitted, ...b.pref.omitted] },
     drafts: [...a.drafts, ...b.drafts],

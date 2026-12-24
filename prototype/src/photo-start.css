@@ -1,0 +1,501 @@
+/* PhotoStart: tactile archival capture entry embedded inside .ocr-scroll--capture */
+
+/* Safe vertical centering that never clips top content when overflowing (landscape / 200% font). */
+.ocr-scroll--capture:has(> .photo-start) {
+  justify-content: flex-start;
+  padding: 16px 20px calc(24px + env(safe-area-inset-bottom));
+}
+
+.ocr-capture-stage.photo-start {
+  --ps-stage-bg: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--cream) 36%, var(--canvas)) 0%,
+    var(--tint) 100%
+  );
+  --ps-stage-border: color-mix(in srgb, var(--line) 90%, transparent);
+  --ps-stage-hover: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--cream) 48%, var(--canvas)) 0%,
+    color-mix(in srgb, var(--soft) 82%, var(--tint)) 100%
+  );
+  --ps-frame: color-mix(in srgb, var(--blue) 68%, transparent);
+  --ps-desk-shadow: rgba(18, 58, 46, 0.11);
+  --ps-sheet-base: #1b4238;
+  --ps-sheet-back: #dfd5bc;
+  --ps-sheet-front: #fff8e7;
+  --ps-sheet-head: #ebf1e6;
+  --ps-margin-rule: #df9d84;
+  --ps-rule-line: #e5dcc5;
+  --ps-ink-strong: #183b32;
+  --ps-ink-line: #4d685f;
+  --ps-ink-soft: #8ca098;
+  --ps-fold-under: #e0d3b2;
+  --ps-fold-top: #ffbc62;
+  --ps-ribbon: #dd4936;
+  --ps-ochre: #d88a28;
+  --ps-beam-line: #165a45;
+  --ps-beam-glow: rgba(34, 128, 96, 0.24);
+  --ps-sparkle: #ffbc42;
+
+  width: 100%;
+  max-width: 396px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 16px;
+}
+
+.app.dark .ocr-capture-stage.photo-start {
+  --ps-stage-bg: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--cream) 22%, var(--canvas)) 0%,
+    var(--canvas) 100%
+  );
+  --ps-stage-border: color-mix(in srgb, var(--line) 85%, transparent);
+  --ps-stage-hover: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--cream) 30%, var(--canvas)) 0%,
+    var(--tint) 100%
+  );
+  --ps-frame: color-mix(in srgb, var(--blue) 76%, transparent);
+  --ps-desk-shadow: rgba(6, 14, 10, 0.42);
+  --ps-sheet-base: #0d1914;
+  --ps-sheet-back: #49574c;
+  --ps-sheet-front: #ede4cf;
+  --ps-sheet-head: #dde4d7;
+  --ps-margin-rule: #c98870;
+  --ps-rule-line: #d2c8b0;
+  --ps-ink-strong: #18352c;
+  --ps-ink-line: #425b52;
+  --ps-ink-soft: #748a82;
+  --ps-fold-under: #cbc0a4;
+  --ps-fold-top: #e8b25c;
+  --ps-ribbon: #d85745;
+  --ps-ochre: #cf862c;
+  --ps-beam-line: #68c28d;
+  --ps-beam-glow: rgba(143, 219, 152, 0.28);
+  --ps-sparkle: #ffe184;
+}
+
+/* Conditional notices (error box, resume hint, status feedback) */
+.ps-notices {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ps-notices:empty {
+  display: none;
+}
+
+.ps-notices .ocr-feedback {
+  padding: 2px 2px 0;
+  text-align: left;
+}
+
+/* Zone 1: Primary camera viewfinder + independent album secondary action */
+.ps-capture {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ps-viewfinder {
+  width: 100%;
+  min-height: 48px;
+  padding: 22px 18px 20px;
+  border-radius: 26px;
+  border: 1px solid var(--ps-stage-border);
+  background: var(--ps-stage-bg);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ps-viewfinder:hover:not(:disabled) {
+  background: var(--ps-stage-hover);
+}
+
+.ps-viewfinder:active:not(:disabled) {
+  opacity: 0.92;
+}
+
+.ps-viewfinder:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.ps-viewfinder:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ps-viewfinder[data-active='1']:disabled {
+  opacity: 0.84;
+}
+
+.ps-art-wrap {
+  display: block;
+  width: min(100%, 212px);
+  flex: none;
+  pointer-events: none;
+}
+
+.ps-art-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.ps-art-glint {
+  opacity: 0;
+}
+
+.ps-camera-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-height: 48px;
+  max-width: 100%;
+  padding: 10px 26px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: var(--on);
+  font-size: 0.96rem;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ps-photos-btn {
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 18px;
+  border-radius: 18px;
+  border: 0;
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 0.94rem;
+  font-weight: 600;
+  line-height: 1.35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ps-photos-btn:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+.ps-photos-btn[data-active='1']:disabled {
+  opacity: 0.82;
+}
+
+/* Zone 2: Caller-supplied AI enhance switch slot with breathing room */
+.ps-enhance {
+  width: 100%;
+  margin-top: 2px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ps-enhance:empty {
+  display: none;
+}
+
+.ps-enhance .row:last-of-type {
+  border-bottom: 0;
+}
+
+/* Zone 3: Resume draft & low-emphasis manual fallback */
+.ps-more {
+  width: 100%;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-resume-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 14px 8px 12px;
+  border-radius: 16px;
+  border: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.ps-resume-btn:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+.ps-resume-btn[data-active='1']:disabled {
+  opacity: 0.82;
+}
+
+.ps-resume-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--blue);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.ps-resume-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ps-resume-chevron {
+  flex: none;
+  color: var(--sub);
+}
+
+.ps-manual-btn {
+  min-height: 48px;
+  max-width: 100%;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--blue);
+  font-size: 0.9rem;
+  font-weight: 550;
+  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ps-manual-btn:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+}
+
+/* One-shot calm entrance & scan sweep (plays once, then stops) */
+@media (prefers-reduced-motion: no-preference) {
+  .ps-viewfinder,
+  .ps-photos-btn,
+  .ps-resume-btn,
+  .ps-manual-btn {
+    transition:
+      scale 160ms var(--move, cubic-bezier(0.2, 0, 0, 1)),
+      background-color 145ms ease-out,
+      opacity 120ms ease-out;
+  }
+
+  .ps-viewfinder:active:not(:disabled) {
+    scale: 0.985;
+    transition-duration: 90ms;
+  }
+
+  .ps-photos-btn:active:not(:disabled),
+  .ps-resume-btn:active:not(:disabled),
+  .ps-manual-btn:active:not(:disabled) {
+    scale: 0.98;
+    transition-duration: 90ms;
+  }
+
+  .ps-art-paper {
+    transform-origin: 110px 72px;
+    animation: ps-paper-settle 400ms var(--move, cubic-bezier(0.2, 0, 0, 1)) 40ms 1 backwards;
+  }
+
+  .ps-art-frame {
+    transform-origin: 110px 72px;
+    animation: ps-frame-lock 360ms var(--move, cubic-bezier(0.2, 0, 0, 1)) 70ms 1 backwards;
+  }
+
+  .ps-art-beam {
+    animation: ps-beam-sweep 920ms cubic-bezier(0.22, 0.08, 0.16, 1) 200ms 1 both;
+  }
+
+  .ps-art-highlight {
+    animation: ps-highlight-in 420ms ease-out 540ms 1 backwards;
+  }
+
+  .ps-art-glint {
+    transform-origin: 170px 42px;
+    animation: ps-glint-once 380ms 720ms ease-out 1 both;
+  }
+
+  .ps-art-glint--b {
+    transform-origin: 178px 56px;
+    animation-delay: 800ms;
+  }
+
+  @keyframes ps-paper-settle {
+    from {
+      opacity: 0.35;
+      transform: translateY(-6px) rotate(-2deg);
+    }
+  }
+
+  @keyframes ps-frame-lock {
+    from {
+      opacity: 0.25;
+      transform: scale(1.05);
+    }
+  }
+
+  @keyframes ps-beam-sweep {
+    0% {
+      opacity: 0;
+      transform: translateY(-44px);
+    }
+    18% {
+      opacity: 1;
+      transform: translateY(-38px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes ps-highlight-in {
+    from {
+      opacity: 0;
+    }
+  }
+
+  @keyframes ps-glint-once {
+    0% {
+      opacity: 0;
+      transform: scale(0.2) rotate(-28deg);
+    }
+    40% {
+      opacity: 1;
+      transform: scale(1.1);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(0.45) rotate(24deg);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-viewfinder,
+  .ps-photos-btn,
+  .ps-resume-btn,
+  .ps-manual-btn,
+  .ps-art-paper,
+  .ps-art-frame,
+  .ps-art-beam,
+  .ps-art-highlight,
+  .ps-art-glint {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Narrow viewports (320px–360px) */
+@media (max-width: 360px) {
+  .ocr-scroll--capture:has(> .photo-start) {
+    padding: 12px 14px calc(20px + env(safe-area-inset-bottom));
+  }
+
+  .ocr-capture-stage.photo-start {
+    gap: 14px;
+  }
+
+  .ps-viewfinder {
+    padding: 18px 14px 16px;
+    border-radius: 22px;
+    gap: 14px;
+  }
+
+  .ps-art-wrap {
+    width: min(100%, 188px);
+  }
+
+  .ps-camera-pill {
+    padding: 10px 20px;
+  }
+}
+
+/* Compact height portrait */
+@media (max-height: 680px) {
+  .ocr-scroll--capture:has(> .photo-start) {
+    padding-top: 12px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .ocr-capture-stage.photo-start {
+    gap: 12px;
+  }
+
+  .ps-viewfinder {
+    padding: 16px 16px 14px;
+    gap: 12px;
+  }
+
+  .ps-art-wrap {
+    width: min(100%, 176px);
+  }
+
+  .ps-enhance,
+  .ps-more {
+    padding-top: 12px;
+  }
+}
+
+/* Landscape / wide short viewport */
+@media (max-height: 500px) and (min-width: 440px) {
+  .ocr-capture-stage.photo-start {
+    max-width: 520px;
+    gap: 12px;
+  }
+
+  .ps-viewfinder {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    padding: 14px 20px;
+    gap: 18px;
+  }
+
+  .ps-art-wrap {
+    width: min(100%, 148px);
+  }
+}

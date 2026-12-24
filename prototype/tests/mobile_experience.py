@@ -76,6 +76,7 @@ def voice(page):
     queue(page, "voiceStop", ok({"text": "语音"}), {"hold": True}, {"hold": True})
     queue(page, "voiceCancel", ok(), ok(), ok(), ok())
     button(page, "记一条").tap()
+    button(page, "手动录入").tap()
     field = page.locator(ACTIVE).locator(".composer-textarea")
     mic = button(page.locator(ACTIVE), "按住说话")
     control = page.locator(ACTIVE).locator(".voice-control")
@@ -93,9 +94,49 @@ def voice(page):
     def phase(expected):
         expect(control).to_have_attribute("data-phase", expected)
 
-    press()
+    save = page.locator(ACTIVE).locator(".composer-submit")
+    # Measure inside the drawer, which can still be animating into the viewport.
+    def save_inset():
+        return save.evaluate("el=>el.closest('.sheet').getBoundingClientRect().bottom-el.getBoundingClientRect().bottom")
+    before = save_inset()
+    x, y = press()
     phase("recording")
+    assert abs(save_inset() - before) < 1, ("按下时保存按钮不能跳到声波上方", before, save_inset())
+    overlay = page.get_by_role("dialog", name="语音录入")
+    expect(overlay).to_be_visible()
+    assert overlay.bounding_box() == dict(x=0, y=0, **page.viewport_size)
+    page.clock.fast_forward(1_100)
+    expect(overlay.get_by_role("timer")).to_have_text("00:01")
+    bars = overlay.locator(".recording-wave i")
+    page.evaluate("""() => {
+      const sample = session => window.dispatchEvent(
+        new CustomEvent('daysji-voice-level', {detail: {session,level:.75}})
+      )
+      sample(window.experience.calls.find(c => c.op === 'voiceStart').args.session)
+      sample("stale")
+    }""")
+    def preview(text, stale=False):
+        page.evaluate("""([text, stale]) => {
+          const session = stale ? "stale" : window.experience.calls.find(c => c.op === 'voiceStart').args.session
+          window.dispatchEvent(new CustomEvent('daysji-voice-partial', {detail: {session, text}}))
+        }""", [text, stale])
+
+    preview("语")
+    expect(field).to_have_value("前语后")
+    preview("语音测试")
+    preview("旧会话", stale=True)
+    expect(field).to_have_value("前语音测试后")
+    expect(bars.last).to_have_css("height", "37px")
+    expect(bars.nth(-2)).to_have_css("height", "4px")
+    page.mouse.move(x, y - 70)
+    phase("discard")
+    expect(overlay).to_contain_text("松开取消")
+    expect(field).to_have_value("前后")
+    page.mouse.move(x, y - 12)
+    phase("recording")
+    expect(field).to_have_value("前语音测试后")
     page.mouse.up()
+    expect(overlay).to_have_count(0)
     expect(field).to_have_value("前语音后")
     page.wait_for_function("document.querySelector('.composer-textarea').selectionStart === 3")
 
@@ -157,11 +198,27 @@ def voice(page):
     expect(control.get_by_role("status")).to_contain_text("重新按住说话")
     expect(field).to_have_value("前语音后")
 
+    # The first system back/Escape cancels the take without dismissing the composer.
+    queue(page, "voiceStart", ok(), ok())
+    queue(page, "voiceCancel", ok(), ok())
+    for via_keyboard in [False, True]:
+        press()
+        phase("recording")
+        if via_keyboard:
+            page.keyboard.press("Escape")
+        else:
+            assert page.evaluate("window.daysjiBack()")
+        phase("idle")
+        page.mouse.up()
+        expect(field).to_have_value("前语音后")
+        expect(overlay).to_have_count(0)
+
     recorded = calls(page, "voiceStart", "voiceStop", "voiceCancel")
     expected = [
         ["voiceStart", "voiceStop"], ["voiceStart", "voiceCancel"], ["voiceStart"],
         ["voiceStart", "voiceCancel"], ["voiceStart", "voiceStop", "voiceCancel"],
         ["voiceStart", "voiceStop", "voiceCancel"], ["voiceStart", "voiceCancel"],
+        ["voiceStart", "voiceCancel"], ["voiceStart", "voiceCancel"],
     ]
     assert [call["op"] for call in recorded] == [op for take in expected for op in take], "语音桥调用顺序错误"
     sessions = set()
@@ -172,6 +229,94 @@ def voice(page):
         sessions.update(ids)
         offset += len(take)
 
+    # On small screens a translucent overlay alone can still hide the last line.
+    page.set_viewport_size(dict(width=320, height=568))
+    field.fill("上一段。\n" * 32 + "仍可读到末行。")
+    queue(page, "voiceStart", ok())
+    queue(page, "voiceCancel", ok())
+    x, y = press()
+    phase("recording")
+    page.wait_for_function("""() => {
+      const el = document.querySelector('.composer-textarea')
+      return el.scrollHeight - el.scrollTop <= el.clientHeight + 1
+    }""")
+    bounds = field.bounding_box()
+    meter = overlay.locator(".recording-meter").bounding_box()
+    assert bounds["height"] >= 64 and bounds["y"] + bounds["height"] < meter["y"]
+    assert meter["y"] > page.viewport_size["height"] / 2
+    page.mouse.move(x, y - 100)
+    page.mouse.up()
+    phase("idle")
+    assert field.input_value().endswith("仍可读到末行。")
+
+
+def capture_and_login(page):
+    page.evaluate(BRIDGE, "android")
+    page.emulate_media(reduced_motion="reduce")
+    panel = page.locator(ACTIVE)
+    for dismiss in ("Escape", "backdrop", "toggle"):
+        button(page, "记一条").tap()
+        if dismiss == "Escape":
+            page.keyboard.press("Escape")
+        elif dismiss == "backdrop":
+            page.touchscreen.tap(24, 60)
+        else:
+            button(page, "收起录入方式").tap()
+        expect(button(page, "手动录入")).to_be_hidden()
+    button(page, "记一条").tap()
+    button(page, "手动录入").tap()
+    expect(panel.get_by_text("识别纸质笔记")).to_have_count(0)
+    expect(button(panel, "保存记录")).to_be_disabled()
+    date_button = panel.locator("button.composer-date")
+    original = date_button.inner_text()
+    assert "年" in original and "日" in original and "具体日" not in original
+    date_button.tap()
+    picker = panel.get_by_role("dialog", name="发生日期")
+    button(picker, "仅年月").tap()
+    assert page.evaluate("window.daysjiBack()")
+    expect(date_button).to_have_text(original)
+    date_button.tap()
+    picker.locator("input[type=date]").fill("2024-02-29")
+    button(picker, "完成").tap()
+    expect(date_button).to_have_text("2024年2月29日")
+    date_button.tap()
+    picker.locator("input[type=date]").fill(date.today().isoformat())
+    button(picker, "完成").tap()
+    button(panel, "标签").tap()
+    tags = panel.get_by_role("dialog", name="标签与对象")
+    tags.get_by_label("标签", exact=True).fill("日常")
+    assert page.evaluate("window.daysjiBack()")
+    button(panel, "标签").tap()
+    expect(tags.get_by_label("标签", exact=True)).to_have_value("日常")
+    tags.get_by_label("标签", exact=True).fill("")
+    button(tags, "完成").tap()
+    for width, height, zoom in ((376, 844, 100), (320, 640, 200), (320, 368, 100)):
+        page.set_viewport_size(dict(width=width, height=height))
+        page.evaluate("n => document.documentElement.style.fontSize=n+'%'", zoom)
+        assert panel.locator(".composer-scroll").evaluate("e=>e.scrollWidth<=e.clientWidth")
+        bounds = button(panel, "保存记录").bounding_box()
+        assert bounds["height"] >= 48 and bounds["y"] + bounds["height"] <= height
+        if width == 376:
+            date_box = panel.locator(".composer-date").bounding_box()
+            icon = panel.locator(".composer-icon-trigger").bounding_box()
+            assert date_box["y"] == icon["y"] and date_box["height"] == icon["height"]
+    button(panel, "关闭").tap()
+    page.set_viewport_size(dict(width=320, height=640))
+    button(page, "设置").tap()
+    panel.get_by_text("账号与同步", exact=True).tap()
+    expect(panel.locator("input")).to_have_count(0)
+    expect(panel.locator(".sheet-top h2")).to_have_text("登录")
+    expect(panel.locator(".sheet-scroll")).to_have_text("使用 Google 登录使用邮箱登录")
+    queue(page, "googleAuth", fail("已取消 Google 登录"))
+    button(panel, "使用 Google 登录").tap()
+    expect(panel.get_by_role("status")).to_contain_text("已取消 Google 登录")
+    button(panel, "使用邮箱登录").tap()
+    expect(panel.locator("[inputmode=email]")).to_be_visible()
+    expect(button(panel, "使用 Google 登录")).to_have_count(0)
+    assert page.evaluate("window.daysjiBack()")
+    expect(button(panel, "使用 Google 登录")).to_be_visible()
+    expect(panel.locator("input")).to_have_count(0)
+
 
 def about(page, platform):
     if platform == "ios":
@@ -180,7 +325,7 @@ def about(page, platform):
     else:
         page.evaluate(BRIDGE, "android")
     active = page.locator(ACTIVE)
-    button(page, "我的").tap()
+    button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
     expect(active.get_by_text("版本 0.1.1 (2)", exact=True)).to_be_visible()
     if platform == "ios":
@@ -230,15 +375,15 @@ def about(page, platform):
     expect(active.get_by_text("相机、照片与麦克风", exact=True)).to_be_visible()
     active.get_by_text("问题反馈", exact=True).tap()
     expect(active.get_by_text("反馈前请去除个人信息", exact=True)).to_be_visible()
-    expect(active.get_by_text("项目公开前，仅有仓库访问权限的账号可以查看。", exact=True)).to_be_visible()
+    expect(active.get_by_text("查看项目和提交反馈需要有访问权限的 GitHub 账号。", exact=True)).to_be_visible()
     queue(page, "openProject", fail("模拟无法打开"), ok(), ok())
-    active.get_by_text("前往 GitHub Issues", exact=True).tap()
+    active.get_by_text("提交反馈", exact=True).tap()
     expect(active.get_by_role("alert")).to_contain_text("浏览器未能打开，请复制地址访问。")
     active.get_by_text("查看项目主页", exact=True).tap()
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    active.get_by_text("前往 GitHub Releases", exact=True).tap()
+    active.get_by_text("查看发布版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},
     ], "外链桥仅允许传入项目页标识"
@@ -266,10 +411,25 @@ def artwork(browser):
         index.locator(".issue-row").last.tap()
         active = page.locator(ACTIVE)
         expect(active.locator(".digest-lead .art-issue")).to_be_visible()
+        cover = button(active, "更换封面图标")
+        cover.tap()
+        picker = page.get_by_role("dialog", name="选择封面图标")
+        picker.get_by_label("米饭", exact=True).tap()
+        button(picker, "保存图标").tap()
+        expect(cover).to_have_attribute("aria-description", "米饭")
+        button(active, "返回").tap()
+        expect(index.locator(".issue-row").last.locator(".entry-sticker")).to_be_visible()
+        index.locator(".issue-row").last.tap()
+        expect(cover).to_have_attribute("aria-description", "米饭")
+        cover.tap()
+        picker.get_by_label("自动", exact=True).tap()
+        button(picker, "保存图标").tap()
+        expect(cover).to_have_attribute("aria-description", "自动")
         button(active, "返回").tap()
         button(page, "年度").tap()
         expect(index.locator(".issue-cover")).to_contain_text("12 条入选")
         button(page, "记一条").tap()
+        button(page, "手动录入").tap()
         page.evaluate("document.querySelector('.app').classList.add('dark')")
         active.locator('[aria-label^="选择图标"]').tap()
         grid = active.locator(".motif-grid")
@@ -290,6 +450,7 @@ def main():
                 raise SystemExit("请选择 chromium 或 webkit")
             browser = getattr(playwright, engine).launch()
             for label, scenario in (
+                ("录入与登录入口", capture_and_login),
                 ("语音", voice),
                 ("Android 关于页", lambda page: about(page, "android")),
                 ("iOS 关于页", lambda page: about(page, "ios")),

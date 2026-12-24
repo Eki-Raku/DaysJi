@@ -22,19 +22,6 @@
 .tools button:first-child[aria-pressed='true'] {
   color: var(--gold);
 }
-.composer {
-  gap: 9px;
-}
-.composer textarea {
-  font-size: 1.08rem;
-  background: none;
-  padding: 10px 1px;
-  border: none;
-  outline: none;
-}
-.composer .tools {
-  border-top: 1px solid var(--line);
-}
 .datebtn {
   display: inline-flex;
   flex-direction: row;
@@ -85,8 +72,8 @@ p {
   display: inline-flex;
   border-radius: 20px;
   background: var(--paper);
-  border: 1px solid var(--line);
-  min-height: 36px;
+  border: 1px solid var(--control-line);
+  min-height: 48px;
   font-size: 0.875rem;
   padding: 6px 13px;
   color: var(--sub);
@@ -250,6 +237,7 @@ p {
 
 /* Soft stationery palette, shared by the calendar, the two highlights and receipts. */
 .app {
+  --control-line: #87958d;
   --blue: #123a2e;
   --ink: #13241e;
   --sub: #606d66;
@@ -268,6 +256,7 @@ p {
   --shade: 0 2px 12px #18201909;
 }
 .app.dark {
+  --control-line: #82968a;
   --blue: #c7e9a6;
   --ink: #f6fcf5;
   --sub: #b4c5ba;
@@ -325,13 +314,13 @@ main {
   gap: 3px;
 }
 .top .icon {
-  min-width: 42px;
+  min-width: 48px;
   position: relative;
   isolation: isolate;
 }
 .top .icon:before {
   content: '';
-  inset: 6px 3px;
+  inset: 6px;
   position: absolute;
   border-radius: 99px;
   background: var(--canvas);
@@ -396,6 +385,7 @@ main {
   background: var(--cream);
 }
 .day-paper {
+  container: day-paper / inline-size;
   background: var(--leaf);
   position: relative;
   padding: var(--pad-card) var(--pad-card) 12px;
@@ -404,6 +394,7 @@ main {
   overflow: hidden;
 }
 .date-info {
+  justify-content: space-between;
   position: relative;
   z-index: 1;
   display: flex;
@@ -430,7 +421,7 @@ main {
 }
 .date-info .return {
   padding: 4px 10px;
-  min-height: 32px;
+  min-height: 48px;
   font-size: 0.8rem;
   background: #fff6;
   border-radius: 20px;
@@ -448,8 +439,9 @@ main {
   height: 98%;
 }
 .week {
-  touch-action: pan-y;
   margin: 19px 0 0;
+  /* Use the card padding before the seven-day strip needs to scroll. */
+  margin-inline: clamp(calc(-1 * var(--pad-card)), calc(50% - 168px), 0px);
   border-top: 1px solid #294d2f22;
   padding-top: 10px;
   color: var(--pastel-ink);
@@ -552,24 +544,24 @@ main {
 .feature .spot i {
   height: 97%;
 }
-.feature .camera {
+.feature :is(.camera, .art-memory) {
   width: 87px;
   height: 87px;
   bottom: -11px;
   right: 0;
 }
-.feature .alarm {
+.feature :is(.alarm, .art-bell) {
   right: 7px;
   bottom: 0;
 }
-.feature .alarm i {
+.feature :is(.alarm, .art-bell) i {
   height: 87%;
 }
 .mini {
   position: absolute;
   bottom: 8px;
   left: 12px;
-  min-height: 44px;
+  min-height: 48px;
   padding: 0 9px;
   font-size: 0.83rem;
   color: var(--pastel-ink);
@@ -650,7 +642,7 @@ main {
   backdrop-filter: blur(14px);
 }
 .tabbar button {
-  font-size: 0.72rem;
+  font-size: min(.72rem, 5.8cqi);
   min-height: 51px;
   gap: 2px;
   border-radius: 40px;
@@ -787,10 +779,10 @@ main {
   .focus-card {
     min-height: 150px;
   }
-  .feature .camera {
+  .feature :is(.camera, .art-memory) {
     height: 74px;
   }
-  .feature .alarm {
+  .feature :is(.alarm, .art-bell) {
     height: 65px;
   }
   .rec {
@@ -823,7 +815,7 @@ main {
     right: 1px;
     bottom: -3px;
   }
-  .feature .camera {
+  .feature :is(.camera, .art-memory) {
     bottom: -5px;
   }
   .day-paper > .spot {
@@ -907,8 +899,8 @@ main {
   color: var(--ink);
 }
 .controls button:not(.link) {
-  min-height: 35px;
-  width: 35px;
+  min-height: 48px;
+  min-width: 48px;
   border-radius: 50%;
   background: #ffffff52;
 }
@@ -926,6 +918,7 @@ main {
 }
 .tabbar {
   z-index: 1;
+  container-type:inline-size;
 }
 .toast {
   background: var(--ink);
@@ -1002,3 +995,29 @@ main {
 .toast {
   border-radius: 30px;
 }
+
+/* At large type sizes the decorative calendar yields its space to the date. */
+@container day-paper (max-width: 15.5rem) {
+  .day-paper > .section-art {
+    display: none;
+  }
+  .day-paper .date-info {
+    flex-wrap: wrap;
+  }
+  .day-paper .date-info button span {
+    font-size: min(0.9rem, 8.5cqi);
+    text-wrap: balance;
+  }
+  .day-paper .date-info strong {
+    font-size: min(2.12rem, 17cqi);
+  }
+  .day-paper .week button {
+    font-size: min(1rem, 8cqi);
+  }
+  .day-paper .week small {
+    font-size: min(0.75rem, 7cqi);
+  }
+}
+
+:root:has(.app.dark) {background:#101b16;}
+.app.dark .controls button:not(.link), .app.dark .date-info .return {background:#ffffff1a;}

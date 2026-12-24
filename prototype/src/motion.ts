@@ -40,7 +40,12 @@ export function bridgesSheets(parent?: Layer, child?: Layer) {
   )
 }
 
-type Bridge = { child: HTMLElement; track: Animation; dispose: () => void }
+type Bridge = {
+  child: HTMLElement
+  track: Animation
+  position: (layer: HTMLElement) => number | undefined
+  dispose: () => void
+}
 let bridge: Bridge | undefined
 
 function bridgeSheets(parent: HTMLElement, child: HTMLElement, back: boolean, onDone?: () => void) {
@@ -48,45 +53,44 @@ function bridgeSheets(parent: HTMLElement, child: HTMLElement, back: boolean, on
   // On pop both original elements still exist, so no view snapshots are needed.
   const from = parent.querySelector<HTMLElement>(':scope > .shade > .sheet')
   const to = child.querySelector<HTMLElement>(':scope > .shade > .sheet')
-  const opening = back && bridge?.child === child ? bridge.track : undefined
-  const start = back ? (opening?.effect?.getComputedTiming().progress ?? 1) : 0
+  // Capture each live drawer before disposing the previous pair. A quick pop
+  // followed by a different push reuses just the parent, at its in-flight offset.
+  const fromStart = bridge?.position(parent) ?? (back ? 1 : 0)
+  const toStart = bridge?.position(child) ?? (back ? 0 : 1)
+  const fromEnd = back ? 0 : 1
+  const toEnd = 1 - fromEnd
+  const travel = Math.max(Math.abs(fromStart - fromEnd), Math.abs(toStart - toEnd))
   finishMotion()
-  if (!from || !to || (back && !start)) {
+  if (!from || !to || travel < 0.001) {
     onDone?.()
     return
   }
   parent.classList.add('bridge-base')
   child.classList.add('bridge-next')
-  const delta = from.getBoundingClientRect().top - to.getBoundingClientRect().top
-  const duration = (back ? 218 : 248) + Math.min(75, Math.abs(delta) / 6)
-  const tracks: Animation[] = []
-  const slide = (el: Element, frame: (fraction: number) => Keyframe) => {
-    const animation = el.animate([frame(start), frame(back ? 0 : 1)], {
-      duration: duration * (back ? start : 1),
-      easing: 'cubic-bezier(.28,.04,.2,1)',
-      fill: 'both',
-    })
-    tracks.push(animation)
-    return animation
+  const timing: KeyframeAnimationOptions = {
+    duration: (back ? 280 : 310) * travel,
+    easing: 'cubic-bezier(.28,.04,.2,1)',
+    fill: 'both',
   }
-  // The top edges travel together. Translate the real panels without scaling
-  // fonts or resizing a scroll viewport that the user has already scrolled.
-  slide(from, (t) => ({ transform: 'translate3d(0,' + -delta * t + 'px,0)' }))
-  for (const content of from.children) {
-    slide(content, (t) => ({ transform: 'translate3d(' + -19 * t + '%,0,0)', opacity: 1 - 0.36 * t }))
+  const frame = (offset: number) => ({ transform: 'translate3d(0,' + offset * 100 + '%,0)' })
+  const base = from.animate([frame(fromStart), frame(fromEnd)], timing)
+  const track = to.animate([frame(toStart), frame(toEnd)], timing)
+  const offset = (animation: Animation, a: number, b: number) =>
+    a + (b - a) * (animation.effect?.getComputedTiming().progress ?? 0)
+  const position = (layer: HTMLElement) => {
+    if (layer === parent) return offset(base, fromStart, fromEnd)
+    if (layer === child) return offset(track, toStart, toEnd)
   }
-  const track = slide(to, (t) => ({
-    transform: 'translate3d(' + 100 * (1 - t) + '%,' + delta * (1 - t) + 'px,0)',
-  }))
   const dispose = () => {
     if (bridge?.track !== track) return
     bridge = undefined
     parent.classList.remove('bridge-base')
     child.classList.remove('bridge-next')
-    for (const animation of tracks) animation.cancel()
+    base.cancel()
+    track.cancel()
     onDone?.()
   }
-  bridge = { child, track, dispose }
+  bridge = { child, track, position, dispose }
   track.addEventListener('finish', dispose)
   track.addEventListener('cancel', dispose)
 }
@@ -409,11 +413,11 @@ function enter(sheet: HTMLElement, layer: Layer, nested: boolean) {
     const icon = sheet.querySelector('.receipt .spot,.chain-lead .spot')
     const beat = origin ? openTime - 20 : 160
     if (icon) {
-      const pose = icon.matches('.alarm')
+      const pose = icon.matches('.alarm, .art-bell')
         ? [0, -12, 10, -6, 4, 0]
         : icon.matches('.boat')
           ? [0, -7, 4, 0]
-          : icon.matches('.camera')
+          : icon.matches('.camera, .art-memory')
             ? [0, 4, 0]
             : icon.matches('.cup')
               ? [0, -8, 2, 0]
@@ -447,7 +451,7 @@ function enter(sheet: HTMLElement, layer: Layer, nested: boolean) {
   }
   const capture = layer.page === 'write' && origin?.matches('.add')
   const duration = capture ? 320 : nested ? 220 : 280
-  const start = capture ? 'translateY(-20px) scale(.90)' : nested ? 'translateX(24px)' : 'translateY(24px)'
+  const start = capture ? 'translateY(-20px) scale(.90)' : 'translateY(100%)'
   play(sheet.parentElement!, [{ opacity: 0 }, { opacity: 1 }], 100, 0, 'ease-out')
   for (const content of sheet.children) {
     play(content, [{ opacity: 0 }, { opacity: 1 }], 125, capture ? 193 : 85, 'ease-out')
@@ -483,9 +487,9 @@ export function returnFromSheet(layer: Layer | undefined, vault: boolean) {
   const root = document.querySelector<HTMLElement>('.app')!
   const sheet = root.querySelector<HTMLElement>('[data-layer=active] > .shade > .sheet')
   if (!sheet) return
-  if (root.querySelector(':scope > div[data-layer=parent] > .shade')) return
+  if (sheet.querySelector('[data-private-draft]')) return
   const base = decoration(root, sheet.getBoundingClientRect(), 'motion-paper')
-  const close = layer.origin?.matches('.add') ? 'translateY(75%) scale(.68)' : 'translateY(28px)'
+  const close = layer.origin?.matches('.add') ? 'translateY(75%) scale(.68)' : 'translateY(100%)'
   removeAfter(base, play(base, [{ opacity: 0.86 }, { opacity: 0, transform: close }], 180, 0, 'ease-out'))
 }
 
@@ -522,7 +526,8 @@ export function useNavigationMotion(
       return
     }
     const current = app.querySelector<HTMLElement>(':scope > [data-layer=active]')
-    if (bridge && !app.contains(bridge.child)) bridge.dispose()
+    const entering = layers.at(-1)
+    if (bridge && !app.contains(bridge.child) && (!entering || old.layers.includes(entering))) bridge.dispose()
     if (leaving) {
       const dispose = () => setLeaving((old) => (old === leaving ? undefined : old))
       if (!isDetail(leaving)) {
@@ -562,9 +567,9 @@ export function useNavigationMotion(
         return
       }
       finishMotion()
-      if (layer.page === 'vault' || layer.page === 'ocr') return
+      if (layer.page === 'vault') return
       const sheet = app.querySelector<HTMLElement>('[data-layer=active] > .shade > .sheet')
-      if (sheet) enter(sheet, layer, layers.length > 1)
+      if (sheet) enter(sheet, layer, layers.length>1 && !isDetail(layers[layers.length-2]))
     } else if (old.tab !== tab) {
       finishMotion()
       const main = app.querySelector<HTMLElement>('main:not([hidden])')!
@@ -598,7 +603,7 @@ export function useNavigationMotion(
     ) {
       const previousSheet = app.querySelector<HTMLElement>('[data-layer=active] > .shade > .sheet')
       if (previousSheet && !previousSheet.closest('.detail-page'))
-        play(previousSheet, [{ translate: '-16px 0' }, { translate: '0 0' }], 210)
+        play(previousSheet, [{ translate: '0 32px' }, { translate: '0 0' }], 210)
     } else if (!layer && old.layers.at(-1)?.page === 'complete' && app.querySelector('.success-mark')) {
       const card = app.querySelector('main:not([hidden]) .duo .focus-card:only-child')
       if (card) {

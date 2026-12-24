@@ -1,8 +1,19 @@
 import { loadJournal } from './journal'
 import { isNative } from './native'
 import { createRoot } from 'react-dom/client'
-import { House, ChartNoAxesColumn, Plus, Layers, Bell, Search, UserRound, LockKeyhole } from 'lucide-react'
-import { useState, type CSSProperties, type MouseEvent } from 'react'
+import {
+  House,
+  ChartNoAxesColumn,
+  Plus,
+  Layers,
+  Bell,
+  Search,
+  PenLine,
+  ScanLine,
+  Settings as SettingsIcon,
+  LockKeyhole,
+} from 'lucide-react'
+import { useState, useRef, useEffect, type CSSProperties } from 'react'
 import { isDetail, useNavigationMotion } from './motion'
 import { Store, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
@@ -18,6 +29,7 @@ import './style.css'
 import './extras.css'
 import './motion.css'
 import './brand.css'
+import './capture.css'
 
 const icons = [House, ChartNoAxesColumn, Layers, Bell]
 function Overlay({ layer: l }: { layer: Layer }) {
@@ -94,28 +106,80 @@ function Overlay({ layer: l }: { layer: Layer }) {
 }
 function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   const store = useStore(start)
-  const { tab, jump, layers, push, toast, setToast, pref, date, vault, zone, cover, draft } = store
-  const [visit, setVisit] = useState(0)
+  const { tab, jump, layers, push, toast, setToast, date, vault, zone, cover, draft } = store
+  const [visits, setVisits] = useState(() => tabs.map(() => 0))
+  const dark = store.journal.dark
+  useEffect(() => {
+    const color = getComputedStyle(document.querySelector('.app')!).getPropertyValue('--paper').trim()
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', color)
+  }, [dark])
   const { leaving, setLeaving } = store
   const root = useNavigationMotion(tab, layers, vault, leaving, setLeaving)
-  const record = (event: MouseEvent<HTMLButtonElement>) =>
+  const add = useRef<HTMLButtonElement>(null)
+  const manual = useRef<HTMLButtonElement>(null)
+  const photo = useRef<HTMLButtonElement>(null)
+  const [choosing, choose] = useState(false)
+  const menuOpen = choosing && !vault && !layers.length
+  function dismiss() {
+    choose(false)
+    add.current?.focus({ preventScroll: true })
+  }
+  useEffect(() => {
+    if (!menuOpen) {
+      choose(false)
+      return
+    }
+    manual.current?.focus({ preventScroll: true })
+    const back = (event: Event) => {
+      event.preventDefault()
+      dismiss()
+    }
+    const hide = () => choose(false)
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') back(event)
+      if (event.key !== 'Tab') return
+      event.preventDefault()
+      const options = [manual.current, photo.current, add.current]
+      const current = options.findIndex((node) => node === document.activeElement)
+      options[(current + (event.shiftKey ? 2 : 1)) % 3]?.focus()
+    }
+    window.addEventListener('daysji-back', back)
+    window.addEventListener('daysji-lock', hide)
+    window.addEventListener('keydown', key)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.removeEventListener('daysji-back', back)
+      window.removeEventListener('daysji-lock', hide)
+      window.removeEventListener('keydown', key)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [menuOpen])
+  function record(page: 'write' | 'ocr') {
+    dismiss()
+    const origin = add.current ?? undefined
+    if (page === 'ocr') {
+      if (!vault) push({ page, origin })
+      return
+    }
     push({
-      origin: event.currentTarget,
+      origin,
       page: 'write',
       date: tab === '今天' ? date : tab === '时间线' && store.timelineDate ? store.timelineDate : today,
       draft: !!draft?.private === vault ? draft : undefined,
     })
+  }
   const nav = tabs.map((name, i) => {
     const Icon = icons[i]
     return (
       <button
         key={name}
+        inert={menuOpen}
         aria-current={tab === name ? 'page' : undefined}
         onClick={() => {
           if (tab === name) {
             if (tab === '今天') store.setDate(today)
-            store.setTimelineDate('')
-            setVisit(visit + 1)
+            if (tab === '时间线') store.setTimelineDate('')
+            setVisits((old) => old.map((count, index) => (index === i ? count + 1 : count)))
           }
           jump(name)
         }}
@@ -128,7 +192,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   return (
     <Store.Provider value={store}>
       <div ref={root} className={'app' + (store.journal.dark ? ' dark' : '')}>
-        <header className="top" inert={!!layers.length}>
+        <header className="top" inert={!!layers.length || menuOpen}>
           {tab === '今天' ? <TodayTitle /> : <h1>{tab}</h1>}
           <div className="flex icons">
             <button className="icon" aria-label="搜索" onClick={() => push({ page: 'search' })}>
@@ -136,10 +200,10 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
             </button>
             <button
               className="icon"
-              aria-label={vault ? '锁定私密区' : '我的'}
+              aria-label={vault ? '锁定私密区' : '设置'}
               onClick={() => (vault ? zone(false) : push({ page: 'profile' }))}
             >
-              {vault ? <LockKeyhole /> : <UserRound />}
+              {vault ? <LockKeyhole /> : <SettingsIcon />}
             </button>
           </div>
         </header>
@@ -151,25 +215,51 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
         {tabs.map((name, i) => (
           <main
             data-tab={name}
-            key={name + String(vault) + visit + (store.journal.session?.userId || 'local')}
+            key={name + String(vault) + visits[i] + (store.journal.session?.userId || 'local')}
             hidden={tab !== name}
-            inert={tab !== name || !!layers.length}
+            inert={tab !== name || !!layers.length || menuOpen}
           >
             {[<Today />, <Timeline />, <Threads />, <Plans />][i]}
           </main>
         ))}
-        <nav
+        {menuOpen && <div className="capture-shade" aria-hidden onClick={dismiss} />}
+        {/* Background controls are inert. Android WebView otherwise keeps a modal tabbar
+            as the accessibility root after the photo sheet has taken focus. */}
+        <div
           style={{ '--column': [0, 1, 3, 4][tabs.indexOf(tab)] } as CSSProperties}
           className="tabbar"
-          aria-label="主导航"
+          aria-label={menuOpen ? '选择录入方式' : '主导航'}
+          onClick={(ev) => {
+            if (menuOpen && ev.currentTarget === ev.target) dismiss()
+          }}
+          role={menuOpen ? 'dialog' : 'navigation'}
           inert={!!layers.length}
         >
           {nav.slice(0, 2)}
-          <button className="add" aria-label="记一条" onClick={record}>
+          <button
+            ref={add}
+            className="add"
+            aria-label={menuOpen ? '收起录入方式' : '记一条'}
+            aria-expanded={vault ? undefined : menuOpen}
+            aria-controls={vault ? undefined : 'capture-options'}
+            onClick={() => (vault ? record('write') : menuOpen ? dismiss() : choose(true))}
+          >
             <Plus />
           </button>
           {nav.slice(2)}
-        </nav>
+          {!vault && (
+            <div id="capture-options" className="capture-options" inert={!menuOpen}>
+              <button ref={manual} onClick={() => record('write')} aria-label="手动录入">
+                <PenLine aria-hidden />
+                手动录入{draft && !draft.private && <small>继续草稿</small>}
+              </button>
+              <button ref={photo} onClick={() => record('ocr')}>
+                <ScanLine aria-hidden />
+                照片识别
+              </button>
+            </div>
+          )}
+        </div>
         {(leaving ? [...layers, leaving] : layers).map((l, i) => {
           // Keep the real parent in place behind an expanding page, including nested details.
           const active = l === layers.at(-1)

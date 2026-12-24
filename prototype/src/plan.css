@@ -11,7 +11,7 @@
   position: relative;
   bottom: auto;
   left: auto;
-  min-width: 44px;
+  min-width: 48px;
   justify-content: center;
   white-space: nowrap;
 }
@@ -27,7 +27,7 @@
     gap: 4px;
   }
   .focus-actions .mini {
-    min-width: 38px;
+    min-width: 48px;
     padding: 0 8px;
   }
   .focus-actions .mini-icon {
@@ -36,7 +36,7 @@
   .focus-actions .mini-label {
     display: none;
   }
-  .focus-card.sky:has(.mini-icon) .feature .alarm {
+  .focus-card.sky:has(.mini-icon) .feature :is(.alarm,.art-bell) {
     width: 58px;
     height: 58px;
     right: 2px;

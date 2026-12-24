@@ -3,7 +3,7 @@ import Foundation
 enum Cloud {
     private static let operations: Set<String> = [
         "auth/code", "auth/login", "me", "logout", "account/delete", "devices/revoke",
-        "ai/consent", "ai/clear", "ai/run", "ai/results", "sync"
+        "ai/consent", "ai/clear", "ai/run", "ai/photo", "ai/results", "sync"
     ]
     private static let timeout: TimeInterval = 15
 
@@ -66,7 +66,12 @@ enum Cloud {
         #endif
         let config = Bundle.main.object(forInfoDictionaryKey: "DaysJiAPIURL") as? String ?? ""
         let url = try endpoint(config, op: op, debug: debug)
-        guard !containsPageImage(body) else { throw DeviceError.cloud("纸页图片仅在本机处理") }
+        if op == "ai/photo" {
+            guard token?.isEmpty == false else { throw DeviceError.invalid }
+            _ = try Inference.photoContent(body)
+        } else if containsPageImage(body) {
+            throw DeviceError.cloud("此操作不支持发送图片")
+        }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")

@@ -1,6 +1,7 @@
 import AVFoundation
 import Speech
 import Foundation
+import os
 
 @MainActor
 final class Voice {
@@ -23,8 +24,10 @@ final class Voice {
         var audioActive = false
         var observers: [NSObjectProtocol] = []
         var timeout: Task<Void, Never>?
+        var levelUpdates: Task<Void, Never>?
         var permissionInterrupted = false
         var terminal: Result<String?, Failure>?
+        var partial = ""
 
         init(_ session: String, recognizer: SFSpeechRecognizer, start: @escaping Reply) {
             self.session = session
@@ -34,12 +37,19 @@ final class Voice {
     }
 
     private let canRecord: () -> Bool
+    private let onLevel: (String, Double) -> Void
+    private let onPartial: (String, String) -> Void
     private var active: Attempt?
     private var permissionRequest: Attempt?
     private let audio = AVAudioSession.sharedInstance()
 
-    init(canRecord: @escaping () -> Bool) {
+    init(
+        canRecord: @escaping () -> Bool, onLevel: @escaping (String, Double) -> Void,
+        onPartial: @escaping (String, String) -> Void
+    ) {
         self.canRecord = canRecord
+        self.onLevel = onLevel
+        self.onPartial = onPartial
     }
 
     func start(_ session: String, reply: @escaping Reply) {
@@ -77,6 +87,12 @@ final class Voice {
             reply(.failure(Failure("语音会话已结束或过期，请重新按住说话")))
             return
         }
+        guard canRecord() else {
+            let message = "语音输入已中断，请重新按住说话"
+            discard(attempt, message)
+            reply(.failure(Failure(message)))
+            return
+        }
         if attempt.start != nil {
             let message = "语音输入尚未就绪，请重新按住说话"
             discard(attempt, message)
@@ -94,6 +110,7 @@ final class Voice {
         }
 
         attempt.stop = reply
+        publishPartial(attempt, "")
         timeout(attempt, seconds: 7) { [weak self] attempt in
             self?.finish(attempt, .failure(Failure("端侧语音识别超时，请重试")), cancelTask: true)
         }
@@ -197,9 +214,10 @@ final class Voice {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = false
+        request.shouldReportPartialResults = true
         request.taskHint = .dictation
         attempt.request = request
+        let meter = VoiceMeter()
 
         do {
             attempt.previousAudio = (audio.category, audio.mode, audio.categoryOptions)
@@ -215,20 +233,24 @@ final class Voice {
                 discard(attempt, "麦克风暂不可用，请检查设备的音频输入")
                 return
             }
-            Self.installTap(on: input, format: format, request: request)
+            Self.installTap(on: input, format: format, request: request, meter: meter)
             attempt.engine = engine
             attempt.task = recognizer.recognitionTask(with: request) { @Sendable [weak self, weak attempt] result, error in
-                let text = result.flatMap { $0.isFinal ? $0.bestTranscription.formattedString : nil }
+                let text = result?.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isFinal = result?.isFinal == true
                 let message = error.map(Self.recognitionError)
                 guard text != nil || message != nil else { return }
-                Task { @MainActor in
+                DispatchQueue.main.async { [weak self, weak attempt] in
                     guard let self, let attempt else { return }
-                    if let text {
-                        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        self.finish(attempt, trimmed.isEmpty
-                            ? .failure(Failure("未识别到语音，请重试")) : .success(trimmed))
+                    if isFinal, let text {
+                        self.finish(attempt, text.isEmpty
+                            ? .failure(Failure("未识别到语音，请重试")) : .success(text))
                     } else if let message {
                         self.finish(attempt, .failure(Failure(message)), cancelTask: true)
+                    } else if let text, self.active === attempt, attempt.start == nil, attempt.stop == nil,
+                              attempt.terminal == nil, self.canRecord(), self.microphoneGranted,
+                              SFSpeechRecognizer.authorizationStatus() == .authorized {
+                        self.publishPartial(attempt, text)
                     }
                 }
             }
@@ -245,14 +267,37 @@ final class Voice {
             self?.finish(attempt, .failure(Failure("语音输入时间过长，请分段重试")), cancelTask: true)
         }
         reply?(.success(nil))
+        startLevelUpdates(attempt, meter: meter)
     }
 
     private nonisolated static func installTap(
-        on input: AVAudioInputNode, format: AVAudioFormat, request: SFSpeechAudioBufferRecognitionRequest
+        on input: AVAudioInputNode, format: AVAudioFormat, request: SFSpeechAudioBufferRecognitionRequest,
+        meter: VoiceMeter
     ) {
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
+            meter.sample(buffer)
         }
+    }
+
+    private func startLevelUpdates(_ attempt: Attempt, meter: VoiceMeter) {
+        attempt.levelUpdates = Task { @MainActor [weak self, weak attempt] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard !Task.isCancelled, let self, let attempt, self.active === attempt,
+                      attempt.stop == nil, attempt.terminal == nil, attempt.audioActive else { return }
+                guard let power = meter.takePower(), power.isFinite, self.canRecord(),
+                      self.microphoneGranted, SFSpeechRecognizer.authorizationStatus() == .authorized else { continue }
+                let decibels = 10 * log10(max(power, 1e-8))
+                let level = min(1, max(0, (Double(decibels) + 55) / 40))
+                self.onLevel(attempt.session, level)
+            }
+        }
+    }
+
+    private var microphoneGranted: Bool {
+        if #available(iOS 17.0, *) { return AVAudioApplication.shared.recordPermission == .granted }
+        return audio.recordPermission == .granted
     }
 
     private nonisolated static func recognitionError(_ error: Error) -> String {
@@ -290,13 +335,20 @@ final class Voice {
             remove(attempt, cancelTask: cancelTask)
             reply(result)
         } else {
-            // The speech task can finish during the press. Keep only this session's terminal reply.
+            // The speech task can finish during the press. Keep the reply until release.
             attempt.terminal = result
+            if case .failure = result { publishPartial(attempt, "") }
             releaseEngine(attempt, cancelTask: cancelTask)
             timeout(attempt, seconds: 60) { [weak self] attempt in
                 self?.remove(attempt, cancelTask: false)
             }
         }
+    }
+
+    private func publishPartial(_ attempt: Attempt, _ text: String) {
+        guard attempt.partial != text else { return }
+        attempt.partial = text
+        onPartial(attempt.session, text)
     }
 
     private func discard(_ attempt: Attempt, _ message: String) {
@@ -311,6 +363,7 @@ final class Voice {
         active = nil
         attempt.timeout?.cancel()
         attempt.timeout = nil
+        publishPartial(attempt, "")
         releaseEngine(attempt, cancelTask: cancelTask)
     }
 
@@ -322,6 +375,8 @@ final class Voice {
     }
 
     private func stopCapture(_ attempt: Attempt) {
+        attempt.levelUpdates?.cancel()
+        attempt.levelUpdates = nil
         attempt.observers.forEach(NotificationCenter.default.removeObserver)
         attempt.observers.removeAll()
         if let engine = attempt.engine {
@@ -352,4 +407,58 @@ final class Voice {
 
     private static let speechDenied = "语音识别权限未获授权，请在系统设置中允许大世记使用语音识别"
     private static let micDenied = "麦克风权限未获授权，请在系统设置中允许大世记使用麦克风"
+}
+
+private struct VoiceMeter: Sendable {
+    private struct Sample: Sendable {
+        var time: UInt64 = 0
+        var power: Float?
+    }
+
+    private let latest = OSAllocatedUnfairLock(initialState: Sample())
+
+    func sample(_ buffer: AVAudioPCMBuffer) {
+        // The tap skips measurement if the main actor is reading the latest sample.
+        _ = latest.withLockIfAvailable { sample in
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now - sample.time >= 50_000_000, buffer.frameLength > 0 else { return }
+            sample.time = now
+            if let channels = buffer.floatChannelData {
+                sample.power = Self.power(buffer, channels: channels) { $0 }
+            } else if let channels = buffer.int16ChannelData {
+                sample.power = Self.power(buffer, channels: channels) { Float($0) / 32_768 }
+            } else if let channels = buffer.int32ChannelData {
+                sample.power = Self.power(buffer, channels: channels) { Float($0) / 2_147_483_648 }
+            }
+        }
+    }
+
+    func takePower() -> Float? {
+        latest.withLock { sample in
+            let power = sample.power
+            sample.power = nil
+            return power
+        }
+    }
+
+    private static func power<Value>(
+        _ buffer: AVAudioPCMBuffer, channels: UnsafePointer<UnsafeMutablePointer<Value>>,
+        amplitude: (Value) -> Float
+    ) -> Float {
+        let frameCount = Int(buffer.frameLength)
+        let step = (frameCount + 127) / 128
+        let stride = buffer.stride
+        let sampleCount = (frameCount - 1) / step + 1
+        var peakPower: Float = 0
+        for channel in 0..<Int(buffer.format.channelCount) {
+            let samples = channels[channel]
+            var sum: Float = 0
+            for frame in Swift.stride(from: 0, to: frameCount, by: step) {
+                let value = amplitude(samples[frame * stride])
+                sum += value * value
+            }
+            peakPower = max(peakPower, sum / Float(sampleCount))
+        }
+        return peakPower
+    }
 }

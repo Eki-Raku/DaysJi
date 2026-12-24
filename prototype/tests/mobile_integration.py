@@ -143,8 +143,14 @@ def run(browser, client, store, width, login):
         return json.loads(store.get("ordinary", "{}"))
 
     def sign_in():
-        button("我的")
+        button("设置")
         click("账号与同步")
+        assert not pg.locator("[inputmode=email]").count()
+        pg.get_by_role("button", name="使用 Google 登录").wait_for()
+        button("使用邮箱登录")
+        assert pg.evaluate("window.daysjiBack()")
+        pg.wait_for_timeout(420)
+        button("使用邮箱登录")
         pg.locator("[inputmode=email]").fill("journal@example.test")
         click("获取验证码")
         pg.get_by_text("验证码已发送", exact=False).wait_for()
@@ -153,7 +159,7 @@ def run(browser, client, store, width, login):
         click("合入此账号")
         pg.wait_for_timeout(1450)
         if read()["meta"].get("dirty"):
-            button("我的")
+            button("设置")
             click("账号与同步")
             pg.wait_for_timeout(350)
             raise ValueError("not synced")
@@ -168,11 +174,11 @@ def run(browser, client, store, width, login):
             click("第二端更新净水器滤芯")
             click("移入私密区")
             click("移入私密区")
-            pg.get_by_role("button", name="我的", exact=True).wait_for()
+            pg.get_by_role("button", name="设置", exact=True).wait_for()
             assert not read()["data"]["entries"]
             assert "第二端更新净水器滤芯" in store["vault"]
             assert "第二端更新净水器滤芯" not in store["ordinary"]
-            button("我的")
+            button("设置")
             click("账号与同步")
             click("验证并继续私密同步")
             click("验证并继续")
@@ -189,11 +195,11 @@ def run(browser, client, store, width, login):
             print("verified private conversion OK")
             return
         if login == "after_move":
-            pg.get_by_role("button", name="我的", exact=True).wait_for()
+            pg.get_by_role("button", name="设置", exact=True).wait_for()
             pg.wait_for_timeout(1800)
             assert not read()["data"]["entries"]
             assert "第二端更新净水器滤芯" not in store["ordinary"]
-            button("我的")
+            button("设置")
             click("私密区")
             click("验证并打开")
             pg.get_by_text("第二端更新净水器滤芯", exact=True).first.wait_for()
@@ -202,6 +208,7 @@ def run(browser, client, store, width, login):
             return
         if login == "first":
             button("记一条")
+            button("手动录入")
             field = pg.get_by_placeholder("今天发生了什么？")
             field.fill("临时")
             field.fill("")
@@ -209,6 +216,7 @@ def run(browser, client, store, width, login):
             pg.wait_for_timeout(320)
             assert not read().get("drafts")
             button("记一条")
+            button("手动录入")
             field.fill("今天给净水器换了滤芯")
             icon = pg.locator('[aria-label^="选择图标，"]')
             icon.click()
@@ -219,7 +227,7 @@ def run(browser, client, store, width, login):
             pg.wait_for_timeout(500)
             assert read()["data"]["entries"][0].get("icon")
             print("composer OK")
-            button("我的")
+            button("设置")
             click("外观")
             click("深色")
             pg.wait_for_timeout(100)
@@ -235,7 +243,7 @@ def run(browser, client, store, width, login):
         sign_in()
         assert len(read()["data"]["entries"]) == 1
         if login == "first":
-            button("我的")
+            button("设置")
             click("AI 服务")
             click("添加渠道")
             pg.get_by_placeholder("例如 个人服务").fill("隔离测试")
@@ -260,7 +268,7 @@ def run(browser, client, store, width, login):
             assert not read()["providers"]["allowed"]
             print("channel consent OK")
             home()
-            button("我的")
+            button("设置")
             click("私密区")
             click("验证并打开")
             button("记一条")
@@ -272,7 +280,7 @@ def run(browser, client, store, width, login):
             pg.wait_for_timeout(400)
         else:
             assert "test-only-key" not in store["ordinary"]
-        button("我的")
+        button("设置")
         click("账号与同步")
         click("私密同步与恢复")
         click("验证并继续")
@@ -293,7 +301,7 @@ def run(browser, client, store, width, login):
         pg.wait_for_timeout(420)
         assert "私密测试" in store.get("vault", "")
         assert recovery[0] not in store["ordinary"]
-        button("我的")
+        button("设置")
         click("私密区")
         click("验证并打开")
         pg.get_by_text("私密测试", exact=True).first.wait_for()
@@ -303,7 +311,7 @@ def run(browser, client, store, width, login):
         print("private OK", width)
         pg.evaluate("window.daysjiEvent('foreground')")
         if login == "first":
-            button("我的")
+            button("设置")
             click("导出记录")
             click("导出普通记录")
             click("单独导出私密记录")

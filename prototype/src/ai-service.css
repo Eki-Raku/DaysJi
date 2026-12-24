@@ -1,0 +1,160 @@
+/* Scoped styles for AI Service management, channel editor and entry suggestions. */
+
+.ai-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ai-boundary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--tint);
+  color: var(--blue);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.ai-boundary > svg {
+  flex: none;
+}
+
+.ai-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-section-title {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--sub);
+  padding: 0 4px;
+}
+
+.ai-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+
+.ai-provider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-provider-head h4 {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ai-active-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.ai-provider-meta {
+  font-size: 0.875rem;
+  color: var(--sub);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ai-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-provider-actions .soft {
+  flex: 1 1 8rem;
+}
+
+.ai-group {
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  border-radius: 20px;
+  padding: 4px 16px;
+}
+
+.ai-group .row {
+  min-height: 52px;
+  padding: 10px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+
+.ai-group .row:last-child {
+  border-bottom: 0;
+}
+
+.ai-group-note {
+  padding: 12px 0 4px;
+  font-size: 0.875rem;
+  color: var(--sub);
+  line-height: 1.5;
+}
+
+.ai-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--canvas);
+}
+
+.ai-form-group input,
+.ai-form-group select {
+  background: var(--paper);
+  min-height: 48px;
+}
+
+.ai-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-results-meta {
+  font-size: 0.875rem;
+  color: var(--sub);
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}

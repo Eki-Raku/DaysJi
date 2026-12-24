@@ -47,4 +47,11 @@ export type Plan = {
   advance?: number
   clock?: string
 }
-export type Data = { entries: Entry[]; plans: Plan[]; chains: Chain[] }
+export type ReviewCover = {
+  id: string
+  kind: 'period' | 'chain'
+  target: string
+  icon: import('./Spot').Motif | null
+  private?: true
+}
+export type Data = { entries: Entry[]; plans: Plan[]; chains: Chain[]; reviewCovers?: ReviewCover[] }

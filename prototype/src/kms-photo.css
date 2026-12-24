@@ -1,0 +1,118 @@
+.kms-photo {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+
+.kms-photo-stage {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: min(220px, 40dvh);
+  max-height: min(460px, 55dvh);
+  aspect-ratio: 4 / 5;
+  border-radius: 12px;
+  background: var(--canvas);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.kms-photo-stage[data-tool] {
+  touch-action: none;
+}
+.kms-photo-stage[data-tool='mosaic'],
+.kms-photo-stage[data-tool='eraser'] {
+  cursor: crosshair;
+}
+.kms-photo-stage[data-tool='pan'] {
+  cursor: grab;
+}
+.kms-photo-stage[data-tool='pan']:active {
+  cursor: grabbing;
+}
+.kms-photo-stage:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.kms-photo-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kms-photo-tools button,
+.kms-photo-error button {
+  flex: 1 0 auto;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 4px;
+  border-radius: 12px;
+  gap: 2px;
+  color: var(--ink);
+  background: var(--canvas);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: background-color 100ms ease-out;
+}
+
+.kms-photo-tools button[aria-pressed='true'] {
+  color: var(--on);
+  background: var(--blue);
+  opacity: 1;
+}
+
+.kms-photo-tools button[aria-pressed='true']:active {
+  background: var(--blue);
+  color: var(--on);
+}
+.kms-photo-tools button[aria-pressed='true']:disabled {
+  opacity: 0.55;
+}
+.kms-photo-tools button svg {
+  flex: none;
+}
+.kms-photo-tools button {
+  flex-direction: column;
+}
+
+.kms-photo-tip,
+.kms-photo-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 48px;
+  padding-inline: 4px;
+  font-size: 0.875rem;
+}
+
+.kms-photo-tip {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+.kms-photo-tip input {
+  flex: 1 1 48px;
+  min-width: 48px;
+  height: 48px;
+  margin: 0;
+  accent-color: var(--blue);
+}
+
+.kms-photo-error {
+  color: var(--danger);
+}
+.kms-photo-error button {
+  flex: none;
+  padding-inline: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kms-photo-tools button,
+  .kms-photo-error button {
+    transition: none;
+  }
+}

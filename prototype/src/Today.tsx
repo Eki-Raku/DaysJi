@@ -9,40 +9,50 @@ import {
   AlarmClock,
   Check,
   Clock3,
-  Ellipsis,
   ArrowUpRight,
   PencilLine,
   Layers,
 } from 'lucide-react'
 import { useApp, nice } from './store'
 import { add, today, diff } from './model'
-import { Empty, Sheet } from './ui'
+import { Empty, Sheet, useDayStrip } from './ui'
 import Spot, { isMotif, kind } from './Spot'
 import { getTodaySections } from './planRules'
 import type { Plan } from './types'
 import './plan.css'
+import './browse.css'
 
 export const monthName = (d: string) => d.slice(0, 4) + '年' + Number(d.slice(5, 7)) + '月'
 const days = '一二三四五六日'.split('')
 const monday = (d: string) => add(d, -((new Date(d + 'T12:00:00').getDay() + 6) % 7))
 function Dates({ month }: { month?: string }) {
   const { date, setDate, pop, entries, plans } = useApp()
-  const swipe = useRef([0, 0])
+  const swipe = useRef({ x: 0, y: 0, atStart: false, atEnd: false })
   const first = monday(month || date)
   const strip = useChangeMotion<HTMLDivElement>(first, ':scope', 25)
+  useDayStrip(strip, first + date)
   const n = month ? Math.ceil(diff(add(month, 1, '个月'), first) / 7) * 7 : 7
   return (
     <div
+      key={first}
       ref={strip}
       style={{ '--column': diff(date, first) } as CSSProperties}
       className={'dates ' + (month ? 'month' : 'week')}
       onTouchStart={(e) => {
-        swipe.current = [e.touches[0].clientX, e.touches[0].clientY]
+        const { scrollLeft, scrollWidth, clientWidth } = e.currentTarget
+        swipe.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          atStart: scrollLeft <= 1,
+          atEnd: scrollLeft + clientWidth >= scrollWidth - 1,
+        }
       }}
       onTouchEnd={(e) => {
-        const dx = e.changedTouches[0].clientX - swipe.current[0],
-          dy = e.changedTouches[0].clientY - swipe.current[1]
-        if (!month && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy))
+        const dx = e.changedTouches[0].clientX - swipe.current.x,
+          dy = e.changedTouches[0].clientY - swipe.current.y
+        // An outward swipe changes week only if it started at the corresponding edge.
+        const atEdge = dx > 0 ? swipe.current.atStart : swipe.current.atEnd
+        if (!month && atEdge && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy))
           setDate(add(date, dx > 0 ? -7 : 7))
       }}
     >
@@ -54,7 +64,9 @@ function Dates({ month }: { month?: string }) {
           <button
             key={d}
             className={month && d.slice(0, 7) !== month.slice(0, 7) ? 'outside' : ''}
-            aria-label={nice(d)}
+            aria-label={[nice(d), d === today && '今天', has && '有记录', due && '有到期计划']
+              .filter(Boolean)
+              .join('，')}
             aria-pressed={d === date}
             onClick={() => {
               setDate(d)
@@ -123,24 +135,20 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
     push({ page: 'plan', id: p.id, origin: event.currentTarget.closest('article')! })
   return (
     <article className="surface deadline">
-      <div className="flex">
-        <button className="summary" onClick={info}>
-          <span className="clock">
-            <AlarmClock size={29} strokeWidth={1.65} />
-          </span>
-          <span>
-            <strong>{p.title}</strong>
-            <small className={delta < 0 ? 'danger' : ''}>
-              {delta === 0 ? '今天到期' : delta < 0 ? '已逾期 ' + -delta + ' 天' : p.due + ' 到期'} ·{' '}
-              {planLabel(p)}
-            </small>
-          </span>
-        </button>
-        <button className="icon more" aria-label="计划详情" onClick={info}>
-          <Ellipsis />
-        </button>
-      </div>
-      {p.snooze && <p className="hint">已延后提醒 · {p.snooze}</p>}
+      <button className="summary full" onClick={info}>
+        <span className="clock">
+          <AlarmClock size={29} strokeWidth={1.65} />
+        </span>
+        <span className="plan-card-copy">
+          <strong>{p.title}</strong>
+          <small className={delta < 0 ? 'danger' : ''}>
+            {delta === 0 ? '今天到期' : delta < 0 ? '已逾期 ' + -delta + ' 天' : p.due + ' 到期'} ·{' '}
+            {planLabel(p)}
+          </small>
+        </span>
+        <ChevronRight size={18} aria-hidden className="plan-card-chevron" />
+      </button>
+      {p.snooze && <p className="hint">已延后至 {p.snooze}</p>}
       {!compact && (
         <div className="actions">
           <button className="primary" onClick={() => push({ page: 'complete', id: p.id })}>
@@ -194,13 +202,13 @@ export function Today() {
             </button>
           )}
         </div>
-        <SectionArt name="calendar" seed={date} />
+        {date === today && <SectionArt name="calendar" seed={date} />}
         <Dates />
       </section>
       {!!late.length && (
         <button className="row danger" onClick={() => jump('提醒')}>
-          {late.length} 件事已逾期
-          <ChevronRight size={16} />
+          <span>{late.length} 件事已逾期</span>
+          <ChevronRight size={16} aria-hidden />
         </button>
       )}
       {(p || e) && (
@@ -280,6 +288,7 @@ export function Today() {
           )}
         </div>
       )}
+      {due.length > 1 && <h3>{date === today ? '今天到期' : '当日到期'}</h3>}
       {due.slice(1).map((a) => (
         <button
           className="row"
@@ -290,6 +299,7 @@ export function Today() {
           <ChevronRight size={16} />
         </button>
       ))}
+      {memories.length > 1 && <h3>往年今日</h3>}
       {memories.slice(1).map((a) => (
         <button
           className="row"
@@ -304,14 +314,14 @@ export function Today() {
       ))}
       {(!!records.length || isEmpty) && (
         <section className="today-feed">
-          <div className="between">
-            <h2>{isEmpty ? '最近记录' : date === today ? '今日记录' : '当日记录'}</h2>
-            {!!entries.length && (
+          {!!entries.length && (
+            <div className="between">
+              <h2>{isEmpty ? '最近记录' : date === today ? '今日记录' : '当日记录'}</h2>
               <button className="link all" onClick={showAll}>
                 查看全部
               </button>
-            )}
-          </div>
+            </div>
+          )}
           {(isEmpty ? recent : records).map((item) => (
             <button
               className="rec"

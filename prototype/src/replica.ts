@@ -1,4 +1,5 @@
-import type { Data, Entry, Plan, Chain } from './types'
+import type { Data, Entry, Plan, Chain, ReviewCover } from './types'
+import { isMotif, motifLabels } from './composerLogic.ts'
 
 export type Session = { provider?: 'google'; token: string; userId: string; email: string; deviceId: string }
 export type Profile = Omit<Session, 'token'> & {
@@ -80,6 +81,43 @@ export async function fingerprint(data: unknown) {
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+const coverId = /^review-cover:(period|chain):[a-f0-9]{64}$/
+export const isReviewCoverRow = (r: Pick<Row, 'kind' | 'id'>) => r.kind === 'chain' && coverId.test(r.id)
+
+export async function reviewCoverId(kind: ReviewCover['kind'], target: string) {
+  return 'review-cover:' + kind + ':' + await fingerprint(target)
+}
+
+// Keep cover rows dormant in older clients, which already ignore frozen chains.
+export function reviewCoverRows(covers: ReviewCover[] = []): Row[] {
+  return covers.map(({ id, kind, target, icon, private: priv }) => ({
+    kind: 'chain',
+    id,
+    version: 0,
+    deleted: false,
+    value: {
+      id, ids: [], hidden: true, frozen: true, private: priv,
+      name: (kind === 'period' ? target : '事件链') + '封面 · ' + (isMotif(icon) ? motifLabels[icon] : '自动'),
+      reviewCover: { target, icon },
+    },
+  }))
+}
+
+export function readReviewCovers(rows: Row[]) {
+  const covers = rows.flatMap((row): ReviewCover[] => {
+    if (!isReviewCoverRow(row) || row.deleted || !row.value) return []
+    const kind = coverId.exec(row.id)![1] as ReviewCover['kind']
+    const value = row.value as { private?: true; reviewCover?: { target: string; icon: unknown } }
+    const cover = value.reviewCover
+    if (typeof cover?.target !== 'string') return []
+    return [{
+      id: row.id, kind, target: cover.target, icon: isMotif(cover.icon) ? cover.icon : null,
+      ...(value.private ? { private: true } : {}),
+    }]
+  })
+  return covers.length ? { reviewCovers: covers } : {}
+}
+
 export function publicRows(data: Data, p: Flags): Row[] {
   const ordinary = data.entries.filter((e) => !e.private)
   const ids = new Set(ordinary.map((e) => e.id))
@@ -107,6 +145,7 @@ export function publicRows(data: Data, p: Flags): Row[] {
     ...data.chains
       .filter((x) => !x.private)
       .map((x) => row('chain', x.id, { ...x, ids: x.ids.filter(visible) })),
+    ...reviewCoverRows(data.reviewCovers?.filter((cover) => !cover.private)),
     row('preferences', 'main', {
       due: p.due,
       memory: p.memory,
@@ -123,7 +162,7 @@ export function publicRows(data: Data, p: Flags): Row[] {
 export function hydrate<T extends Flags>(rows: Row[], data: Data, pref: T) {
   const live = rows.filter((r) => !r.deleted && r.value && !('private' in r.value && r.value.private))
   function extract<T extends { id: string; private?: boolean }>(kind: Kind, all: T[]): T[] {
-    const records = live.filter((r) => r.kind === kind).map((r) => r.value as T)
+    const records = live.filter((r) => r.kind === kind && !isReviewCoverRow(r)).map((r) => r.value as T)
     return [...records, ...all.filter((r) => r.private)]
   }
   const entries = extract<Entry>('entry', data.entries)
@@ -156,7 +195,14 @@ export function hydrate<T extends Flags>(rows: Row[], data: Data, pref: T) {
       omitted: [...omitted, ...hidden],
     })
   }
-  return { data: { entries, plans, chains }, pref: options }
+  const covers = [
+    ...(readReviewCovers(live).reviewCovers ?? []),
+    ...(data.reviewCovers?.filter((cover) => cover.private) ?? []),
+  ]
+  return {
+    data: { entries, plans, chains, ...(covers.length ? { reviewCovers: covers } : {}) },
+    pref: options,
+  }
 }
 
 export function recordDeletions(meta: Replica, before: Row[], after: Row[]) {

@@ -12,7 +12,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
-from .ai import AI
+from .ai import AI, PHOTO_INSTRUCTIONS, CompatibleModel, PhotoRequest
 from .auth import APIError, Auth, require_session, revoke_device
 from .config import Settings
 from .db import Database
@@ -265,6 +265,25 @@ def create_app(
             session = require_session(conn, authorization, now())
             conn.execute("DELETE FROM jobs WHERE account = ?", (session.account,))
         return {}
+
+    @app.post("/v1/ai/photo")
+    def enhance_photo(body: PhotoRequest, authorization: Authorization = None):
+        # One interactive request. Never write a paper image or a draft to the sync/job tables.
+        def check_access():
+            with db.transaction(write=False) as conn:
+                session = require_session(conn, authorization, now())
+                if not ai.authorized(session) or not settings.model or settings.model.provider != body.provider:
+                    raise APIError(403, "AI 服务已变更，请重新确认")
+        check_access()
+        content = body.material()
+        try:
+            output = CompatibleModel(settings.model).chat(PHOTO_INSTRUCTIONS, content, 3000)
+            if not isinstance(output, str) or not output.strip() or len(output) > 32768:
+                raise ValueError()
+        except Exception:
+            raise APIError(502, "AI 校对未完成，请检查模型是否支持所选内容") from None
+        check_access()
+        return {"output": output}
 
     @app.post("/v1/ai/run")
     def ai_run(body: RunRequest, authorization: Authorization = None):

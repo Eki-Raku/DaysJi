@@ -183,7 +183,7 @@ small,
 .soft {
   font-size: 1rem;
   font-weight: 550;
-  min-height: 46px;
+  min-height: 48px;
   padding: 9px 15px;
   border-radius: 14px;
   text-align: center;
@@ -200,7 +200,7 @@ small,
   color: var(--blue);
   font-weight: 550;
   font-size: 0.93rem;
-  min-width: 44px;
+  min-width: 48px;
 }
 .danger {
   color: var(--danger) !important;
@@ -238,9 +238,32 @@ main {
 }
 .dates {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(48px, 1fr));
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
   margin: 9px -7px 21px;
   row-gap: 4px;
+}
+/* Local edge covers move with the dates. A shaded edge marks a hidden column. */
+.dates {
+  --date-surface: var(--paper);
+  background:
+    linear-gradient(to right, var(--date-surface) 65%, transparent) left / 24px 100% local no-repeat,
+    linear-gradient(to left, var(--date-surface) 65%, transparent) right / 24px 100% local no-repeat,
+    linear-gradient(to right, #0c261727, transparent) left / 12px 100% scroll no-repeat,
+    linear-gradient(to left, #0c261727, transparent) right / 12px 100% scroll no-repeat;
+}
+.dates.week {
+  --date-surface: var(--leaf);
+}
+.dates.month {
+  margin-inline: clamp(-20px, calc(50% - 168px), -7px);
+}
+@media (max-width: 335px) {
+  .dates.month {
+    margin-inline: calc(50% - 144px);
+  }
 }
 .dates button {
   flex-direction: column;
@@ -278,9 +301,11 @@ main {
   background: #b77913;
 }
 .outside {
-  opacity: 0.38;
+  color:var(--sub);
 }
 .cal-title {
+  min-height: 48px;
+  justify-content: center;
   font-weight: 650;
   position: relative;
 }
@@ -528,7 +553,7 @@ main {
 .switch {
   width: 44px;
   height: 26px;
-  background: var(--line);
+  background: var(--control-line);
   padding: 3px;
   border-radius: 25px;
 }
@@ -556,7 +581,7 @@ main {
 }
 .segment button {
   flex: 1;
-  min-height: 40px;
+  min-height: 48px;
   font-size: 0.94rem;
   color: var(--sub);
   border-radius: 11px;
@@ -571,14 +596,27 @@ input,
 textarea,
 select {
   padding: 11px 12px;
-  min-height: 46px;
-  border: 1px solid var(--line);
+  min-height: 48px;
+  border: 1px solid var(--control-line);
   background: var(--canvas);
   border-radius: 11px;
   width: 100%;
   min-width: 0;
   outline: none;
   max-width: 100%;
+}
+/* WebKit's system menu can ignore min-height. Keep the native picker on tap. */
+.app select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 48px;
+  padding-inline-end: 36px;
+  background-image:
+    linear-gradient(45deg, transparent 42%, var(--sub) 43% 64%, transparent 65%),
+    linear-gradient(-45deg, transparent 42%, var(--sub) 43% 64%, transparent 65%);
+  background-size: 6px 6px;
+  background-position: right 19px center, right 14px center;
+  background-repeat: no-repeat;
 }
 label {
   display: flex;
@@ -679,4 +717,20 @@ textarea {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Specialised editors handle their own scroll area inside the sheet. */
+.sheet-scroll:not(:has(> .composer, > .ocr-root)):has(input, textarea, select) {
+  padding-bottom:calc(24px + max(env(safe-area-inset-bottom), var(--kb-inset,0px)));
+  scroll-padding-bottom:calc(12px + var(--kb-inset,0px));
+}
+@media (min-width: 760px) {
+  .native :is(.top,main,.sheet-top,.sheet-scroll) {
+    width:100%;
+    max-width: 720px;
+    margin-inline:auto;
+  }
+  .native .tabbar {max-width:688px; margin-inline:auto;}
+  .native .shade:not(.detail-page) {justify-content:center;}
+  .native .shade:not(.detail-page) > .sheet {max-width:720px;}
 }

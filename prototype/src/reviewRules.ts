@@ -1,4 +1,5 @@
-import type { Entry } from './types'
+import type { Data, Entry, ReviewCover } from './types'
+import { isMotif } from './composerLogic.ts'
 import { factClauses, inferAction, isFactEntry, isGeneratedCompletion, isIsoDay } from './planRules'
 export const isMonth = (value: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
 export const entryMonth = (entry: Entry) =>
@@ -11,6 +12,40 @@ export function reviewable(entry: Entry, date: string, vault: boolean) {
     !!entryMonth(entry) &&
     entry.date <= date
   )
+}
+
+export function reviewCover(
+  data: Data,
+  kind: ReviewCover['kind'],
+  target: string,
+  vault: boolean,
+) {
+  return data.reviewCovers?.find(
+    (cover) => cover.kind === kind && cover.target === target && !!cover.private === vault,
+  )
+}
+
+export function reviewCoverIcon(cover?: ReviewCover) {
+  return isMotif(cover?.icon) ? cover.icon : undefined
+}
+
+export function saveReviewCover(data: Data, cover: ReviewCover, expected: ReviewCover['icon']): Data {
+  const vault = !!cover.private
+  const previous = reviewCover(data, cover.kind, cover.target, vault)
+  if ((reviewCoverIcon(previous) ?? null) !== expected)
+    throw Error('封面图标已更新，请重新选择')
+  if (
+    cover.kind === 'chain' &&
+    !data.chains.some(
+      (chain) => chain.id === cover.target && !!chain.private === vault && !chain.hidden && !chain.frozen,
+    )
+  )
+    throw Error('事件链已更新')
+  if (cover.icon === expected) return data
+  return {
+    ...data,
+    reviewCovers: [...(data.reviewCovers ?? []).filter((item) => item !== previous), cover],
+  }
 }
 
 export function milestone(entry: Entry): string {

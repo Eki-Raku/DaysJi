@@ -106,7 +106,7 @@ html:has([data-layer='active'] > .detail-page) {
 .panorama .spot i {
   height: 97%;
 }
-.panorama .spot.camera i {
+.panorama .spot:is(.camera,.art-memory) i {
   height: 104%;
 }
 @media (max-width: 354px) {
@@ -209,7 +209,7 @@ html:has([data-layer='active'] > .detail-page) {
 }
 .week::before {
   inset: auto auto 6px 0;
-  width: calc(100% / 7);
+  width: max(48px, calc(100% / 7));
   height: 31px;
   background: radial-gradient(circle closest-side, var(--ink) 95%, transparent 100%);
 }
@@ -372,8 +372,8 @@ html:has([data-layer='active'] > .detail-page) {
     overflow: visible;
   }
   .receipt .spot.cup::after,
-  .receipt .spot.camera::after,
-  .receipt .spot.camera::before,
+  .receipt .spot:is(.camera,.art-memory)::after,
+  .receipt .spot:is(.camera,.art-memory)::before,
   .receipt .spot.plant::after {
     content: '';
     position: absolute;
@@ -389,8 +389,8 @@ html:has([data-layer='active'] > .detail-page) {
     clip-path: path('M8.5 15C7 13 0 9 0 4.8C0 -.7 6 -.9 8.5 3C11 -.9 17 -.7 17 4.8C17 9 10 13 8.5 15Z');
     animation: warmth 580ms 465ms ease-out;
   }
-  .receipt .spot.camera::after,
-  .receipt .spot.camera::before,
+  .receipt .spot:is(.camera,.art-memory)::after,
+  .receipt .spot:is(.camera,.art-memory)::before,
   .receipt .spot.plant::after {
     width: 26px;
     height: 30px;
@@ -400,7 +400,7 @@ html:has([data-layer='active'] > .detail-page) {
     clip-path: polygon(50% 0, 62% 37%, 100% 50%, 62% 61%, 50% 100%, 38% 61%, 0 50%, 38% 37%);
     animation: glint 370ms 455ms ease-out;
   }
-  .receipt .spot.camera::before {
+  .receipt .spot:is(.camera,.art-memory)::before {
     width: 14px;
     height: 16px;
     right: 2%;
@@ -487,14 +487,5 @@ main.leaving-tab[hidden] {
   position: relative;
 }
 .bridge-next > .shade > .sheet {
-  box-shadow: -5px 0 20px rgb(7 26 46 / 10%);
-}
-/* A short sheet may travel above its final position during the handoff. */
-:is(.bridge-base, .bridge-next) > .shade > .sheet::after {
-  content: '';
-  position: absolute;
-  inset: calc(100% - 1px) 0 auto;
-  height: 100vh;
-  background: var(--paper);
-  pointer-events: none;
+  box-shadow: 0 -5px 20px rgb(7 26 46 / 10%);
 }

@@ -1,0 +1,94 @@
+.capture-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgba(11, 32, 22, 0.28);
+}
+.tabbar[role='dialog'] {
+  z-index: 3;
+  background: var(--paper);
+}
+.tabbar[role='dialog'] > button[inert] {
+  opacity: 0.5;
+}
+.tabbar .add[aria-expanded='true'] svg {
+  transform: rotate(45deg);
+}
+.capture-options {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  width: min(100%, 316px);
+  display: flex;
+  align-items: stretch;
+  border-radius: 28px;
+  background: var(--paper);
+  box-shadow: 0 4px 16px rgba(19, 52, 91, 0.12);
+  padding: 8px;
+  transform: translateX(-50%);
+  clip-path: inset(0 round 28px);
+  transform-origin: 50% calc(100% + 40px);
+}
+.capture-options[inert] {
+  visibility: hidden;
+  opacity: 0;
+  clip-path: inset(70% 40% 0 round 28px);
+  transform: translateX(-50%) scale(0.9) translateY(28px);
+  pointer-events: none;
+}
+.tabbar .capture-options button {
+  flex: 1;
+  padding: 12px 0 10px;
+  min-height: 104px;
+  gap: 8px;
+  font-size: 0.96rem;
+  font-weight: 600;
+  border-radius: 20px;
+  color: var(--ink);
+}
+.tabbar .capture-options button svg {
+  width: 48px;
+  height: 48px;
+  padding: 12px;
+  border-radius: 16px;
+  color: var(--pastel-ink);
+  background: var(--leaf);
+  stroke-width: 1.8;
+}
+.tabbar .capture-options button:nth-child(2) svg {
+  background: var(--sky);
+}
+.tabbar .capture-options button:active {
+  background: var(--tint);
+}
+.capture-options small {
+  font-size: 0.76rem;
+  color: var(--sub);
+  font-weight: 450;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .capture-options {
+    transition:
+      transform 260ms var(--move),
+      clip-path 260ms var(--move),
+      opacity 170ms ease-out;
+  }
+  .capture-options[inert] {
+    transition:
+      transform 160ms ease-in,
+      clip-path 160ms ease-in,
+      opacity 120ms,
+      visibility 0s 160ms;
+  }
+  .tabbar .add svg {
+    transition: transform 220ms var(--move);
+  }
+  .capture-shade {
+    animation: capture-in 170ms ease-out;
+  }
+  @keyframes capture-in {
+    from {
+      opacity: 0;
+    }
+  }
+}

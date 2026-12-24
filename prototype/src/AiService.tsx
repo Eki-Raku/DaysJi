@@ -8,6 +8,15 @@ import { request } from './sync'
 import { type Profile, type Digest, fresh } from './replica'
 import { uid } from './model'
 import { CheckCircle, Plus, ShieldCheck } from 'lucide-react'
+import './ai-service.css'
+
+function hostLabel(base: string) {
+  try {
+    return new URL(base).hostname
+  } catch {
+    return base
+  }
+}
 
 export function Providers({ editId }: { editId?: string }) {
   const { journal, push, notify, ask, pop } = useApp()
@@ -43,79 +52,81 @@ export function Providers({ editId }: { editId?: string }) {
   }
   return (
     <Sheet title={edit ? (existing ? '编辑 AI 渠道' : '添加 AI 渠道') : 'AI 服务'} onClose={close}>
-      <div className="stack account">
+      <div className="ai-root account">
         {edit ? (
           <>
-            <label>
-              渠道名称
-              <input
-                value={edit.name}
-                onChange={(e) => update({ name: e.target.value })}
-                placeholder="例如 个人服务"
-              />
-            </label>
-            <label>
-              服务地址
-              <input
-                inputMode="url"
-                autoCapitalize="none"
-                value={edit.base}
-                placeholder="https://api.example.com/v1"
-                onChange={(e) => update({ base: e.target.value })}
-              />
-            </label>
-            <p className="hint">服务需兼容 Chat Completions。更改地址后请重新填写密钥。</p>
-            <label>
-              API 密钥
-              <input
-                type="password"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={edit.key}
-                onChange={(e) => update({ key: e.target.value })}
-              />
-            </label>
-            <button
-              className="soft"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const { base, key } = validate(edit, true)
-                  const response = await native('inference', { base, key })
-                  models([...new Set(response.models || [])])
-                  return response.models?.length ? '已获取可用模型' : '没有返回模型，仍可手动填写'
-                })
-              }
-            >
-              获取模型列表
-            </button>
-            {list.length > 0 && (
+            <div className="ai-form-group">
               <label>
-                选择模型
-                <select
-                  value={list.includes(edit.model) ? edit.model : ''}
-                  onChange={(e) => update({ model: e.target.value })}
-                >
-                  <option value="">自定义…</option>
-                  {list.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
+                渠道名称
+                <input
+                  value={edit.name}
+                  onChange={(e) => update({ name: e.target.value })}
+                  placeholder="例如 个人服务"
+                />
               </label>
-            )}
-            <label>
-              模型名称
-              <input
-                autoCapitalize="none"
-                placeholder="可手动填写模型名称"
-                value={edit.model}
-                onChange={(e) => update({ model: e.target.value })}
-              />
-            </label>
-            <p className="hint">
-              密钥仅在本机加密保存。获取模型列表时会将密钥发给所填服务。保存配置不会发送记录。
-            </p>
+              <label>
+                服务地址
+                <input
+                  inputMode="url"
+                  autoCapitalize="none"
+                  value={edit.base}
+                  placeholder="https://api.example.com/v1"
+                  onChange={(e) => update({ base: e.target.value })}
+                />
+              </label>
+              <p className="hint">支持兼容 OpenAI 的对话接口。更改地址后需重填密钥。</p>
+              <label>
+                API 密钥
+                <input
+                  type="password"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={edit.key}
+                  onChange={(e) => update({ key: e.target.value })}
+                />
+              </label>
+              <button
+                className="soft full"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const { base, key } = validate(edit, true)
+                    const response = await native('inference', { base, key })
+                    models([...new Set(response.models || [])])
+                    return response.models?.length ? '已获取可用模型' : '未返回模型，可手动填写'
+                  })
+                }
+              >
+                获取模型列表
+              </button>
+            </div>
+            <div className="ai-form-group">
+              {list.length > 0 && (
+                <label>
+                  选择模型
+                  <select
+                    value={list.includes(edit.model) ? edit.model : ''}
+                    onChange={(e) => update({ model: e.target.value })}
+                  >
+                    <option value="">自定义…</option>
+                    {list.map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                模型名称
+                <input
+                  autoCapitalize="none"
+                  placeholder="可手动填写模型名称"
+                  value={edit.model}
+                  onChange={(e) => update({ model: e.target.value })}
+                />
+              </label>
+            </div>
+            <p className="hint">密钥仅在本机加密保存；获取模型列表时会发送密钥，保存配置不会发送记录。</p>
             <button
               className="primary full"
               disabled={busy}
@@ -165,41 +176,49 @@ export function Providers({ editId }: { editId?: string }) {
           </>
         ) : (
           <>
-            <div className="ai-intro">
-              <ShieldCheck size={23} />
-              <div>
-                <strong>仅整理已授权的普通文字</strong>
-                <p>配置好服务后，可在下方开启。私密记录、照片和草稿不发送给 AI。</p>
-              </div>
+            <div className="ai-boundary">
+              <ShieldCheck size={18} aria-hidden="true" />
+              <span>自动整理只处理已保存的普通文字。照片识别需单独确认，私密记录不发送。</span>
             </div>
-            <h3>自选渠道</h3>
-            {config.items.map((p) => (
-              <section className="surface stack provider-card" key={p.id}>
-                <div className="between">
-                  <h3>{p.name}</h3>
-                  {p.id === config.active ? (
-                    <CheckCircle size={20} />
-                  ) : (
-                    <button
-                      className="link"
-                      onClick={() => run(() => save({ ...config, active: p.id, allowed: false, queue: [] }))}
-                    >
-                      选用
+            <section className="ai-section">
+              <h3 className="ai-section-title">自选渠道</h3>
+              {config.items.map((p) => (
+                <article className="ai-provider-card" key={p.id}>
+                  <div className="ai-provider-head">
+                    <h4>{p.name}</h4>
+                    {p.id === config.active ? (
+                      <span className="ai-active-badge">
+                        <CheckCircle size={15} aria-hidden="true" />
+                        已选用
+                      </span>
+                    ) : (
+                      <button
+                        className="link"
+                        disabled={busy}
+                        onClick={() => run(() => save({ ...config, active: p.id, allowed: false, queue: [] }))}
+                      >
+                        选用
+                      </button>
+                    )}
+                  </div>
+                  <span className="ai-provider-meta">
+                    {hostLabel(p.base)} · {p.model}
+                  </span>
+                  <div className="ai-provider-actions">
+                    <button className="soft" onClick={() => push({ page: 'providers', id: p.id })}>
+                      编辑渠道
                     </button>
-                  )}
-                </div>
-                <small>
-                  {new URL(p.base).hostname} · {p.model}
-                </small>
-                <button className="soft" onClick={() => push({ page: 'providers', id: p.id })}>
-                  编辑渠道
-                </button>
-              </section>
-            ))}
-            <button className="primary full" onClick={() => push({ page: 'providers', id: uid() })}>
-              <Plus size={18} />
-              添加渠道
-            </button>
+                  </div>
+                </article>
+              ))}
+              <button
+                className={config.items.length ? 'soft full' : 'primary full'}
+                onClick={() => push({ page: 'providers', id: uid() })}
+              >
+                <Plus size={18} aria-hidden="true" />
+                添加渠道
+              </button>
+            </section>
             <Consent key={JSON.stringify([config.active, journal.session?.deviceId])} />
           </>
         )}
@@ -223,7 +242,7 @@ function Consent() {
     if (user) void run(async () => set(await request<Profile>('me', {}, user)))
   }, [user])
   const message =
-    '开启后会把新增普通记录的文字片段发给所选服务，用于整理标签和时间。历史记录需手动选择。原图、草稿和私密记录不会发送。已发送的内容由服务方按其规则处理。'
+    '自动整理仅发送新增普通记录的必要文字片段，历史记录需手动选择。照片识别的 AI 增强需每次单独确认。私密记录不发送。'
   async function authorize(enabled: boolean, personal: boolean) {
     const now = journal.get()
     if (now.session !== user || now.providers?.active !== direct?.id)
@@ -270,11 +289,15 @@ function Consent() {
     })
   }
   const results = [...(cfg?.results || []), ...(meta.results || [])]
+  const readyCount = results.filter((r) => r.status === 'ready').length
+  const failedCount = results.filter((r) => r.status === 'failed').length
+  const ordinaryEntries = entries.filter((e) => !e.private)
+
   return (
-    <div className="stack ai-consent">
+    <div className="ai-section ai-consent">
       {direct && (
-        <>
-          <p className="hint">开启后，仅将新增普通记录的必要片段发送给「{direct.name}」。历史记录需另选。</p>
+        <div className="ai-group">
+          <p className="ai-group-note">当前渠道：{direct.name}</p>
           <Toggle
             label="允许使用本机所选渠道"
             checked={!!cfg?.allowed}
@@ -293,75 +316,82 @@ function Consent() {
                 )
             }}
           />
-        </>
+        </div>
       )}
       {user ? (
-        <>
-          <h3>账号云端整理</h3>
-          <small>
-            {profile?.configured ? profile.provider + ' · ' + profile.retention : '暂未配置可用服务'}
-          </small>
-          {meta.optOut ? (
-            <p>已停止发送，设置将在联网后同步。</p>
-          ) : (
-            (profile?.configured || meta.cloud) && (
-              <Toggle
-                label="允许账号服务整理"
-                checked={!!meta.cloud}
-                onClick={() => {
-                  if (meta.cloud) void run(() => authorize(false, false))
-                  else if (profile?.configured)
-                    ask(
-                      '开启账号云端整理？',
-                      profile.provider + '。' + profile.retention + '。' + message,
-                      '允许',
-                      () => void run(() => authorize(true, false)),
-                    )
-                }}
-              />
-            )
-          )}
-        </>
+        <section className="ai-section">
+          <h3 className="ai-section-title">账号云端整理</h3>
+          <div className="ai-group">
+            <p className="ai-group-note">
+              {profile?.configured ? profile.provider + ' · ' + profile.retention : '暂未配置可用服务'}
+            </p>
+            {meta.optOut ? (
+              <p className="ai-group-note">已关闭发送，将在联网后同步。</p>
+            ) : (
+              (profile?.configured || meta.cloud) && (
+                <Toggle
+                  label="允许账号服务整理"
+                  checked={!!meta.cloud}
+                  onClick={() => {
+                    if (meta.cloud) void run(() => authorize(false, false))
+                    else if (profile?.configured)
+                      ask(
+                        '开启账号云端整理？',
+                        profile.provider + '。' + profile.retention + '。' + message,
+                        '允许',
+                        () => void run(() => authorize(true, false)),
+                      )
+                  }}
+                />
+              )
+            )}
+          </div>
+        </section>
       ) : (
-        <Row onClick={() => push({ page: 'account' })}>登录后可使用账号云端整理</Row>
+        <div className="ai-group">
+          <Row onClick={() => push({ page: 'account' })}>登录后可使用账号云端整理</Row>
+        </div>
       )}
       {(cfg?.allowed || meta.cloud) && (
-        <button className="soft" onClick={() => show(!history)}>
+        <button className="soft full" onClick={() => show(!history)}>
           选择历史记录或重试
         </button>
       )}
       {history && (cfg?.allowed || meta.cloud) && (
-        <>
-          {entries
-            .filter((e) => !e.private)
-            .map((e) => (
-              <Toggle
-                key={e.id}
-                label={e.date + ' · ' + e.text.slice(0, 30)}
-                checked={selection.includes(e.id)}
-                onClick={() =>
-                  pick(
-                    selection.includes(e.id) ? selection.filter((id) => id !== e.id) : [...selection, e.id],
-                  )
-                }
-              />
-            ))}
+        <div className="ai-history-list">
+          {ordinaryEntries.length ? (
+            <div className="ai-group">
+              {ordinaryEntries.map((e) => (
+                <Toggle
+                  key={e.id}
+                  label={e.date + ' · ' + e.text.slice(0, 30)}
+                  checked={selection.includes(e.id)}
+                  onClick={() =>
+                    pick(
+                      selection.includes(e.id) ? selection.filter((id) => id !== e.id) : [...selection, e.id],
+                    )
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="hint">暂无可整理的普通记录。</p>
+          )}
           {cfg?.allowed && (
-            <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(true)}>
+            <button className="primary full" disabled={!selection.length || busy} onClick={() => enqueue(true)}>
               通过 {direct?.name} 整理所选 {selection.length} 条
             </button>
           )}
           {meta.cloud && !cfg?.allowed && (
-            <button className="primary" disabled={!selection.length || busy} onClick={() => enqueue(false)}>
+            <button className="primary full" disabled={!selection.length || busy} onClick={() => enqueue(false)}>
               通过账号整理所选 {selection.length} 条
             </button>
           )}
-        </>
+        </div>
       )}
       {results.length > 0 && (
-        <p>
-          已整理 {results.filter((r) => r.status === 'ready').length} 条 · 失败{' '}
-          {results.filter((r) => r.status === 'failed').length} 条
+        <p className="ai-results-meta">
+          已整理 {readyCount} 条{failedCount > 0 ? ` · 失败 ${failedCount} 条` : ''}
         </p>
       )}
       {(results.length > 0 || !!cfg?.queue?.length || !!meta.queue?.length || !!user) && (
@@ -415,21 +445,22 @@ export function Suggestion({ item }: { item: Digest }) {
   if (item.status !== 'ready')
     return (
       <p className="hint">
-        {item.status === 'failed' ? '原文已保存，暂时无法整理。可从 AI 服务重试。' : 'AI 整理中…'}
+        {item.status === 'failed' ? '记录已保存，暂时无法整理，可在 AI 服务重试。' : 'AI 整理中…'}
       </p>
     )
+  const metaLine = [item.object, item.action, ...(item.tags || [])].filter(Boolean).join(' · ')
   return (
-    <section className="note stack">
+    <section className="note ai-suggestion">
       <strong>AI 整理</strong>
       <p>{item.summary || item.evidence}</p>
-      <small>{[item.object, item.action, ...(item.tags || [])].filter(Boolean).join(' · ')}</small>
+      {metaLine && <small>{metaLine}</small>}
       <p className="hint">原文依据「{item.evidence}」</p>
-      <div className="between">
+      <div className="ai-suggestion-actions">
         <button className="link" onClick={() => void apply(true)}>
           忽略建议
         </button>
         <button className="link" onClick={() => void apply(false)}>
-          采用标签并补全分类
+          采用分类
         </button>
       </div>
     </section>

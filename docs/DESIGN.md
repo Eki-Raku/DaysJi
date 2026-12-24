@@ -207,8 +207,8 @@ The grid uses a 4 / 8 rhythm. All spacing, radii, type sizes and line heights be
 
 Use the available window width after safe insets. At widths below 600, use four fluid columns, 16-unit margins and 12–16-unit gutters. At 600 and above, use 8–12 columns and cap the reading column at 720. Never size text or hit areas directly from raw display pixels.
 
-- Compact navigation reads **今天 · 时间轴 · ＋ · 脉络 · 到期**. The central action announces 「记一条」 and opens the editor while preserving the selected destination. Place 「我的」 in the top bar. A wide navigation rail keeps the same four destinations and a separate capture action.
-- Reserve safe space for the bottom bar, keyboard and WeChat capsule. Keep capture within thumb reach. Let text wrap and controls stack at larger sizes. Expand the hit box of small icons without overlap. A removable filter chip has a separately labeled remove action.
+- Compact navigation reads **今天 · 时间线 · ＋ · 大事记 · 提醒**. The central action announces 「记一条」. In the ordinary area on phones it opens 「手动录入」 and 「照片识别」 above the bar. In the private area it opens the editor directly. Preserve the selected destination. Place the gear 「设置」 in the top bar. A wide navigation rail keeps the same four destinations and a separate capture action.
+- Reserve safe space for the bottom bar, keyboard and WeChat capsule. Keep capture within thumb reach. Let text wrap and controls stack at larger sizes. Expand the hit box of small icons without overlap. A removable filter chip has a separately labeled remove action. A seven-day strip needs 336 units. In smaller spaces, scroll only the dates and keep the selected day in view.
 - On short screens, show the active OCR crop above its editable text, with a way back to the full page. Keep 「保存这条」 reachable above the keyboard.
 
 ```yaml
@@ -252,16 +252,20 @@ rounded:
 
 ## Product Components
 
+Keep one title per task. Put the available actions first. Show help when a choice has consequences or an error requires a next step. Keep consent, privacy boundaries and recovery warnings at the point of decision. Hide empty groups, repeated instructions and implementation terminology.
+
 | Component | Visual hierarchy | States and actions |
 |---|---|---|
 | `EntryCard` | Date, original words, then objects and tags. Place generated text in a separate region labeled 「AI 整理」. | Open the original. Show 「待同步」 separately from 「整理中」. Offer 「续记」 without changing the original. |
 | `MemoryCard` | Year and original excerpt, with an ochre time marker. | Open the source or 「续记今天的变化」. Offer 「不再回顾这条」. Omit the section when empty. |
 | `TimelineNode` | Aligned date column and a quiet connector. Preserve date precision. | Show 「日期未定」 or 「年份待定」 when applicable. At large sizes move the date above the text. |
-| `EventChainCard` | Chain title, visible node count and known date range. | Open the chain, 「为什么在一起」 or 「管理事件链」. Exclude hidden or inaccessible sources from previews. |
-| `DigestItem` | Period heading, milestone and source link. Show generated text separately from quoted text. | Open the original, add a milestone or 「从本期移除」. Collapse repeated entries with a visible expansion action. |
-| `DeadlineCard` | Object and action, target date and status, then configured and actual intervals. | Lead with 「确认完成」 and 「稍后提醒」. Stack actions if needed. Completion requires a date and a successful save. |
-| `CaptureSheet` | Date and privacy visible above the editor, followed by optional attributes. | Show the destination before typing. Keep 「保存」 accessible. Offer 「识别纸质笔记」 on phones only. |
-| `OCRReviewPanel` | Original crop, editable text, date evidence and explicit privacy choice. | Pair uncertain text with a label. Allow split, merge and per-item confirmation. Use the full screen when space is tight. |
+| `EventChainCard` | Chain title, editable cover, visible node count and known date range. | Open the chain, edit or reset the cover to auto (without changing source records), 「为什么在一起」 or 「管理事件链」. Exclude hidden or inaccessible sources from previews. |
+| `DigestItem` | Period heading, editable monthly/yearly cover, milestone and source link. Show generated text separately from quoted text. | Open the original, edit or reset the cover to auto (without changing source records), add a milestone or 「从本期移除」. Collapse repeated entries with a visible expansion action. |
+| `DeadlineCard` | Object and action, target date and status, then configured and actual intervals. | Lead with 「确认完成」 and 「稍后提醒」. Stack actions if needed. Completion requires a date and a successful save. Time inputs use system time pickers and align at equal height centered with adjacent fields. |
+| `Login` | One 「登录」 title and equal buttons for Google and email. | Show the email form only after selection. Ask about importing records after verification. |
+| `CaptureSheet` | Privacy in the title bar. A calendar icon and date share a row with the record icon selector. Optional tools sit beside the writing area. | Open date granularity inside the date picker. Keep the bottom save action in reach above the keyboard. |
+| `VoiceInput` | The note remains readable. A curved bottom scrim fades in and out below the note. | Show elapsed time and live input levels below the text. When native supplies partials, preview and replace while holding; commit once on release, restore on slide-up cancel, or insert only on final return when partials are unavailable. |
+| `OCRReviewPanel` | Original crop, editable text, date evidence, explicit privacy choice, and an off-by-default one-time AI enhancement toggle. | Local OCR runs without AI. Enabling the toggle runs one soft-glow sweep around its perimeter then rests (honors reduced motion) and sends nothing by itself. Pair uncertain text with a label; allow split, merge, per-item adoption/confirmation, and single-confirmed sending of chosen text or a flattened PNG preview with optional opaque masking (never private items or pages with private items). Use the full screen when space is tight. |
 | `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore only after authorization. |
 
 ## Motion & Micro-interaction
@@ -271,7 +275,8 @@ See [大世记动效设计规范](./大世记动效设计规范.md) for the refe
 Motion is **calm, purposeful, and non-distracting**, respecting the host’s reduced-motion setting. For reduced motion skip spatial transitions and show the final state immediately.
 
 - **Immediate feedback (`100ms`):** Buttons and chips acknowledge input immediately. Show pending state until the operation succeeds.
-- **Surface transitions (`250ms`–`300ms`):** Bottom sheets (quick capture, OCR verification) enter with MD3 emphasized deceleration (`cubic-bezier(0.2, 0, 0, 1)`) and exit crisply (`180ms`, `cubic-bezier(0.3, 0, 1, 1)`).
+- **Surface transitions (`250ms`–`300ms`):** Bottom sheets (quick capture, OCR verification) enter with MD3 emphasized deceleration (`cubic-bezier(0.2, 0, 0, 1)`) and exit crisply (`180ms`, `cubic-bezier(0.3, 0, 1, 1)`). Child drawers swap vertically only (new rises, old drops) over a shared static scrim, reverse on back, and continue from current progress when interrupted; detail card expansion and edge swipe stay unchanged.
+- **Voice & Photo AI accents:** Voice hold fades a curved bottom overlay in and out. The photo AI enhancement toggle sweeps one soft glow around its perimeter then rests, and skips motion under reduced motion.
 - **Privacy transitions:** Cover sensitive content synchronously (0 ms) on lock or loss of foreground visibility, before a task preview can expose it. No fades, blur-only masks or delayed callbacks.
 
 ```yaml
@@ -296,7 +301,7 @@ motion:
 ## Voice & Content Strategy
 
 - **Tone:** Direct, quiet, and respectful—like a well-organized personal ledger. Never chatty, never patronizing, and never fabricates emotional greetings or unrequested AI commentary.
-- **Terminology:** Use consistent Chinese terms across all three platforms: 「今天」「时间轴」「脉络」「到期」「私密区」「AI 整理」. 「脉络」 contains 「事件链」 and 「大事记」. 「到期」 opens 「到期清单」. Use 《大世记》 for the product.
+- **Terminology:** Use 「今天」「时间线」「大事记」「提醒」「设置」「私密区」「AI 服务」 consistently. 「大事记」 includes 「月度」「年度」「事件链」. 「提醒」 includes due dates and recurring plans. Use 《大世记》 for the product.
 - **Action Labels:** Name the exact outcome (e.g., 「确认完成」「稍后提醒」「移入私密区」「保留原话」, never 「确定」 or 「提交」 alone).
-- **Dates & Numbers:** Use Gregorian dates. Display exact dates as `YYYY-MM-DD` in editors and confirmations, with readable Chinese dates in headings. Preserve partial dates. Show countdowns as explicit day counts (`还有 3 天` / `已逾期 1 天`), and intervals with both target and actual history (`设定 90 天 · 上次间隔 94 天`).
+- **Dates & Numbers:** Use Gregorian dates. Use readable Chinese dates in headings and the capture control. Keep `YYYY-MM-DD` for structured dates and confirmations. Preserve partial dates. Show countdowns as explicit day counts (`还有 3 天` / `已逾期 1 天`), and intervals with both target and actual history (`设定 90 天 · 上次间隔 94 天`).
 - **Empty & Privacy States:** When a section has no content, collapse it cleanly or state the plain fact with a direct action such as 「查看以后的计划」. Locked private areas never display counts, previews, or hints.

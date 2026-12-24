@@ -15,6 +15,26 @@ import { bindEdgeSwipe } from './edgeSwipe'
 import type { Entry } from './types'
 export const SheetDepth = createContext(0)
 
+// In split view a week can be wider than the window. Only scroll the date strip.
+export function useDayStrip(ref: React.RefObject<HTMLDivElement | null>, page: string) {
+  useLayoutEffect(() => {
+    const strip = ref.current
+    if (!strip) return
+    const reveal = () => {
+      if (!strip.clientWidth || strip.clientWidth >= 7 * 48) return
+      const index = Array.from(strip.querySelectorAll('button')).findIndex(
+        (node) => node.getAttribute('aria-pressed') === 'true',
+      )
+      // Align to an edge so the dates at both ends are never half hidden together.
+      strip.scrollLeft = index >= 0 && index % 7 < 3 ? 0 : 7 * 48 - strip.clientWidth
+    }
+    reveal()
+    const resize = new ResizeObserver(reveal)
+    resize.observe(strip)
+    return () => resize.disconnect()
+  }, [ref, page])
+}
+
 export function useKeyboardInset(ref: React.RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const vv = window.visualViewport
@@ -35,6 +55,42 @@ export function useKeyboardInset(ref: React.RefObject<HTMLDivElement | null>) {
   }, [ref])
 }
 
+export function focusableIn(root: HTMLElement) {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>('button,input,select,textarea,summary,a[href],[tabindex]'),
+  ).filter(
+    (item) =>
+      item.tabIndex >= 0 &&
+      !item.matches(':disabled') &&
+      !item.closest('[inert],[hidden]') &&
+      item.getClientRects().length > 0,
+  )
+}
+
+// WKWebView sizes and aligns the native shadow value independently. Keep the
+// system picker and render its value in an ordinary, correctly sized label.
+export function TimeField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string
+  value: string
+  onChange: (next: string) => void
+}) {
+  return (
+    <span className="time-field">
+      <span aria-hidden="true">{value || '选择时间'}</span>
+      <input
+        type="time"
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </span>
+  )
+}
+
 export function Sheet({
   title,
   children,
@@ -50,7 +106,9 @@ export function Sheet({
 }) {
   const { pop, layers, vault, leaving, finishSwipe } = useApp()
   const ref = useRef<HTMLDivElement>(null)
+  useKeyboardInset(ref)
   const close = onClose || pop
+  const backdropStart = useRef<{ x: number; y: number } | null>(null)
   const depth = useContext(SheetDepth)
   const back = detail || depth > 0
   const layer = depth === layers.length - 1 ? layers[depth] : undefined
@@ -100,8 +158,21 @@ export function Sheet({
   return (
     <div
       className={detail ? 'shade detail-page' : 'shade'}
-      onClick={(e) => {
-        if (!detail && e.currentTarget === e.target) close()
+      onPointerDown={(event) => {
+        backdropStart.current =
+          event.target === event.currentTarget ? { x: event.clientX, y: event.clientY } : null
+      }}
+      onClick={(event) => {
+        // The moving sheet may pass under a finger during a drag. Dismiss only a backdrop tap.
+        const start = backdropStart.current
+        backdropStart.current = null
+        if (
+          !detail &&
+          event.currentTarget === event.target &&
+          start &&
+          Math.hypot(event.clientX - start.x, event.clientY - start.y) < 10
+        )
+          close()
       }}
     >
       <div
@@ -117,9 +188,7 @@ export function Sheet({
             close()
           }
           if (e.key === 'Tab') {
-            const list = ref.current?.querySelectorAll<HTMLElement>(
-              'button:enabled,input:enabled,select:enabled,textarea:enabled',
-            )
+            const list = ref.current && focusableIn(ref.current)
             if (!list?.length) return
             const a = list[0],
               b = list[list.length - 1]
@@ -227,8 +296,8 @@ export function Feed({ items, short = false }: { items: Entry[]; short?: boolean
           <span className="time">
             {!short && dayName(e.date) + '  '}
             {e.time}
-            {e.important && <Star size={14} fill="currentColor" />}
-            {vault && <LockKeyhole size={13} />}
+            {e.important && <Star size={14} fill="currentColor" role="img" aria-label="重要" />}
+            {vault && <LockKeyhole size={13} role="img" aria-label="私密" />}
           </span>
           <span className="node-copy">
             {e.icon && <Spot name={e.icon} />}

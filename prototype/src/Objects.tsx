@@ -88,7 +88,7 @@ export function applyObjectChanges(data: Data, preview: ObjectPreview, vault: bo
         ),
     )
   ) {
-    throw Error('对象或引用已更新，请返回重新预览')
+    throw Error('内容已更新，请返回重新预览')
   }
   const replace = (value: string) =>
     [...new Set(splitObjects(value).map((name) => (name === source ? target : name)))].join('、')
@@ -157,42 +157,46 @@ export function Objects() {
   return (
     <Sheet title="管理对象">
       <div className="stack">
-        <p className="hint">{vault ? '私密区对象' : '普通区对象'}</p>
+        {vault && <p className="hint">仅限私密区</p>}
         {!source ? (
           names.length ? (
-            names.map((name) => {
-              const references = objectChanges({ entries, plans }, name, vault)
-              const count = references.filter((row) => row.kind === 'entries').length
-              return (
-                <Row
-                  key={name}
-                  icon={<Tags size={18} />}
-                  detail={count + ' 条记录 · ' + (references.length - count) + ' 个计划'}
-                  onClick={() => choose(name)}
-                >
-                  {name}
-                </Row>
-              )
-            })
+            <div className="browse-list">
+              {names.map((name) => {
+                const references = objectChanges({ entries, plans }, name, vault)
+                const entryCount = references.filter((row) => row.kind === 'entries').length
+                const planCount = references.length - entryCount
+                const detail = [
+                  entryCount ? entryCount + ' 条记录' : '',
+                  planCount ? planCount + ' 个计划' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+                return (
+                  <Row key={name} icon={<Tags size={18} />} detail={detail} onClick={() => choose(name)}>
+                    {name}
+                  </Row>
+                )
+              })}
+            </div>
           ) : (
-            <Empty>还没有记录过对象</Empty>
+            <Empty>暂无对象</Empty>
           )
         ) : preview ? (
           <>
-            <h3>{preview.mode === '区分同名' ? '拆分对象' : preview.mode}预览</h3>
+            <h3>{preview.mode === '区分同名' ? '拆分' : preview.mode}预览</h3>
             <p className="note">
               「{preview.source}」→「{preview.target}」
             </p>
             <ObjectRows rows={preview.rows.filter((row) => preview.selected.includes(changeKey(row)))} />
             {preview.mode === '区分同名' && (
               <details className="browse-disclosure">
-                <summary>保留原对象的 {preview.rows.length - preview.selected.length} 项</summary>
+                <summary>保留原名的 {preview.rows.length - preview.selected.length} 项</summary>
                 <ObjectRows rows={preview.rows.filter((row) => !preview.selected.includes(changeKey(row)))} />
               </details>
             )}
             <div className="actions">
               <button className="soft" disabled={busy} onClick={() => setPreview(undefined)}>
-                返回调整
+                返回
               </button>
               <button className="primary" disabled={busy} onClick={() => void confirm()}>
                 确认{preview.mode === '区分同名' ? '拆分' : preview.mode}
@@ -201,10 +205,12 @@ export function Objects() {
           </>
         ) : (
           <>
-            <button className="link" onClick={() => choose('')}>
-              全部对象
-            </button>
-            <h3>{source}</h3>
+            <div className="between">
+              <h3>{source}</h3>
+              <button className="link" onClick={() => choose('')}>
+                全部对象
+              </button>
+            </div>
             <Segment
               items={['改名', '区分同名', '合并']}
               value={mode}
@@ -212,9 +218,9 @@ export function Objects() {
             />
             {mode === '合并' ? (
               <label>
-                合入对象
+                合并到
                 <select value={target} onChange={(event) => setTarget(event.target.value)}>
-                  <option value="">选择要合并到的对象</option>
+                  <option value="">选择对象</option>
                   {names
                     .filter((name) => name !== source)
                     .map((name) => (
@@ -224,19 +230,21 @@ export function Objects() {
               </label>
             ) : (
               <label>
-                {splitting ? '区分后的对象名' : '新名称'}
+                新名称
                 <input
                   value={target}
                   onChange={(event) => setTarget(event.target.value)}
-                  placeholder={splitting ? source + '（填写地点或所属）' : source}
+                  placeholder={splitting ? source + '（如地点或所属）' : source}
                 />
               </label>
             )}
-            {collision && <p role="status">已有同名对象，请选择「合并」或换个名称。</p>}
+            {collision && (
+              <p className="browse-filter-error" role="status">
+                已有同名对象，请换名或使用「合并」。
+              </p>
+            )}
             <p className="hint">
-              {splitting
-                ? '勾选同属一个对象的记录和计划，其余保留原名称。'
-                : '关联的记录和计划会同步改名，原文和提醒不变。'}
+              {splitting ? '勾选要拆出的项目，其余保留原名。' : '仅改对象名，原文与提醒不变。'}
             </p>
             <ObjectRows
               rows={rows}
@@ -248,7 +256,7 @@ export function Objects() {
               }
             />
             <button
-              className="primary"
+              className="primary full"
               disabled={!valid}
               onClick={() =>
                 setPreview({
@@ -282,35 +290,38 @@ function ObjectRows({
     <div className="stack">
       {(['entries', 'plans'] as const).map((kind) => {
         const items = rows.filter((row) => row.kind === kind)
+        if (!items.length) return null
         return (
           <section key={kind}>
-            <h3>
+            <h3 className="browse-section-title">
               {kind === 'entries' ? '记录' : '计划'} · {items.length}
             </h3>
-            {items.map((row) => {
-              const key = changeKey(row)
-              const label = (
-                <span>
-                  <small>{row.detail}</small>
-                  {row.label}
-                </span>
-              )
-              return selected ? (
-                <button
-                  className="row pick"
-                  key={key}
-                  aria-pressed={selected.includes(key)}
-                  onClick={() => onSelect?.(key)}
-                >
-                  <i>{selected.includes(key) && <Check size={15} />}</i>
-                  {label}
-                </button>
-              ) : (
-                <div className="row pick browse-preview-row" key={key}>
-                  {label}
-                </div>
-              )
-            })}
+            <div className="browse-list">
+              {items.map((row) => {
+                const key = changeKey(row)
+                const label = (
+                  <span>
+                    <small>{row.detail}</small>
+                    {row.label}
+                  </span>
+                )
+                return selected ? (
+                  <button
+                    className="row pick"
+                    key={key}
+                    aria-pressed={selected.includes(key)}
+                    onClick={() => onSelect?.(key)}
+                  >
+                    <i>{selected.includes(key) && <Check size={15} />}</i>
+                    {label}
+                  </button>
+                ) : (
+                  <div className="row pick browse-preview-row" key={key}>
+                    {label}
+                  </div>
+                )
+              })}
+            </div>
           </section>
         )
       })}

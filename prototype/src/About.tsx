@@ -7,6 +7,7 @@ import { BrandIcon } from './Brand'
 import { isNative, native } from './native'
 import { useApp } from './store'
 import { Row, Sheet } from './ui'
+import './about.css'
 
 const topics = {
   history: '更新记录',
@@ -33,7 +34,11 @@ function ProjectLink({ page, text }: { page: Page; text: string }) {
       >
         {text}
       </Row>
-      {error && <p role="alert">浏览器未能打开，请复制地址访问。{url}</p>}
+      {error && (
+        <p className="about-alert" role="alert">
+          浏览器未能打开，请复制地址访问。{url}
+        </p>
+      )}
     </>
   )
 }
@@ -139,85 +144,91 @@ function Info({ section }: { section: InfoPage }) {
     history: (
       <>
         <h2>0.1.1</h2>
-        <p>「记一条」可按住说话，向上滑动取消。拍照后可逐条校对旧笔记的日期和原文。</p>
-        <p>月度和年度大事记增加插画与摘要。AI 的渠道、授权和历史记录可在同一页管理。</p>
+        <p>
+          点「＋」可手动录入或识别照片。记一条时支持按住说话。大事记新增插画与摘要，AI 设置集中在「AI 服务」。
+        </p>
         <h2>0.1.0</h2>
-        <p>支持在手机上记录、搜索、回顾和设置本机提醒。</p>
-        <ProjectLink page="releases" text="前往 GitHub Releases" />
+        <p>支持本机记录、搜索、回顾与周期提醒。</p>
+        <div className="about-group about-copy-group">
+          <ProjectLink page="releases" text="查看发布版本" />
+        </div>
       </>
     ),
     privacy: (
       <>
         <h2>记录保存在何处</h2>
         <p>
-          未登录时，记录和草稿保存在当前设备。使用账号同步后，普通记录和提醒等资料会传送到同步服务。使用
-          Google 登录会用到账号标识和邮箱。
+          未登录时，记录与草稿仅存于本机。开启账号同步后，普通记录和提醒会同步至云端；Google
+          登录使用账号标识与邮箱。
         </p>
         <p>
-          查看私密区需要验证设备身份。开启私密同步后，私密内容以密文同步，恢复密钥请单独保管。主动导出的明文文件由你管理。
+          私密区需验证设备身份；开启私密同步后以密文传输，恢复密钥请单独保管。主动导出的明文文件由你自行管理。
         </p>
         <h2>相机、照片与麦克风</h2>
         <p>
-          拍照或选图用于在本机识别文字。按住说话时，系统在设备上转写中文，应用不保存录音。你可以在系统设置中撤销权限，继续手动输入。
+          照片默认在本机识别。语音在本机转写，不保存录音。可随时在系统设置中撤销权限并继续手动输入。
         </p>
         <h2>可选的云端服务</h2>
         <p>
-          开启云端 AI
-          后，所选服务会收到普通记录中的必要文字片段。历史记录需单独选择。私密记录、照片和录音不发送给云端
-          AI。可在「我的 → AI 服务」关闭后续处理。
+          自动整理只发送已授权的普通记录文字。历史记录需手动选择。可在「AI 服务」关闭。
         </p>
-        <p>提醒使用系统通知权限。检查更新或打开项目链接时会连接 GitHub，对方可收到网络请求信息。</p>
+        <p>
+          照片识别的 AI 增强需逐次确认。你可以只发一段文字，也可以先遮盖再发整页图片。放大查看不会裁掉相邻内容。
+          已标为私密的条目和含有这些条目的整页不会发送。发送后无法撤回，留存时间取决于接收方。
+        </p>
+        <p>系统通知需授予通知权限；检查更新或打开项目链接时会连接 GitHub。</p>
         <h2>管理你的资料</h2>
-        <p>你可编辑、导出或删除记录，在「账号与同步」管理账号。反馈时请勿附上原文、密钥或个人资料。</p>
-        <Row onClick={() => push({ page: 'about', id: 'feedback' })}>问题反馈</Row>
+        <p>你可随时编辑、导出或删除记录，在「账号与同步」管理账号。反馈时请勿附原文、密钥或个人信息。</p>
+        <div className="about-group about-copy-group">
+          <Row onClick={() => push({ page: 'about', id: 'feedback' })}>问题反馈</Row>
+        </div>
       </>
     ),
     terms: (
       <>
         <h2>个人记录与备份</h2>
-        <p>
-          请只录入有权使用的资料，妥善保管设备和恢复密钥。更换设备或卸载前，请核实重要记录已备份并能恢复。
-        </p>
+        <p>请仅录入有权使用的资料并妥善保管设备与恢复密钥；换机或卸载前请确认重要记录已备份可恢复。</p>
         <h2>识别、整理和通知</h2>
         <p>
-          文字识别、语音和自动整理可能有误。请校对原文和日期，重要期限请另行核实。设备权限和省电策略会影响通知送达。
+          文字识别、语音转写与自动整理可能有误差，请核对原文与重要日期；系统权限与省电策略可能影响通知送达。
         </p>
         <h2>第三方服务</h2>
-        <p>自选 AI 渠道可能按用量收费。请先查阅服务方的数据处理方式及计费规则，再决定是否启用。</p>
+        <p>自选 AI 渠道可能按用量计费，启用前请先确认服务方的数据处理与收费规则。</p>
       </>
     ),
     licenses: (
       <>
         <h2>界面与图标</h2>
-        {(
-          [
-            ['React', reactNotice],
-            ['React DOM', domNotice],
-            ['Lucide', lucideNotice],
-          ] as const
-        ).map(([name, notice]) => (
-          <details key={name}>
-            <summary>{name}</summary>
-            <pre>{notice}</pre>
-          </details>
-        ))}
+        <div className="about-details-group">
+          {(
+            [
+              ['React', reactNotice],
+              ['React DOM', domNotice],
+              ['Lucide', lucideNotice],
+            ] as const
+          ).map(([name, notice]) => (
+            <details key={name}>
+              <summary>{name}</summary>
+              <pre>{notice}</pre>
+            </details>
+          ))}
+        </div>
         <h2>系统集成</h2>
         <p>
-          AndroidX Core 与 Credentials 使用 Apache License 2.0。Android 端还使用 Google ML Kit 和 Google
-          Identity。iOS 端调用系统 Vision 和 Speech 框架。
+          Android 端使用 AndroidX Core 与 Credentials（Apache License 2.0）、Google ML Kit 与 Google
+          Identity；iOS 端调用系统 Vision 与 Speech 框架。各组件适用其各自许可。
         </p>
-        <p>第三方组件的许可适用于各自组件。</p>
       </>
     ),
     feedback: (
       <>
         <h2>反馈前请去除个人信息</h2>
-        <p>
-          请说明手机型号、系统与应用版本、操作步骤和期望结果。请勿上传私密记录、密钥或带有个人信息的截图。
-        </p>
-        <ProjectLink page="issues" text="前往 GitHub Issues" />
-        <ProjectLink page="repository" text="查看项目主页" />
-        <small>项目公开前，仅有仓库访问权限的账号可以查看。</small>
+        <p>请说明机型、系统与应用版本及复现步骤，勿附私密记录、密钥或含个人信息的截图。</p>
+        <div className="about-group about-copy-group">
+          <ProjectLink page="issues" text="提交反馈" />
+          <ProjectLink page="repository" text="查看项目主页" />
+        </div>
+        <small className="about-note-foot">查看项目和提交反馈需要有访问权限的 GitHub 账号。</small>
       </>
     ),
   }
@@ -245,26 +256,36 @@ export function About({ section }: { section?: InfoPage }) {
     licenses: BookText,
     feedback: MessageSquare,
   }
+  const groups: InfoPage[][] = [
+    ['history', 'feedback'],
+    ['privacy', 'terms', 'licenses'],
+  ]
   return (
     <Sheet title="关于大世记">
-      <header className="about-title">
-        <BrandIcon />
-        <h2>大世记</h2>
-        <small>
-          版本 {info?.version || __APP_VERSION__}
-          {info?.build && ' (' + info.build + ')'}
-        </small>
-      </header>
-      {info?.platform === 'android' && <AndroidUpdate />}
-      {(Object.keys(topics) as InfoPage[]).map((id) => {
-        const Icon = icons[id]
-        return (
-          <Row key={id} icon={<Icon />} onClick={() => push({ page: 'about', id })}>
-            {topics[id]}
-          </Row>
-        )
-      })}
-      <p className="hint about-foot">卸载前请确认已导出或同步重要记录。</p>
+      <div className="about-root">
+        <header className="about-title">
+          <BrandIcon />
+          <h2>大世记</h2>
+          <small>
+            版本 {info?.version || __APP_VERSION__}
+            {info?.build && ' (' + info.build + ')'}
+          </small>
+        </header>
+        {info?.platform === 'android' && <AndroidUpdate />}
+        {groups.map((ids, i) => (
+          <div className="about-group" key={i}>
+            {ids.map((id) => {
+              const Icon = icons[id]
+              return (
+                <Row key={id} icon={<Icon />} onClick={() => push({ page: 'about', id })}>
+                  {topics[id]}
+                </Row>
+              )
+            })}
+          </div>
+        ))}
+        <p className="hint about-foot">卸载前请确认已导出或同步重要记录。</p>
+      </div>
     </Sheet>
   )
 }

@@ -109,6 +109,17 @@ internal class TrustedPage(
         if (view.url == ENTRY.toString()) port?.postMessage(WebMessage(message.toString()))
     }
 
+    fun sendVoiceLevel(session: String, level: Double) {
+        val detail = JSONObject().put("session", session).put("level", level)
+        send(JSONObject().put("event", "daysji-voice-level").put("detail", detail))
+    }
+
+    fun sendVoicePartial(session: String, text: String) {
+        val detail = JSONObject().put("session", session).put("text", text)
+        // The recognizer may clear a preview after the renderer has retired its port.
+        runCatching { send(JSONObject().put("event", "daysji-voice-partial").put("detail", detail)) }
+    }
+
     fun close() {
         val connected = port
         port = null
@@ -146,6 +157,10 @@ internal class TrustedPage(
                     try {
                       if (packet.event === 'daysji-appearance' || packet.event === 'daysji-notification') {
                         window.dispatchEvent(new Event(packet.event));
+                      } else if (packet.event === 'daysji-voice-level' || packet.event === 'daysji-voice-partial') {
+                        if (document.visibilityState === 'visible') {
+                          window.dispatchEvent(new CustomEvent(packet.event, {detail: packet.detail}));
+                        }
                       } else {
                         window.daysjiEvent?.(packet.event);
                       }

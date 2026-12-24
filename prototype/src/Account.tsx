@@ -1,6 +1,6 @@
 import type { Entry } from './types'
-import { useEffect, useState } from 'react'
-import { Sheet, Row, Toggle } from './ui'
+import { useContext, useEffect, useState } from 'react'
+import { Sheet, SheetDepth, Row, Toggle } from './ui'
 import { useApp } from './store'
 import { useOperation } from './operation'
 import { native } from './native'
@@ -9,6 +9,7 @@ import {
   fresh,
   canonical,
   completionConflict,
+  isReviewCoverRow,
   type Profile,
   type Row as Item,
   type Session,
@@ -19,7 +20,18 @@ import {
 } from './sync'
 import type { Decisions, Review } from './syncReview'
 import { recoveryCode, encryptedChange, reviewSecret, resolveSecret } from './vaultSync'
-import { Cloud, KeyRound, RefreshCw, Smartphone, ShieldCheck } from 'lucide-react'
+import { Cloud, KeyRound, Mail, RefreshCw, Smartphone, ShieldCheck } from 'lucide-react'
+import './login.css'
+
+const defaultDevice = () => (/Android/.test(navigator.userAgent) ? 'Android 手机' : 'iPhone')
+
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12.24 10.285V14.4h6.806c-.275 1.765-2.056 5.174-6.806 5.174-4.095 0-7.439-3.389-7.439-7.574s3.345-7.574 7.439-7.574c2.33 0 3.891.989 4.785 1.849l3.254-3.138C18.189 1.186 15.479 0 12.24 0c-6.635 0-12 5.365-12 12s5.365 12 12 12c6.926 0 11.52-4.869 11.52-11.726 0-.788-.085-1.39-.189-1.989H12.24z" />
+    </svg>
+  )
+}
 
 function useProfile() {
   const { journal } = useApp()
@@ -42,8 +54,8 @@ function useProfile() {
   return { profile, failure, set }
 }
 
-function Login() {
-  const { journal, clear, notify } = useApp()
+function Login({ mode }: { mode: 'choose' | 'email' }) {
+  const { journal, clear, notify, push } = useApp()
   const [email, mail] = useState('')
   const [code, enter] = useState('')
   const [login, verified] = useState<Session>()
@@ -51,13 +63,19 @@ function Login() {
   const [decisions, decide] = useState<Decisions>({})
   const comparison = login && previewImport(journal.get(), login, remote)
   const resuming = !!(login && journal.shelves?.[login.userId]?.meta?.importing)
-  const [device, name] = useState(/Android/.test(navigator.userAgent) ? 'Android 手机' : 'iPhone')
+  const [device, name] = useState(defaultDevice)
   const { busy, run, status } = useOperation()
   const verify = async (user: Session) => {
     const { items } = await request<Response>('sync', {}, user)
     preview(items)
     decide({})
     verified(user)
+  }
+  const resetLogin = () => {
+    if (busy) return
+    verified(undefined)
+    preview([])
+    decide({})
   }
   const connect = (merge: boolean) =>
     run(async () => {
@@ -71,48 +89,53 @@ function Login() {
       clear()
       notify('已登录，正在核对云端记录')
     })
+  const title = login ? '同步本机记录' : mode === 'email' ? '邮箱登录' : '登录'
   return (
-    <Sheet title="账号与同步">
-      <div className="stack account">
-        <Cloud size={32} />
-        {login ? (
-          <>
-            <h2>把本机记录并入此账号？</h2>
-            <strong>{login.email}</strong>
-            <p>
-              本机有 {journal.data.entries.filter((e) => !e.private).length} 条普通记录，云端有 {remote.filter((r) => r.kind === 'entry' && !r.deleted).length}{' '}
-              条。并入后，普通记录、计划和关联会在已登录设备间同步。
-            </p>
-            <p className="hint">
-              私密区需单独授权，草稿仅留本机，历史记录不会自动发送给 AI。若暂不并入，退出后仍可回到本机资料。
-            </p>
-            {!resuming && comparison && <ReviewChoices reviews={comparison.reviews} choices={decisions} choose={decide} />}
-            <button className="primary full"
+    <Sheet title={title} onClose={mode === 'choose' && login ? resetLogin : undefined}>
+      {login ? (
+        <div className="stack account login-merge">
+          <div className="login-merge-head">
+            <span className="login-badge" aria-hidden="true">
+              <Cloud size={26} />
+            </span>
+            <h2>合入本机记录？</h2>
+            <strong className="login-account-pill">{login.email}</strong>
+          </div>
+          <p>
+            本机有 {journal.data.entries.filter((e) => !e.private).length} 条普通记录，云端有{' '}
+            {remote.filter((r) => r.kind === 'entry' && !r.deleted).length} 条。合入后会同步普通记录、计划和关联。
+          </p>
+          <p className="hint">
+            草稿仅留本机，私密同步需另行授权。历史记录不会自动发给 AI。暂不合入时，退出账号可查看本机记录。
+          </p>
+          {!resuming && comparison && (
+            <ReviewChoices reviews={comparison.reviews} choices={decisions} choose={decide} />
+          )}
+          <div className="login-merge-actions">
+            <button
+              type="button"
+              className="primary full"
               disabled={busy || (!resuming && !!comparison?.reviews.some(({ key }) => !decisions[key]))}
-              onClick={() => connect(true)}>
+              onClick={() => connect(true)}
+            >
               {resuming ? '继续上次合入' : '合入此账号'}
             </button>
-            <button className="soft full" disabled={busy} onClick={() => connect(false)}>
+            <button type="button" className="soft full" disabled={busy} onClick={() => connect(false)}>
               暂不合入，进入账号
             </button>
-          </>
-        ) : (
-          <>
-            <h2>在两台手机上接着记</h2>
-            <p>首次登录会创建账号。离线时也能记录。</p>
-            <button className="soft full" disabled={busy || !device.trim()}
-              onClick={() => run(async () => {
-                const user = await native('googleAuth', {device: device.trim()})
-                if (!user?.token) throw Error('登录未完成，请重试')
-                await verify({...user, provider: 'google'})
-              })}>
-              使用 Google 账号登录
-            </button>
+          </div>
+          {status}
+        </div>
+      ) : mode === 'email' ? (
+        <div className="stack account login-email">
+          <div className="login-address">
             <label>
               邮箱
               <input
+                type="email"
                 autoComplete="email"
                 inputMode="email"
+                placeholder="name@example.com"
                 value={email}
                 onChange={(e) => {
                   mail(e.target.value)
@@ -121,7 +144,8 @@ function Login() {
               />
             </label>
             <button
-              className="soft full"
+              type="button"
+              className="soft"
               disabled={busy || !email.includes('@')}
               onClick={() =>
                 run(async () => {
@@ -132,11 +156,14 @@ function Login() {
             >
               获取验证码
             </button>
+          </div>
+          <div className="login-group">
             <label>
               邮箱验证码
               <input
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                placeholder="输入邮件中的验证码"
                 value={code}
                 onChange={(e) => enter(e.target.value.trim())}
               />
@@ -146,6 +173,7 @@ function Login() {
               <input maxLength={48} value={device} onChange={(e) => name(e.target.value)} />
             </label>
             <button
+              type="button"
               className="primary full"
               disabled={busy || !code || !device.trim()}
               onClick={() =>
@@ -161,11 +189,47 @@ function Login() {
             >
               验证并继续
             </button>
-            <p className="hint">验证前不上传记录，登录账号无法单独解锁私密区。</p>
-          </>
-        )}
-        {status}
-      </div>
+          </div>
+          {status}
+          <small className="hint">首次登录将创建账号。</small>
+        </div>
+      ) : (
+        <div className="stack account login-sheet">
+          <div className="login-methods">
+            <button
+              type="button"
+              className="login-method"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const user = await native('googleAuth', { device: defaultDevice() })
+                  if (!user?.token) throw Error('登录未完成，请重试')
+                  await verify({ ...user, provider: 'google' })
+                })
+              }
+            >
+              <span className="login-method-icon" aria-hidden="true">
+                <GoogleMark />
+              </span>
+              <span className="login-method-label">使用 Google 登录</span>
+              <span className="login-method-tail" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="login-method"
+              disabled={busy}
+              onClick={() => push({ page: 'account', id: 'email' })}
+            >
+              <span className="login-method-icon" aria-hidden="true">
+                <Mail size={19} />
+              </span>
+              <span className="login-method-label">使用邮箱登录</span>
+              <span className="login-method-tail" aria-hidden="true" />
+            </button>
+          </div>
+          {status}
+        </div>
+      )}
     </Sheet>
   )
 }
@@ -185,17 +249,17 @@ function ReviewChoices({ reviews, choices, choose }: {
 }) {
   return reviews.map(({ key, local, remote, similar }) => (
     <section className="note stack" key={key}>
-      <strong>{similar ? '疑似重复记录' : '同一标识有不同版本'}</strong>
-      <small>本机来源</small>
+      <strong>{similar ? '疑似重复记录' : '同一条内容在两处有修改'}</strong>
+      <small>本机版本</small>
       <p>{label(local)}</p>
-      <small>已有资料</small>
+      <small>云端版本</small>
       <p>{label(remote)}</p>
       <select aria-label="选择保留的版本" value={choices[key] || ''}
         onChange={(e) => choose({ ...choices, [key]: e.target.value as Decisions[string] })}>
         <option value="" disabled>请选择处理方式</option>
         {(!similar || !remote?.value) && <option value="local">保留本机版本</option>}
-        {(!similar || !local?.value) && <option value="remote">保留已有版本</option>}
-        {local?.value && remote?.value && <option value="both">保留两份</option>}
+        {(!similar || !local?.value) && <option value="remote">保留云端版本</option>}
+        {local?.value && remote?.value && !isReviewCoverRow(local) && <option value="both">保留两份</option>}
         {local?.kind === 'entry' && remote?.kind === 'entry' && remote.value && local.value &&
           <option value="merge">合并原文</option>}
       </select>
@@ -265,13 +329,20 @@ function SignedIn() {
   const { profile, failure, set } = useProfile()
   const { busy, run, status } = useOperation()
   const [code, enter] = useState('')
-  const [zone, select] = useState(journal.pref.timeZone || '')
+  const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const zones = new Map([
+    ['Asia/Shanghai','北京'],['Asia/Hong_Kong','香港'],['Asia/Taipei','台北'],['Asia/Tokyo','东京'],
+    ['Asia/Singapore','新加坡'],['Europe/London','伦敦'],['America/New_York','纽约'],
+    ['America/Los_Angeles','洛杉矶'],['Australia/Sydney','悉尼'],['UTC','协调世界时'],
+  ])
+  const [zone, select] = useState(journal.pref.timeZone || deviceZone)
+  const [customZone,custom] = useState(zone !== deviceZone && !zones.has(zone))
   const meta = journal.meta || fresh()
   const quit = async (remove: boolean) => {
     if (remove && !(await journal.unlock())) throw Error('注销前需验证本人身份')
     try {
       if (remove && user.provider === 'google') {
-        await native('googleAuth', { device: /Android/.test(navigator.userAgent) ? 'Android 手机' : 'iPhone', token: user.token })
+        await native('googleAuth', { device: defaultDevice(), token: user.token })
         if (!journal.isUnlocked() && !(await journal.unlock())) throw Error('账号已注销，请验证后清理本机资料')
       } else if (remove) await request('account/delete', { code }, user)
       else await request('logout', {}, user).catch(() => {})
@@ -297,7 +368,7 @@ function SignedIn() {
               failure ||
               (meta.conflicts.length || meta.removed.length ? '有冲突' :
                 Object.keys(meta.transfers || {}).length ? '迁入私密区待确认，请解锁私密区后重试' :
-                meta.legacyMissing ? '旧版移除记录待核对' : meta.dirty ? '待同步' : meta.synced ? '已同步' : '待同步')}
+                meta.legacyMissing ? '本机缺少部分旧记录，请在原设备核对后再同步' : meta.dirty ? '待同步' : meta.synced ? '已同步' : '待同步')}
         </p>
         {!!Object.keys(meta.transfers || {}).length && (
           <div className="note">
@@ -356,7 +427,7 @@ function SignedIn() {
           <div className="between" key={d.id}>
             <Smartphone size={18} />
             <span>
-              {d.name} · {d.id.slice(-5)}
+              {d.name}{profile.devices.some((other)=>other.id!==d.id && other.name===d.name) && ' · '+d.id.slice(-5)}
             </span>
             {d.id === user.deviceId ? (
               <small>当前设备</small>
@@ -385,8 +456,16 @@ function SignedIn() {
         <DeviceNotifications />
         <label>
           账号时区
-          <input value={zone} placeholder="Asia/Shanghai" onChange={(e) => select(e.target.value)} />
+          <select value={customZone?'other':zone} onChange={event=>{
+            custom(event.target.value==='other')
+            if(event.target.value!=='other') select(event.target.value)
+          }}>
+            <option value={deviceZone}>本机当前时区 · {zones.get(deviceZone)||deviceZone}</option>
+            {Array.from(zones, ([id,city])=>id===deviceZone?null:<option key={id} value={id}>{city}</option>)}
+            <option value="other">其他时区</option>
+          </select>
         </label>
+        {customZone && <label>时区名称<input value={zone} placeholder="例如 Europe/Paris" onChange={(e) => select(e.target.value)} /></label>}
         <button
           className="soft"
           disabled={busy}
@@ -402,7 +481,7 @@ function SignedIn() {
             })
           }
         >
-          应用时区
+          保存时区
         </button>
         <button
           className="soft full"
@@ -488,7 +567,11 @@ export function DeviceNotifications() {
 }
 
 export function Account() {
-  return useApp().journal.session ? <SignedIn /> : <Login />
+  const { journal, layers, leaving } = useApp()
+  const depth = useContext(SheetDepth)
+  const layer = layers[depth] ?? (depth === layers.length ? leaving : undefined)
+  if (journal.session) return <SignedIn />
+  return <Login mode={layer?.id === 'email' ? 'email' : 'choose'} />
 }
 export function Recovery() {
   const { journal, network, push, notify, clear } = useApp()
@@ -554,9 +637,9 @@ export function Recovery() {
           <Row onClick={() => push({ page: 'account' })}>先登录同一账号</Row>
         ) : !ready || !unlocked ? (
           <>
-            <p>先通过本机验证，再查看或设置私密同步。只有已授权的设备可以读取内容。</p>
+            <p>验证身份后可管理私密同步。</p>
             <p className="hint">
-              云端仅保存加密内容，无法读取正文（可见同步时间与空间占用）。若丢失所有已授权设备和恢复码，将无法找回私密记录。
+              只有授权设备能解密。云端可见同步时间和占用空间。丢失所有授权设备和恢复码后，私密记录无法找回。
             </p>
             <button
               className="primary"

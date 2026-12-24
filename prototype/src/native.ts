@@ -25,7 +25,7 @@ type Calls = {
   scan: [{ source: 'camera' | 'photos' }, Photo | null]
   notifications: [{ request: boolean; items: { id: string; at: number }[] }, { enabled: boolean }]
   inference: [
-    { base: string; key: string; model?: string; text?: string },
+    { base: string; key: string; model?: string; text?: string; photo?: import('./photoAi').PhotoRequest },
     { models?: string[]; output?: string },
   ]
   cloud: [{ op: string; token?: string; body: object }, unknown]
@@ -37,6 +37,10 @@ type Calls = {
 
 type Response = { id: string; ok: boolean; value: unknown; error?: string }
 declare global {
+  interface WindowEventMap {
+    'daysji-voice-partial': CustomEvent<{ session: string; text: string }>
+  }
+
   interface Window {
     DaysJi?: { postMessage: (json: string) => void }
     webkit?: { messageHandlers?: { daysji?: { postMessage: (message: object) => void } } }
@@ -60,6 +64,7 @@ window.daysjiEvent = (event) => {
   window.dispatchEvent(new Event(event === 'background' ? 'daysji-lock' : 'daysji-resume'))
 }
 window.daysjiBack = () => {
+  if (!window.dispatchEvent(new Event('daysji-back', { cancelable: true }))) return true
   const active = document.querySelector<HTMLElement>('[data-layer=active] .sheet-top > .icon')
   if (active) {
     active.click()

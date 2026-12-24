@@ -104,11 +104,17 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private let store = LocalStore()
     private let reminders = Reminders()
     private let googleAuth = GoogleAuth()
-    private lazy var voice = Voice { [weak self] in
+    private lazy var voice = Voice(canRecord: { [weak self] in
         guard let self else { return false }
         return self.pageReady && !self.backgrounded && self.presentedViewController == nil &&
             self.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
-    }
+    }, onLevel: { [weak self] session, level in
+        guard let self, self.viewIfLoaded?.window?.isKeyWindow == true else { return }
+        self.sendVoiceEvent("daysji-voice-level", detail: ["session": session, "level": level])
+    }, onPartial: { [weak self] session, text in
+        guard let self, text.isEmpty || self.viewIfLoaded?.window?.isKeyWindow == true else { return }
+        self.sendVoiceEvent("daysji-voice-partial", detail: ["session": session, "text": text])
+    })
     private var backgrounded = false
     private var pageReady = false
     private var pageGeneration = 0
@@ -267,6 +273,18 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                                      in: nil, in: .page, completionHandler: nil)
     }
 
+    private func sendVoiceEvent(_ name: String, detail: [String: Any]) {
+        guard pageReady, browser.url?.standardizedFileURL == index.standardizedFileURL else { return }
+        browser.callAsyncJavaScript(
+            """
+            if (document.visibilityState === 'visible') {
+                window.dispatchEvent(new CustomEvent(name, {detail}));
+            }
+            """,
+            arguments: ["name": name, "detail": detail], in: nil, in: .page, completionHandler: nil
+        )
+    }
+
     fileprivate func handleVoice(_ id: String, _ op: String, _ args: [String: Any]) {
         guard pageReady else { return }
         guard let session = args["session"] as? String,
@@ -402,6 +420,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 exportAuthorization = attempt
                 reply(id, value: ["vault": vault as Any? ?? NSNull()])
             case "lock":
+                voice.cancelAll()
                 invalidateExportAuthorization()
                 await store.lock()
                 reply(id)

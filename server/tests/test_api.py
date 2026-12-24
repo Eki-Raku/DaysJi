@@ -102,6 +102,37 @@ class API(unittest.TestCase):
     def results(self, token):
         return self.post("ai/results", token=token).json()["items"]
 
+    def test_photo_enhancement_needs_consent_and_is_never_queued(self):
+        token = self.login()["token"]
+        body = {"kind": "text", "content": "墙上的钟", "confirmed": True, "provider": MODEL.provider}
+        with patch.object(CompatibleModel, "chat", return_value='{"items":[]}') as chat:
+            self.assertEqual(self.post("ai/photo", body, token).status_code, 403)
+            self.enable(token)
+            for invalid in ({"confirmed": False}, {"provider": "other"}, {"kind": "image"},
+                            {"content": "data:image/png;base64,SGVsbG8="}, {"extra": "禁止附带其它草稿"}):
+                self.assertIn(self.post("ai/photo", body | invalid, token).status_code, (403, 422))
+            chat.assert_not_called()
+            self.assertEqual(self.post("ai/photo", body, token).json(), {"output": '{"items":[]}'})
+            self.assertEqual(chat.call_args.args[1], body["content"])
+            for bad_image in ("data:image/jpeg;base64,/9j/AA==", "data:image/png;base64,SGVsbG8="):
+                self.assertEqual(self.post("ai/photo", body | {"kind": "image", "content": bad_image}, token).status_code, 422)
+            png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+                   "+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            self.assertEqual(self.post("ai/photo", body | {"kind": "image", "content": png}, token).status_code, 200)
+            parts = chat.call_args.args[1]
+            self.assertEqual(parts[0]["type"], "text")
+            self.assertEqual(parts[1:], [{"type": "image_url", "image_url": {"url": png}}])
+
+            def revoke(*_):
+                self.post("ai/consent", {"enabled": False}, token)
+                return "late"
+
+            chat.side_effect = revoke
+            self.assertEqual(self.post("ai/photo", body, token).status_code, 403)
+        with sqlite3.connect(self.db) as conn:
+            for table in ("jobs", "items"):
+                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
     def test_otp_expiry_attempts_rate_and_concurrent_single_use(self):
         code = self.get_code("Journal@example.test")
         self.assertEqual(self.post("auth/code", {"email": EMAIL}).status_code, 429)

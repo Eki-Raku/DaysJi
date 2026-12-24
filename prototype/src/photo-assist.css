@@ -1,0 +1,210 @@
+/* Only the current sheet gets the rim. Two translucent layers let the moving
+   highlight disappear into a quiet, stationary outline without a hard cut. */
+@property --scan-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+.sheet:has(.ocr-root[data-enhanced]) {
+  position: relative;
+}
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .sheet:has(.ocr-root[data-enhanced])::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 2px;
+    background: linear-gradient(140deg, #7bad70, #70b39e, #d7ac65);
+    opacity: 0.52;
+    pointer-events: none;
+    z-index: 4;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .sheet:has(.ocr-root[data-enhanced])::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 5;
+      padding: 3px;
+      -webkit-mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      background: conic-gradient(
+        from var(--scan-angle),
+        transparent 0 59%,
+        #3fa198 72%,
+        #a3d673 86%,
+        #ffe492 95%,
+        transparent
+      );
+      animation: paper-edge 1850ms cubic-bezier(0.3, 0.04, 0.28, 1) both;
+    }
+    @keyframes paper-edge {
+      0% {
+        --scan-angle: -35deg;
+        opacity: 0;
+      }
+      7%,
+      68% {
+        opacity: 1;
+      }
+      100% {
+        --scan-angle: 405deg;
+        opacity: 0;
+      }
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .photo-ai-review {
+    animation: photo-appear 255ms var(--move) both;
+  }
+  @keyframes photo-appear {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+  }
+}
+.photo-ai-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  min-width: 0;
+}
+.ocr-scroll:not(.ocr-scroll--capture) > .photo-ai-controls {
+  padding: 0 16px 4px;
+}
+.photo-ai-toggle {
+  flex: 1 1 auto;
+  gap: 10px;
+  justify-content: start;
+  min-width: 0;
+  text-align: start;
+}
+.photo-ai-toggle > svg,
+.photo-ai-head > svg {
+  color: var(--blue);
+  flex: none;
+}
+.photo-ai-toggle strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.photo-ai-toggle span,
+.photo-ai-toggle b {
+  margin-inline-start: auto;
+  flex: none;
+}
+.photo-ai-toggle span {
+  display: flex;
+  align-items: center;
+  color: var(--sub);
+  font-size: 0.88rem;
+}
+.photo-ai-open {
+  color: var(--blue);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.photo-ai-controls small {
+  width: 100%;
+  color: var(--sub);
+  padding: 0 0 6px 30px;
+  font-size: 0.82rem;
+}
+.photo-ai-review {
+  gap: 16px;
+  padding: 22px 20px calc(24px + var(--kb-inset, 0px) + env(safe-area-inset-bottom));
+  outline: none;
+}
+.photo-ai-review > * {
+  flex: none;
+}
+.photo-ai-review p,
+.photo-ai-review h3 {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.photo-ai-review > p,
+.photo-ai-review small {
+  font-size: 0.9rem;
+  color: var(--sub);
+}
+.photo-ai-review p[role='alert'] {
+  color: var(--danger);
+}
+.photo-ai-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.photo-ai-review textarea {
+  font: inherit;
+  font-size: max(1rem, 16px);
+  min-height: 148px;
+  resize: vertical;
+}
+.photo-ai-recipient,
+.photo-ai-review > section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  padding: 15px 0;
+  border-top: 1px solid var(--line);
+}
+.photo-ai-review > section button {
+  align-self: end;
+}
+.photo-ai-review > section button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--blue);
+}
+
+.photo-discard {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: var(--paper);
+  text-align: center;
+  overflow: auto;
+}
+.photo-discard > :is(h3, p) {
+  margin: 0;
+}
+.photo-discard p {
+  color: var(--sub);
+}
+
+.photo-ai-review .kms-photo-tip {
+  flex-direction: row;
+  justify-content: space-between;
+}
+.photo-ai-review .kms-photo-tip input {
+  width: 0;
+  padding: 0;
+}
+.photo-ai-review .kms-photo-tip span:last-child {
+  min-width: 3.2em;
+  text-align: end;
+}

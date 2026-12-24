@@ -21,7 +21,7 @@ internal object Cloud {
     private const val RESPONSE_LIMIT = 8 * 1024 * 1024
     private val operations = setOf(
         "auth/code", "auth/login", "me", "logout", "account/delete", "devices/revoke",
-        "ai/consent", "ai/clear", "ai/run", "ai/results", "sync"
+        "ai/consent", "ai/clear", "ai/run", "ai/photo", "ai/results", "sync"
     )
     private val nativeOperations = setOf("auth/google/challenge", "auth/google", "account/delete/google")
     // Only known user-facing errors may cross the bridge for Google requests.
@@ -48,7 +48,10 @@ internal object Cloud {
 
     fun post(op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false): JSONObject {
         val url = endpoint(BuildConfig.DAYSJI_API_URL, op, BuildConfig.DEBUG, nativeOnly)
-        if (containsPageImage(body)) throw BridgeFailure("纸页图片仅在本机处理")
+        if (op == "ai/photo") {
+            if (token.isNullOrBlank()) throw BridgeFailure("请登录后重试")
+            Inference.photoContent(body)
+        } else if (containsPageImage(body)) throw BridgeFailure("此操作不支持发送图片")
         if (token?.any { it.isISOControl() } == true) throw BridgeFailure("云端认证参数无效")
         val payload = body.toString().toByteArray(Charsets.UTF_8)
         val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection

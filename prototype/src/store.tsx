@@ -221,6 +221,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
 
       }
       const changed: Data = {
+        ...d,
         entries: [
           next,
           ...d.entries

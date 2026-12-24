@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
@@ -24,7 +25,9 @@ private typealias VoiceReply = (Result<String?>) -> Unit
 internal class Voice(
     private val context: Context,
     private val canRecord: () -> Boolean,
-    private val requestPermission: () -> Unit
+    private val requestPermission: () -> Unit,
+    private val onLevel: (session: String, level: Double) -> Unit,
+    private val onPartial: (session: String, text: String) -> Unit
 ) {
     private class Attempt(val session: String, var start: VoiceReply?) {
         var stop: VoiceReply? = null
@@ -34,6 +37,8 @@ internal class Voice(
         var speechEnded = false
         var permissionInterrupted = false
         var terminal: Result<String?>? = null
+        var lastLevelAt: Long? = null
+        var partial = ""
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -100,6 +105,12 @@ internal class Voice(
             reply(failure("语音会话已结束或过期，请重新按住说话"))
             return
         }
+        if (!canRecord()) {
+            val message = "语音输入已中断，请重新按住说话"
+            discard(attempt, message)
+            reply(failure(message))
+            return
+        }
         if (attempt.start != null) {
             val message = "语音输入尚未就绪，请重新按住说话"
             discard(attempt, message)
@@ -117,6 +128,7 @@ internal class Voice(
         }
 
         attempt.stop = reply
+        publishPartial(attempt, "")
         if (attempt.speechEnded) return // The endpointer has already stopped the microphone.
         timeout(attempt, FINISH_TIMEOUT) { finish(attempt, failure(TIMEOUT), cancelEngine = true) }
         try {
@@ -227,17 +239,43 @@ internal class Voice(
         }
 
         override fun onResults(results: Bundle?) {
-            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()?.trim().orEmpty()
+            val text = transcript(results)
             finish(attempt, if (text.isEmpty()) failure("未识别到语音，请重试") else Result.success(text))
         }
 
         override fun onError(error: Int) = finish(attempt, failure(recognitionError(error)))
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            if (active !== attempt || attempt.start != null || attempt.stop != null ||
+                attempt.speechEnded || attempt.terminal != null || attempt.focus == null || !rmsdB.isFinite()
+            ) return
+            val now = SystemClock.elapsedRealtime()
+            if (attempt.lastLevelAt?.let { now - it < LEVEL_INTERVAL } == true || !canRecord() ||
+                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) return
+            attempt.lastLevelAt = now
+            // Recognizer RMS values are service-relative; map a speech-sized range for display.
+            val level = ((rmsdB.toDouble() + 2.0) / 14.0).coerceIn(0.0, 1.0)
+            onLevel(attempt.session, level)
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onPartialResults(partialResults: Bundle?) = Unit
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (active !== attempt || attempt.start != null || attempt.stop != null ||
+                attempt.terminal != null || !canRecord() ||
+                context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) return
+            publishPartial(attempt, transcript(partialResults))
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    private fun transcript(results: Bundle?): String =
+        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+
+    private fun publishPartial(attempt: Attempt, text: String) {
+        if (attempt.partial == text) return
+        attempt.partial = text
+        onPartial(attempt.session, text)
     }
 
     private fun finish(attempt: Attempt, result: Result<String?>, cancelEngine: Boolean = false) {
@@ -254,8 +292,9 @@ internal class Voice(
                 stop(result)
             }
             else -> {
-                // The recognizer can finish before the press ends. Keep only the terminal reply.
+                // The recognizer can finish before the press ends. Keep the reply until release.
                 attempt.terminal = result
+                if (result.isFailure) publishPartial(attempt, "")
                 releaseEngine(attempt, cancelEngine)
                 timeout(attempt, RESULT_TIMEOUT) { remove(attempt, cancelEngine = false) }
             }
@@ -274,6 +313,7 @@ internal class Voice(
         active = null
         attempt.timeout?.let(main::removeCallbacks)
         attempt.timeout = null
+        publishPartial(attempt, "")
         releaseEngine(attempt, cancelEngine)
     }
 
@@ -302,6 +342,7 @@ internal class Voice(
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
 
     private fun isMandarin(tag: String): Boolean {
@@ -334,5 +375,6 @@ internal class Voice(
         const val RECORDING_TIMEOUT = 45_000L
         const val FINISH_TIMEOUT = 7_000L
         const val RESULT_TIMEOUT = 60_000L
+        const val LEVEL_INTERVAL = 80L
     }
 }

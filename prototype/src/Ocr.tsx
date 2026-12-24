@@ -42,7 +42,6 @@ import {
 import type { Entry } from './types'
 import { isNative, native, scanPage } from './native'
 import { useApp } from './store'
-import { useKeyboardInset } from './ui'
 import {
   formatDateLabel,
   formatLineRefs,
@@ -82,6 +81,9 @@ import {
   type OcrDuplicateMatch,
 } from './composerLogic'
 import './ocr.css'
+import PhotoStart from './PhotoStart'
+import { Enhancement, PhotoAssist } from './PhotoAssist'
+import { photoService, type Reading } from './photoAi'
 
 export type OcrHandle = {
   requestClose: () => void
@@ -160,7 +162,7 @@ function createSampleDraft(): DraftItem[] {
       text: '看房；河畔路两室采光不错',
       date: '2019-03-16',
       precision: 'day',
-      riskReason: '年份借用页眉「2019」，且含两件事建议核对或拆分',
+      riskReason: '年份借用页眉 2019，含多件事，建议核对或拆分',
       riskFlags: ['borrowed-year', 'multi-clause'],
       dateConfirmed: false,
       visibility: 'ordinary',
@@ -175,7 +177,7 @@ function createSampleDraft(): DraftItem[] {
       text: '签约，准备下月搬家',
       date: '2019-04-20',
       precision: 'day',
-      riskReason: '年份借用页眉「2019」，请核对日期与文字',
+      riskReason: '年份借用页眉 2019，请核对日期',
       riskFlags: ['borrowed-year'],
       dateConfirmed: false,
       visibility: 'ordinary',
@@ -190,7 +192,7 @@ function createSampleDraft(): DraftItem[] {
       text: '体检复查甲状腺，指标正常',
       date: '待定',
       precision: 'pending',
-      riskReason: '缺少年份与日期，已设为「待定」',
+      riskReason: '未识别到日期，已设为待定',
       riskFlags: ['missing-date'],
       dateConfirmed: false,
       visibility: 'private',
@@ -210,9 +212,7 @@ function createBlankDraft(manualBox?: NormalizedBox | null): DraftItem {
     text: '',
     date: '待定',
     precision: 'pending',
-    riskReason: manualBox
-      ? '框选补录，请核对日期、文字并选择可见范围'
-      : '手动补录，请核对日期、文字并选择可见范围',
+    riskReason: manualBox ? '请核对日期、文字并选择范围' : '请填写日期、文字并选择范围',
     riskFlags: ['missing-date'],
     dateConfirmed: false,
     visibility: null,
@@ -288,6 +288,15 @@ const Ocr = forwardRef<
   const hasProtectedImport =
     typeof importStore.readImport === 'function' && typeof importStore.saveImport === 'function'
   const vaultUnlocked = Boolean(app?.vault)
+  const [enhance, setEnhance] = useState(false)
+  const assistBack = useRef<OcrHandle>(null)
+  const [choosingContent, chooseContent] = useState(false)
+  const service = photoService(app.journal)
+  const enhanced = !!service && enhance && !vaultUnlocked
+  useEffect(() => {
+    if (!enhanced) chooseContent(false)
+    if (!service || vaultUnlocked) setEnhance(false)
+  }, [service, enhanced, vaultUnlocked])
 
   const [sampleAsset] = useState(() => (isNative ? null : generateSamplePaperAsset(SAMPLE_LINES, '2019 年')))
   const [initialSampleItems] = useState<DraftItem[]>(() => (isNative ? [] : createSampleDraft()))
@@ -371,7 +380,6 @@ const Ocr = forwardRef<
   const inFlightIdsRef = useRef<Set<string>>(new Set())
   const pinchRef = useRef<{ distance: number; startZoom: number } | null>(null)
   const lockedRef = useRef(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
   const activeEditorRef = useRef<HTMLElement | null>(null)
   const exitDialogRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -385,8 +393,6 @@ const Ocr = forwardRef<
     | null
   >(null)
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map())
-
-  useKeyboardInset(rootRef)
 
   const pendingItems = useMemo(() => items.filter((i) => i.status === 'pending'), [items])
   const savedCount = useMemo(() => items.filter((i) => i.status === 'saved').length, [items])
@@ -408,8 +414,7 @@ const Ocr = forwardRef<
     [rawBoxes, imageSize.width, imageSize.height],
   )
 
-  const activeItem =
-    items.find((i) => i.id === activeId && i.status === 'pending') ?? pendingItems[0]
+  const activeItem = items.find((i) => i.id === activeId && i.status === 'pending') ?? pendingItems[0]
   const effectiveActiveId = activeItem?.id ?? ''
 
   // 确保存在待核对条目时始终有当前高亮条目
@@ -426,6 +431,8 @@ const Ocr = forwardRef<
   )
 
   const wipeAll = useCallback(() => {
+    chooseContent(false)
+    setEnhance(false)
     sessionVersionRef.current += 1
     lockedRef.current = true
     authedByOcrRef.current = false
@@ -496,7 +503,15 @@ const Ocr = forwardRef<
 
   // Escape 捕获阶段拦截：先关闭内层弹窗/全屏/框选，绝不意外穿透到外层 Sheet 关闭
   useEffect(() => {
-    if (!exitConfirmOpen && !confirmDiscard && !confirmRescan && !fullscreen && !adjustOpen && !selectMode && !pendingRegion) {
+    if (
+      !exitConfirmOpen &&
+      !confirmDiscard &&
+      !confirmRescan &&
+      !fullscreen &&
+      !adjustOpen &&
+      !selectMode &&
+      !pendingRegion
+    ) {
       return
     }
     const onKey = (e: KeyboardEvent) => {
@@ -602,7 +617,9 @@ const Ocr = forwardRef<
       const wantPrivate = item.visibility === 'private'
       // 绝不在锁定时探测私密目标区；仅在本人验证成功后使用已认证查重结果或已解锁列表
       if (wantPrivate) {
-        if (!canProbePrivateDuplicate({ vaultUnlocked, journalUnlocked: Boolean(app?.journal?.isUnlocked?.()) })) {
+        if (
+          !canProbePrivateDuplicate({ vaultUnlocked, journalUnlocked: Boolean(app?.journal?.isUnlocked?.()) })
+        ) {
           return undefined
         }
         if (verifiedPrivateDup[item.id]) return verifiedPrivateDup[item.id]
@@ -625,13 +642,13 @@ const Ocr = forwardRef<
     try {
       if (!vaultUnlocked && !app?.journal?.isUnlocked?.()) {
         if (typeof app?.authenticate !== 'function') {
-          setFeedback('当前无法验证身份，未探测私密区')
+          setFeedback('当前无法验证身份')
           return
         }
         const ok = await app.authenticate()
         if (sessionVersionRef.current !== versionAtStart) return
         if (!ok || !app?.journal?.isUnlocked?.()) {
-          setFeedback('未完成身份验证，未探测私密区')
+          setFeedback('未完成身份验证')
           return
         }
         authedByOcrRef.current = true
@@ -642,18 +659,18 @@ const Ocr = forwardRef<
       const dup = findDuplicateInScopedEntries(item, privatePool, isSimilarEntryText)
       if (dup) {
         setVerifiedPrivateDup((prev) => ({ ...prev, [item.id]: dup }))
-        setFeedback('私密区存在相似或同日记录，请确认后保存或跳过')
+        setFeedback('私密区已有同日或相似记录，请核对后保存或跳过')
       } else {
         setVerifiedPrivateDup((prev) => {
           const next = { ...prev }
           delete next[item.id]
           return next
         })
-        setFeedback('已查重私密区，未发现相似记录')
+        setFeedback('私密区暂无相似记录')
       }
     } catch {
       if (sessionVersionRef.current === versionAtStart) {
-        setFeedback('未完成身份验证，未探测私密区')
+        setFeedback('未完成身份验证')
       }
     } finally {
       if (sessionVersionRef.current === versionAtStart) {
@@ -743,6 +760,12 @@ const Ocr = forwardRef<
 
       setItems((prev) => {
         const keptSaved = options.preserveSaved ? prev.filter((i) => i.status === 'saved') : []
+        if (!options.resetOriginal && prev.some((item) => item.visibility === 'private')) {
+          // Re-recognizing an adjusted page loses the original line mapping. Keep it
+          // local, even if no text was found, until the user classifies the new drafts.
+          const derived = nextPending.length ? nextPending : [createBlankDraft()]
+          return [...keptSaved, ...derived.map(item => ({ ...item, visibility: 'private' as const }))]
+        }
         return [...keptSaved, ...nextPending]
       })
       if (!options.preserveSaved) {
@@ -776,11 +799,7 @@ const Ocr = forwardRef<
       setResumeHint('')
       setCorruptDraft(false)
       setConfirmDiscard(false)
-      setFeedback(
-        nextPending.length === 0
-          ? '未识别到文字，可放大原图后框选或手动补录，也可调整后重试'
-          : '',
-      )
+      setFeedback(nextPending.length === 0 ? '未识别到文字，可框选补录、手填或调整后重试' : '')
     },
     [],
   )
@@ -846,10 +865,10 @@ const Ocr = forwardRef<
         const parsed = parseImportDraft(raw, existingIds)
         if (!parsed.ok) {
           if (parsed.reason === 'empty') {
-            setResumeHint('未找到可续校的草稿，可拍照或从相册开始新校对。')
+            setResumeHint('暂无未完成的校对草稿。')
           } else {
             setCorruptDraft(true)
-            setResumeHint('草稿已损坏，无法恢复。可清除后重新开始。')
+            setResumeHint('草稿已损坏，清除后可重新开始。')
           }
           return
         }
@@ -892,7 +911,7 @@ const Ocr = forwardRef<
       } catch {
         if (sessionVersionRef.current !== versionAtStart) return
         // 认证取消或读取失败时保持中性提示，不泄露是否存在草稿
-        setResumeHint('未能验证身份或读取草稿，可重试或新建识别。')
+        setResumeHint('未能读取草稿，请重试或重新拍照。')
       } finally {
         if (sessionVersionRef.current === versionAtStart) {
           setDraftActionBusy(null)
@@ -971,6 +990,11 @@ const Ocr = forwardRef<
   }
 
   const requestClose = useCallback(() => {
+    if (choosingContent) {
+      if (assistBack.current) assistBack.current.requestClose()
+      else chooseContent(false)
+      return
+    }
     if (pendingRegion) {
       setPendingRegion(null)
       return
@@ -1017,6 +1041,7 @@ const Ocr = forwardRef<
     }
     onClose()
   }, [
+    choosingContent,
     pendingRegion,
     adjustOpen,
     adjustBusy,
@@ -1036,44 +1061,6 @@ const Ocr = forwardRef<
   const requestCloseRef = useRef(requestClose)
   requestCloseRef.current = requestClose
   useImperativeHandle(ref, () => ({ requestClose: () => requestCloseRef.current() }), [])
-
-  // 监听所在 Sheet 的左缘侧滑退出手势：有未保存进度时统一弹出退出确认
-  useEffect(() => {
-    const rootEl = rootRef.current
-    const sheetEl = rootEl?.closest<HTMLElement>('.sheet')
-    if (!sheetEl) return
-    let start: { id: number; x: number; y: number } | null = null
-    const onDown = (e: PointerEvent) => {
-      if (!e.isPrimary || e.button !== 0) return
-      if (adjustOpen || selectMode) return
-      const bounds = sheetEl.getBoundingClientRect()
-      if (e.clientX >= bounds.left && e.clientX <= bounds.left + 32) {
-        start = { id: e.pointerId, x: e.clientX, y: e.clientY }
-      }
-    }
-    const onUp = (e: PointerEvent) => {
-      if (!start || start.id !== e.pointerId) return
-      const dx = e.clientX - start.x
-      const dy = Math.abs(e.clientY - start.y)
-      start = null
-      if (dx >= 52 && dx > dy * 1.3) {
-        e.preventDefault()
-        e.stopPropagation()
-        requestCloseRef.current()
-      }
-    }
-    const onCancel = () => {
-      start = null
-    }
-    sheetEl.addEventListener('pointerdown', onDown, true)
-    sheetEl.addEventListener('pointerup', onUp, true)
-    sheetEl.addEventListener('pointercancel', onCancel, true)
-    return () => {
-      sheetEl.removeEventListener('pointerdown', onDown, true)
-      sheetEl.removeEventListener('pointerup', onUp, true)
-      sheetEl.removeEventListener('pointercancel', onCancel, true)
-    }
-  }, [adjustOpen, selectMode])
 
   const handleFinishCleanupIfNeeded = useCallback(
     async (nextItems: DraftItem[]) => {
@@ -1103,9 +1090,10 @@ const Ocr = forwardRef<
     if (savingId) return
     lockedRef.current = false
     const next = createBlankDraft(manualBox)
+    if (manualBox && items.some((item) => item.visibility === 'private')) next.visibility = 'private'
     setItems((prev) => [...prev, next])
     setActiveId(next.id)
-    setFeedback(manualBox ? '已添加框选补录草稿，请核对日期、文字并选择范围' : '已添加一条空白草稿')
+    setFeedback(manualBox ? '已添加选区草稿，请填写并核对' : '已添加一条草稿')
     setItemError(null)
   }
 
@@ -1146,7 +1134,7 @@ const Ocr = forwardRef<
       riskReason: '拆分后请重新核对日期与归属',
       riskFlags: [],
       dateConfirmed: false,
-      visibility: null,
+      visibility: item.visibility === 'private' ? 'private' : null,
       object: item.object,
       action: item.action,
       tagsText: item.tagsText,
@@ -1164,7 +1152,7 @@ const Ocr = forwardRef<
         riskReason: '拆分后请重新核对日期与归属',
         riskFlags: [],
         dateConfirmed: false,
-        visibility: null,
+        visibility: item.visibility === 'private' ? 'private' : null,
         allowDuplicate: false,
       }
       next.splice(idx + 1, 0, secondItem)
@@ -1193,13 +1181,14 @@ const Ocr = forwardRef<
       manualBox: mergedRefs.length === 0 ? mergedBox : (item.manualBox ?? nextItem.manualBox ?? null),
       text: [item.text.trim(), nextItem.text.trim()].filter(Boolean).join('；'),
       tagsText: mergedTags,
-      // 混合归属不得默认普通：一旦不一致，清空待用户重选
-      visibility: sameVisibility ? item.visibility : null,
+      // A derived draft inherits its most restrictive source until explicitly reclassified.
+      visibility: item.visibility === 'private' || nextItem.visibility === 'private'
+        ? 'private' : sameVisibility ? item.visibility : null,
       riskReason: !sameVisibility
-        ? '合并条目可见范围不一致，请重新选择普通或私密并核对日期'
+        ? '合并后请重新选择可见范围并核对日期'
         : sameDate
-          ? '已合并相邻条目，请核对日期与归属'
-          : '已合并不同日期条目，请核对日期与归属',
+          ? '已合并相邻条目，请核对日期'
+          : '已合并不同日期条目，请核对日期',
       riskFlags: ['multiline'],
       dateConfirmed: false,
       allowDuplicate: false,
@@ -1233,13 +1222,13 @@ const Ocr = forwardRef<
       return
     }
     if (!item.dateConfirmed) {
-      const message = '请先点击「确认日期」完成日期核对'
+      const message = '请先确认日期'
       setItemError({ id: item.id, message })
       setFeedback(message)
       return
     }
     if (item.visibility === null) {
-      const message = '请先明确选择可见范围：普通或私密'
+      const message = '请先选择可见范围：普通或私密'
       setItemError({ id: item.id, message })
       setFeedback(message)
       return
@@ -1274,7 +1263,7 @@ const Ocr = forwardRef<
           const verified = await app.authenticate()
           if (sessionVersionRef.current !== versionAtStart) return
           if (!verified || !app?.journal?.isUnlocked?.()) {
-            const message = '未完成身份验证，条目仍待校对，未探测或写入私密区'
+            const message = '未完成身份验证，条目尚未保存'
             setItemError({ id: item.id, message })
             setFeedback(message)
             return
@@ -1288,15 +1277,15 @@ const Ocr = forwardRef<
             setVerifiedPrivateDup((prev) => ({ ...prev, [item.id]: privDup }))
             const message =
               privDup.kind === 'exact'
-                ? '私密区已有相同内容，请选择「保留同日不同事件」或「跳过重复」'
-                : '私密区已有同日或相似记录，请选择「保留同日不同事件」或「跳过重复」'
+                ? '私密区已有相同内容，可保留或跳过重复'
+                : '私密区已有同日或相似记录，可保留或跳过重复'
             setItemError({ id: item.id, message })
             setFeedback(message)
             return
           }
         } catch {
           if (sessionVersionRef.current !== versionAtStart) return
-          const message = '未完成身份验证，条目仍待校对，未探测或写入私密区'
+          const message = '未完成身份验证，条目尚未保存'
           setItemError({ id: item.id, message })
           setFeedback(message)
           return
@@ -1311,9 +1300,7 @@ const Ocr = forwardRef<
     const dup = findDuplicate(item)
     if (dup && !item.allowDuplicate) {
       const message =
-        dup.kind === 'exact'
-          ? '目标区已有相同内容，请选择「保留同日不同事件」或「跳过重复」'
-          : '目标区已有同日或相似记录，请选择「保留同日不同事件」或「跳过重复」'
+        dup.kind === 'exact' ? '已有相同记录，可保留或跳过重复' : '已有同日或相似记录，可保留或跳过重复'
       setItemError({ id: item.id, message })
       setFeedback(message)
       return
@@ -1351,9 +1338,7 @@ const Ocr = forwardRef<
     } catch (err) {
       if (sessionVersionRef.current !== versionAtStart) return
       const message =
-        err instanceof Error && err.message.trim()
-          ? err.message.trim()
-          : '保存未完成，内容已保留，请重试'
+        err instanceof Error && err.message.trim() ? err.message.trim() : '保存未完成，内容已保留，请重试'
       setItemError({ id: item.id, message })
       setFeedback(message)
       setActiveId(item.id)
@@ -1504,10 +1489,10 @@ const Ocr = forwardRef<
       // 浏览器演示：创建关联该框选区域的补录草稿
       setPendingRegion(null)
       const draft = createBlankDraft(box)
-      draft.text = '（演示）已截取选区，仅供体验'
+      draft.text = '（演示）选区补录样例'
       setItems((prev) => [...prev, draft])
       setActiveId(draft.id)
-      setFeedback('已添加框选补录草稿（仅演示）')
+      setFeedback('已添加选区草稿（演示）')
       return
     }
     const versionAtStart = sessionVersionRef.current
@@ -1520,7 +1505,7 @@ const Ocr = forwardRef<
       setPendingRegion(null)
       if (cleanLines.length === 0) {
         handleAddManual(box)
-        setFeedback('所选区域未识别到文字，已创建带定位的手动补录草稿')
+        setFeedback('选区未识别到文字，已创建草稿供手填')
         return
       }
       const parsed = parseOcrLines(cleanLines)
@@ -1533,7 +1518,7 @@ const Ocr = forwardRef<
               text: p.text,
               date: p.date,
               precision: p.precision,
-              riskReason: p.riskReason || '框选补录，请核对日期、文字与可见范围',
+              riskReason: p.riskReason || '请核对日期、文字并选择范围',
               riskFlags: p.riskFlags,
               dateConfirmed: false,
               visibility: null,
@@ -1548,17 +1533,20 @@ const Ocr = forwardRef<
                 text: cleanLines.join('\n'),
               },
             ]
+      if (items.some((item) => item.visibility === 'private')) {
+        for (const item of added) item.visibility = 'private'
+      }
       setItems((prev) => [...prev, ...added])
       setActiveId(added[0].id)
-      setFeedback(`已从框选区域补录 ${added.length} 条，请核对后保存`)
+      setFeedback(`已从选区补录 ${added.length} 条，请核对后保存`)
     } catch (err) {
       if (sessionVersionRef.current !== versionAtStart) return
       setPendingRegion(null)
       handleAddManual(box)
       setFeedback(
         isUnsupportedScanImageError(err)
-          ? '暂不支持局部重识别，已保留选区供手动填写'
-          : '区域识别未完成，已创建带定位的手动补录草稿',
+          ? '当前不支持局部识别，已创建草稿供手填'
+          : '选区识别未完成，已创建草稿供手填',
       )
     } finally {
       if (sessionVersionRef.current === versionAtStart) {
@@ -1647,7 +1635,7 @@ const Ocr = forwardRef<
       setZoom(1)
 
       if (!rescan) {
-        setFeedback('已应用图像调整；如需更新行定位请重识别或使用框选补录')
+        setFeedback('已应用图片调整')
         return
       }
 
@@ -1666,7 +1654,7 @@ const Ocr = forwardRef<
           { image: res?.image || finalImg, lines: res?.lines ?? [], boxes: res?.boxes },
           { preserveSaved: true, resetOriginal: false },
         )
-        setFeedback('已按调整后的纸页重新识别，已保存记录不受影响')
+        setFeedback('已重新识别，已保存记录不受影响')
       } catch (err) {
         if (sessionVersionRef.current !== versionAtStart) return
         setFeedback(
@@ -1735,33 +1723,32 @@ const Ocr = forwardRef<
 
   const renderZoomToolbar = () => (
     <div className="ocr-zoom-bar" role="group" aria-label="原图缩放与工具">
-      <button
-        type="button"
-        className="ocr-btn ocr-btn--icon"
-        aria-label="缩小原图"
-        disabled={zoom <= MIN_ZOOM}
-        onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
-      >
-        <ZoomOut size={16} aria-hidden="true" />
-      </button>
-      <span className="ocr-zoom-value">{Math.round(zoom * 100)}%</span>
-      <button
-        type="button"
-        className="ocr-btn ocr-btn--icon"
-        aria-label="放大原图"
-        disabled={zoom >= MAX_ZOOM}
-        onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
-      >
-        <ZoomIn size={16} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="ocr-btn ocr-btn--subtle"
-        disabled={zoom === 1}
-        onClick={() => setZoom(1)}
-      >
-        还原
-      </button>
+      <div className="ocr-zoom-group">
+        <button
+          type="button"
+          className="ocr-btn ocr-btn--icon"
+          aria-label="缩小原图"
+          disabled={zoom <= MIN_ZOOM}
+          onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+        >
+          <ZoomOut size={16} aria-hidden="true" />
+        </button>
+        <span className="ocr-zoom-value">{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          className="ocr-btn ocr-btn--icon"
+          aria-label="放大原图"
+          disabled={zoom >= MAX_ZOOM}
+          onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+        >
+          <ZoomIn size={16} aria-hidden="true" />
+        </button>
+        {zoom > 1 && (
+          <button type="button" className="ocr-btn ocr-btn--subtle" onClick={() => setZoom(1)}>
+            还原
+          </button>
+        )}
+      </div>
       <button
         type="button"
         className={`ocr-btn ocr-btn--subtle${selectMode ? ' ocr-btn--active' : ''}`}
@@ -1955,14 +1942,16 @@ const Ocr = forwardRef<
       <section className="ocr-stage" aria-label={isNative ? '待校对原图' : '旧笔记样例'}>
         <div className="ocr-stage-head">
           <div className="ocr-note-head-left">
-            <span className="ocr-note-header-label">{isNative ? '纸页原图' : '纸页样例（仅演示）'}</span>
+            <span className="ocr-note-header-label">{isNative ? '纸页原图' : '样例纸页'}</span>
             {headerYear !== null && <span className="ocr-sample-tag">页眉：{headerYear}</span>}
           </div>
           <div className="ocr-note-head-actions">
-            <button type="button" className="ocr-btn ocr-btn--link" onClick={() => openAdjustModal('crop')}>
-              <SlidersHorizontal size={14} aria-hidden="true" />
-              <span>调整</span>
-            </button>
+            {showPaper && (
+              <button type="button" className="ocr-btn ocr-btn--link" onClick={() => openAdjustModal('crop')}>
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>调整</span>
+              </button>
+            )}
             <button type="button" className="ocr-btn ocr-btn--link" onClick={() => setFullscreen(true)}>
               <Maximize2 size={14} aria-hidden="true" />
               <span>全屏</span>
@@ -1987,7 +1976,7 @@ const Ocr = forwardRef<
               {renderImageStage('inline')}
             </div>
             {renderZoomToolbar()}
-            {selectMode && <p className="ocr-note-hint">框选漏掉的文字，松手后可识别或手动补录。</p>}
+            {selectMode && <p className="ocr-note-hint">在图上拖出区域以补录。</p>}
           </>
         ) : (
           <p className="ocr-note-hint">
@@ -2151,7 +2140,7 @@ const Ocr = forwardRef<
         </div>
 
         <div className="ocr-adjust-tabs">
-          <div className="ocr-segmented" role="tablist" aria-label="调整模式">
+          <div className="ocr-segmented" role="group" aria-label="调整模式">
             {(
               [
                 ['crop', '裁切', Crop],
@@ -2162,8 +2151,7 @@ const Ocr = forwardRef<
               <button
                 key={mode}
                 type="button"
-                role="tab"
-                aria-selected={adjustTab === mode}
+                aria-pressed={adjustTab === mode}
                 disabled={adjustBusy}
                 className={`ocr-seg-btn${adjustTab === mode ? ' ocr-seg-btn--active' : ''}`}
                 onClick={() => handleSwitchAdjustTab(mode)}
@@ -2223,7 +2211,7 @@ const Ocr = forwardRef<
                       key={corner}
                       type="button"
                       className={`ocr-crop-handle ocr-crop-handle--${corner}`}
-                      aria-label={`拖动${corner}裁切角`}
+                      aria-label={`拖动${{ nw: '左上', ne: '右上', sw: '左下', se: '右下' }[corner]}裁切角`}
                       onPointerDown={(e) => {
                         e.stopPropagation()
                         if (!adjustStageRef.current) return
@@ -2304,8 +2292,7 @@ const Ocr = forwardRef<
           )}
 
           {adjustTab === 'crop' && (
-            <div className="ocr-adjust-row">
-              <span className="ocr-note-hint">拖动四角裁边，或拖动框内移动选区</span>
+            <div className="ocr-adjust-row ocr-adjust-row--end">
               <button
                 type="button"
                 className="ocr-btn ocr-btn--subtle"
@@ -2317,12 +2304,10 @@ const Ocr = forwardRef<
           )}
 
           {adjustTab === 'perspective' && (
-            <div className="ocr-adjust-row">
-              <span className="ocr-note-hint">
-                {quadValid
-                  ? '拖动四角对齐纸页边缘'
-                  : '四角交叉或范围过小，请重新拖动角点围住纸页'}
-              </span>
+            <div className={`ocr-adjust-row${quadValid ? ' ocr-adjust-row--end' : ''}`}>
+              {!quadValid && (
+                <span className="ocr-note-hint ocr-note-hint--danger">四角交叉或范围过小，请重新调整</span>
+              )}
               <button
                 type="button"
                 className="ocr-btn ocr-btn--subtle"
@@ -2383,7 +2368,7 @@ const Ocr = forwardRef<
                 disabled={adjustBusy || (adjustTab === 'perspective' && !quadValid)}
                 onClick={() => void handleBakeStep()}
               >
-                暂存此步
+                应用此步
               </button>
             )}
           </div>
@@ -2407,7 +2392,6 @@ const Ocr = forwardRef<
               <span>{adjustBusy ? '处理中…' : isNative ? '应用并重识别' : '应用调整'}</span>
             </button>
           </div>
-          <p className="ocr-footer-hint">调整均在本机完成，图片不会上传。</p>
         </div>
       </div>
     )
@@ -2446,8 +2430,8 @@ const Ocr = forwardRef<
           <div className="ocr-exit-body">
             <p className="ocr-exit-desc">
               {pendingItems.length > 0
-                ? `还有 ${pendingItems.length} 条未完成核对。离开前可先留作草稿；已经保存的记录不受影响。`
-                : '当前原图和调整尚未处理完成。离开前可先留作草稿。'}
+                ? `还有 ${pendingItems.length} 条未完成，已保存的记录不受影响。`
+                : '当前原图尚未处理完成，可先留作草稿。'}
             </p>
             {draftSaveError && (
               <div className="ocr-error-box" role="alert">
@@ -2509,107 +2493,115 @@ const Ocr = forwardRef<
     )
   }
 
-  // 原生端空态：突出取图，去掉多余卡片嵌套，且不在普通区自动泄露是否存在加密草稿
-  if (isNative && !image && items.length === 0) {
+  // Keep AI material separate from local OCR and protected resume data. No
+  // provider call happens from a toggle, a scan callback, or draft restoration.
+  const capture = !image && items.length === 0
+  const pageForAI = items.some((item) => item.visibility === 'private') ? null : image
+  const currentText = activeItem?.visibility === 'private' ? '' : activeItem?.text.trim() || ''
+  const canReview = Boolean(pageForAI || currentText)
+  const accept = (rows: Reading[], replace: boolean) => {
+    if (!enhanced || !canReview || !rows.length || service !== photoService(app.journal.get())) return
+    const correction = (row: Reading, previous?: DraftItem): Partial<DraftItem> => ({
+      text: row.text,
+      tagsText: [...new Set([...parseTags(previous?.tagsText || ''), ...row.tags])].join('、'),
+      ...(row.date && !previous?.dateConfirmed ? { date: row.date, precision: 'day' as const } : {}),
+      dateConfirmed: false,
+      riskReason: '请核对 AI 建议的文字和日期',
+      riskFlags: [],
+      allowDuplicate: false,
+    })
+    if (replace && currentText && activeItem) {
+      updateItem(activeItem.id, correction(rows[0], activeItem))
+    } else {
+      const additions = rows.map((row) => ({ ...createBlankDraft(), ...correction(row) }))
+      setItems((prev) => [...prev, ...additions])
+      setActiveId(additions[0].id)
+    }
+    chooseContent(false)
+    setFeedback('已放入校对稿')
+  }
+  if (enhanced && choosingContent && canReview) {
     return (
-      <div className="ocr-root ocr-root--capture" ref={rootRef}>
+      <PhotoAssist
+        back={assistBack}
+        image={pageForAI}
+        text={currentText}
+        accept={accept}
+        close={() => chooseContent(false)}
+      />
+    )
+  }
+  const enhancement = isNative && !vaultUnlocked && (
+    <Enhancement
+      enabled={enhanced}
+      toggle={() => setEnhance(!enhance)}
+      review={!capture}
+      open={() => chooseContent(true)}
+      canReview={canReview}
+      busy={
+        !!(scanning || draftActionBusy || savingId || checkingPrivateId || confirmRescan || confirmDiscard)
+      }
+    />
+  )
+  if (isNative && capture) {
+    return (
+      <div className="ocr-root ocr-root--capture" data-enhanced={enhanced || undefined}>
         <div className="ocr-scroll ocr-scroll--capture">
-          <section className="ocr-capture-stage" aria-label="获取纸质笔记">
-            <div className="ocr-capture-hero">
-              <div className="ocr-capture-icon">
-                <Camera size={28} aria-hidden="true" />
-              </div>
-              <h3 className="ocr-capture-title">拍摄或选择笔记页</h3>
-              <p className="ocr-capture-desc">
-                图片仅在本机识别，不会上传或写入相册。核对并选择可见范围后才会保存。
-              </p>
-            </div>
-
-            {scanError && (
-              <div className="ocr-error-box" role="alert">
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span>{scanError}</span>
-              </div>
-            )}
-            {resumeHint && (
-              <div className="ocr-resume-hint" role="status">
-                <span>{resumeHint}</span>
-                {corruptDraft && (
-                  <button
-                    type="button"
-                    className="ocr-btn ocr-btn--subtle"
-                    disabled={Boolean(draftActionBusy)}
-                    onClick={() => void clearProtectedDraftSafely()}
-                  >
-                    <Trash2 size={14} aria-hidden="true" />
-                    <span>清除损坏草稿</span>
-                  </button>
+          <PhotoStart
+            scanning={scanning === 'camera' || scanning === 'photos' ? scanning : null}
+            busy={!!scanning || !!draftActionBusy}
+            canResume={hasProtectedImport}
+            reading={draftActionBusy === 'reading'}
+            scan={requestScan}
+            resume={handleResumeProtectedDraft}
+            manual={() => handleAddManual()}
+            enhance={enhancement}
+            notices={
+              <>
+                {scanError && (
+                  <div className="ocr-error-box" role="alert">
+                    <AlertTriangle size={14} aria-hidden="true" />
+                    <span>{scanError}</span>
+                  </div>
                 )}
-              </div>
-            )}
+                {resumeHint && (
+                  <div className="ocr-resume-hint" role="status">
+                    <span>{resumeHint}</span>
+                    {corruptDraft && (
+                      <button
+                        type="button"
+                        className="ocr-btn ocr-btn--subtle"
+                        disabled={Boolean(draftActionBusy)}
+                        onClick={() => void clearProtectedDraftSafely()}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                        <span>清除损坏草稿</span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
-            <div className="ocr-capture-actions">
-              <button
-                type="button"
-                className="ocr-btn ocr-btn--primary ocr-btn--block"
-                disabled={Boolean(scanning) || Boolean(draftActionBusy)}
-                onClick={() => requestScan('camera')}
-              >
-                <Camera size={18} aria-hidden="true" />
-                <span>{scanning === 'camera' ? '正在识别…' : '拍照识别'}</span>
-              </button>
-              <button
-                type="button"
-                className="ocr-btn ocr-btn--soft ocr-btn--block"
-                disabled={Boolean(scanning) || Boolean(draftActionBusy)}
-                onClick={() => requestScan('photos')}
-              >
-                <ImageIcon size={18} aria-hidden="true" />
-                <span>{scanning === 'photos' ? '正在识别…' : '从相册选择'}</span>
-              </button>
-            </div>
-
-            <div className="ocr-capture-secondary">
-              {(hasProtectedImport || !isNative) && (
-                <button
-                  type="button"
-                  className="ocr-btn ocr-btn--subtle ocr-btn--block"
-                  disabled={Boolean(scanning) || Boolean(draftActionBusy)}
-                  onClick={() => void handleResumeProtectedDraft()}
-                >
-                  <Lock size={15} aria-hidden="true" />
-                  <span>{draftActionBusy === 'reading' ? '读取中…' : '继续上次校对'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="ocr-btn ocr-btn--link"
-                disabled={Boolean(scanning) || Boolean(draftActionBusy)}
-                onClick={() => handleAddManual()}
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span>跳过拍照，手动录入一条</span>
-              </button>
-            </div>
-
-            {feedback && (
-              <p className="ocr-feedback" role="status" aria-live="polite">
-                {feedback}
-              </p>
-            )}
-          </section>
+                {feedback && (
+                  <p className="ocr-feedback" role="status">
+                    {feedback}
+                  </p>
+                )}
+              </>
+            }
+          />
         </div>
       </div>
     )
   }
 
   const activeIdx = activeItem ? items.findIndex((i) => i.id === activeItem.id) : -1
-  const otherItems = items
-    .map((item, idx) => ({ item, idx }))
-    .filter(({ item }) => item.id !== activeItem?.id)
 
   return (
-    <div className="ocr-root" ref={rootRef} data-private-draft={hasSensitiveDraft ? '1' : undefined}>
+    <div
+      className="ocr-root"
+      data-enhanced={enhanced || undefined}
+      data-private-draft={hasSensitiveDraft ? '1' : undefined}
+    >
       <div className="ocr-scroll">
         <div className="ocr-topbar">
           {isNative ? (
@@ -2654,6 +2646,7 @@ const Ocr = forwardRef<
           </span>
         </div>
 
+        {enhancement}
         {(confirmRescan && confirmRescan !== 'adjust-rescan') ||
         confirmDiscard ||
         draftSaveError ||
@@ -2668,7 +2661,11 @@ const Ocr = forwardRef<
                 </div>
                 <p className="ocr-dup-excerpt">换页将清空当前未保存的草稿与原图；已经保存的记录不受影响。</p>
                 <div className="ocr-actions-row">
-                  <button type="button" className="ocr-btn ocr-btn--subtle" onClick={() => setConfirmRescan(null)}>
+                  <button
+                    type="button"
+                    className="ocr-btn ocr-btn--subtle"
+                    onClick={() => setConfirmRescan(null)}
+                  >
                     取消
                   </button>
                   <button
@@ -2690,7 +2687,11 @@ const Ocr = forwardRef<
                 </div>
                 <p className="ocr-dup-excerpt">将清除暂存的图片与未确认条目，已保存的记录不受影响。</p>
                 <div className="ocr-actions-row">
-                  <button type="button" className="ocr-btn ocr-btn--subtle" onClick={() => setConfirmDiscard(false)}>
+                  <button
+                    type="button"
+                    className="ocr-btn ocr-btn--subtle"
+                    onClick={() => setConfirmDiscard(false)}
+                  >
                     继续校对
                   </button>
                   <button
@@ -2721,7 +2722,11 @@ const Ocr = forwardRef<
                   >
                     重试保存
                   </button>
-                  <button type="button" className="ocr-btn ocr-btn--subtle" onClick={() => setDraftSaveError('')}>
+                  <button
+                    type="button"
+                    className="ocr-btn ocr-btn--subtle"
+                    onClick={() => setDraftSaveError('')}
+                  >
                     继续校对
                   </button>
                   <button
@@ -2790,7 +2795,7 @@ const Ocr = forwardRef<
             </div>
             <p className="ocr-done-title">本次校对已完成</p>
             <p className="ocr-done-desc">
-              已保存 {savedCount} 条，跳过 {skippedCount} 条。
+              已保存 {savedCount} 条{skippedCount > 0 ? `，跳过 ${skippedCount} 条` : ''}。
               {cleanupFailed ? '临时草稿尚未清除，请重试。' : '临时图片与草稿已清理。'}
             </p>
             {cleanupFailed && (
@@ -2830,7 +2835,7 @@ const Ocr = forwardRef<
         ) : (
           <div className="ocr-workspace">
             {items.length > 1 && (
-              <div className="ocr-rail" role="tablist" aria-label="校对条目切换">
+              <div className="ocr-rail" role="group" aria-label="校对条目切换">
                 {items.map((it, idx) => {
                   const isCurrent = it.id === activeItem?.id
                   const isPending = it.status === 'pending'
@@ -2838,8 +2843,8 @@ const Ocr = forwardRef<
                     <button
                       key={it.id}
                       type="button"
-                      role="tab"
-                      aria-selected={isCurrent}
+                      aria-current={isCurrent || undefined}
+                      aria-label={`条目 ${idx + 1}${it.status === 'saved' ? '，已保存' : it.status === 'skipped' ? '，已跳过，点击恢复' : ''}`}
                       className={`ocr-rail-pill${isCurrent ? ' is-active' : ''}${!isPending ? ' is-done' : ''}`}
                       onClick={() => {
                         if (isPending) {
@@ -2945,7 +2950,7 @@ const Ocr = forwardRef<
 
                     <div className="ocr-field-group">
                       <label className="ocr-label" htmlFor={`ocr-text-${item.id}`}>
-                        <span>识别文字</span>
+                        <span>原文</span>
                       </label>
                       <textarea
                         id={`ocr-text-${item.id}`}
@@ -2959,7 +2964,7 @@ const Ocr = forwardRef<
                     <div className="ocr-date-row">
                       <span className="ocr-label">
                         <span className="ocr-label-icon">
-                          <Calendar size={13} aria-hidden="true" /> 日期与精度
+                          <Calendar size={13} aria-hidden="true" /> 日期
                         </span>
                         <span className="ocr-date-value">{formatDateLabel(item.date, item.precision)}</span>
                       </span>
@@ -3018,13 +3023,13 @@ const Ocr = forwardRef<
                         />
                       )}
                       {item.precision === 'pending' && (
-                        <p className="ocr-pending-date-note">将保存为「待定」，不自动填充日期。</p>
+                        <p className="ocr-note-hint">保留为待定，不自动补齐日期。</p>
                       )}
                     </div>
 
                     <div className="ocr-field-group">
                       <span className="ocr-label">
-                        <span>可见范围（必选）</span>
+                        <span>可见范围</span>
                         {item.visibility === null && <span className="ocr-required-tag">未选择</span>}
                       </span>
                       <div className="ocr-segmented" role="group" aria-label="可见范围">
@@ -3033,7 +3038,9 @@ const Ocr = forwardRef<
                           disabled={busy}
                           className={`ocr-seg-btn${item.visibility === 'ordinary' ? ' ocr-seg-btn--active' : ''}`}
                           aria-pressed={item.visibility === 'ordinary'}
-                          onClick={() => updateItem(item.id, { visibility: 'ordinary', allowDuplicate: false })}
+                          onClick={() =>
+                            updateItem(item.id, { visibility: 'ordinary', allowDuplicate: false })
+                          }
                         >
                           <BookOpen size={14} aria-hidden="true" />
                           <span>普通</span>
@@ -3043,7 +3050,9 @@ const Ocr = forwardRef<
                           disabled={busy}
                           className={`ocr-seg-btn${item.visibility === 'private' ? ' ocr-seg-btn--active' : ''}`}
                           aria-pressed={item.visibility === 'private'}
-                          onClick={() => updateItem(item.id, { visibility: 'private', allowDuplicate: false })}
+                          onClick={() =>
+                            updateItem(item.id, { visibility: 'private', allowDuplicate: false })
+                          }
                         >
                           <Lock size={14} aria-hidden="true" />
                           <span>私密</span>
@@ -3055,10 +3064,10 @@ const Ocr = forwardRef<
                           <span>
                             {isNative
                               ? isPrivateProbeAllowed
-                                ? '已验证，将保存至私密区并按私密区查重'
-                                : '保存时将验证本人身份并按私密区查重，锁定时不探测'
+                                ? '将存入私密区'
+                                : '保存时需验证身份'
                               : isPrivateProbeAllowed
-                                ? '网页演示私密区已解锁，刷新后清空'
+                                ? '演示私密区，刷新后清空'
                                 : '网页演示不含加密，刷新后清空'}
                           </span>
                           {isNative &&
@@ -3147,14 +3156,14 @@ const Ocr = forwardRef<
                         </div>
                         <div className="ocr-field-group ocr-meta-span">
                           <label className="ocr-label" htmlFor={`ocr-tags-${item.id}`}>
-                            标签（顿号或逗号分隔）
+                            标签
                           </label>
                           <input
                             id={`ocr-tags-${item.id}`}
                             className="ocr-input"
                             disabled={busy}
                             value={item.tagsText}
-                            placeholder="如：居家、健康"
+                            placeholder="顿号或逗号分隔，如居家、健康"
                             onChange={(e) => updateItem(item.id, { tagsText: e.target.value })}
                           />
                         </div>
@@ -3244,94 +3253,35 @@ const Ocr = forwardRef<
                   </article>
                 )
               })()}
-
-            {otherItems.length > 0 && (
-              <section className="ocr-queue" aria-label="其他校对条目">
-                <span className="ocr-queue-title">其余条目 · {otherItems.length}</span>
-                <div className="ocr-queue-list">
-                  {otherItems.map(({ item, idx }) => {
-                    if (item.status === 'pending') {
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="ocr-queue-row ocr-queue-row--pending"
-                          onClick={() => focusItem(item.id, { scrollImage: true, scrollCard: true })}
-                        >
-                          <div className="ocr-compact-main">
-                            <span className="ocr-compact-status">
-                              条目 {idx + 1} · {formatDateLabel(item.date, item.precision)}
-                            </span>
-                            <span className="ocr-compact-text">{item.text || '（待填写）'}</span>
-                          </div>
-                          <span className="ocr-queue-action">核对</span>
-                        </button>
-                      )
-                    }
-                    return (
-                      <div key={item.id} className="ocr-queue-row">
-                        <div className="ocr-compact-main">
-                          <span className="ocr-compact-status">
-                            {item.status === 'saved' ? (
-                              <Check size={13} aria-hidden="true" />
-                            ) : (
-                              <SkipForward size={13} aria-hidden="true" />
-                            )}
-                            {item.status === 'saved'
-                              ? `条目 ${idx + 1} · 已保存（${item.visibility === 'private' ? '私密' : '普通'}）`
-                              : `条目 ${idx + 1} · 已跳过`}
-                          </span>
-                          <span className="ocr-compact-text">
-                            {formatDateLabel(item.date, item.precision)} · {item.text}
-                          </span>
-                        </div>
-                        {item.status === 'skipped' && (
-                          <button
-                            type="button"
-                            className="ocr-btn ocr-btn--subtle"
-                            disabled={Boolean(savingId)}
-                            onClick={() => {
-                              updateItem(item.id, { status: 'pending' })
-                              focusItem(item.id, { scrollImage: true, scrollCard: true })
-                            }}
-                          >
-                            <Undo2 size={14} aria-hidden="true" />
-                            <span>恢复</span>
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </section>
-            )}
           </div>
         )}
 
         {pendingItems.length > 0 && (
           <div className="ocr-footer">
             <div className="ocr-footer-actions">
+              <div className="ocr-footer-left">
+                <button
+                  type="button"
+                  className="ocr-btn ocr-btn--subtle"
+                  disabled={Boolean(savingId) || Boolean(draftActionBusy)}
+                  onClick={() => void handleSaveDraft()}
+                >
+                  <Save size={14} aria-hidden="true" />
+                  <span>{draftActionBusy === 'saving' ? '保存草稿中…' : '留作草稿'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ocr-btn ocr-btn--subtle"
+                  disabled={Boolean(savingId)}
+                  onClick={() => handleAddManual()}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>补一条</span>
+                </button>
+              </div>
               <button
                 type="button"
-                className="ocr-btn ocr-btn--subtle"
-                disabled={Boolean(savingId) || Boolean(draftActionBusy)}
-                onClick={() => void handleSaveDraft()}
-              >
-                <Save size={14} aria-hidden="true" />
-                <span>{draftActionBusy === 'saving' ? '保存草稿中…' : '留作草稿'}</span>
-              </button>
-              <button
-                type="button"
-                className="ocr-btn ocr-btn--subtle"
-                disabled={Boolean(savingId)}
-                onClick={() => handleAddManual()}
-              >
-                <Plus size={14} aria-hidden="true" />
-                <span>补一条</span>
-              </button>
-              <button
-                type="button"
-                className="ocr-btn ocr-btn--link"
+                className="ocr-btn ocr-btn--link ocr-btn--link-danger"
                 disabled={Boolean(savingId) || Boolean(draftActionBusy)}
                 onClick={() => setConfirmDiscard(true)}
               >
@@ -3340,8 +3290,8 @@ const Ocr = forwardRef<
             </div>
             <p className="ocr-footer-hint">
               {hasProtectedImport
-                ? '验证身份后，草稿会加密保存在本机私密区，不参与搜索或同步。'
-                : '未确认条目仅暂留当前页面，不会参与搜索或同步。'}
+                ? '未确认条目仅留本机，不参与搜索或同步。'
+                : '未确认条目仅暂留当前页，刷新后清空。'}
             </p>
           </div>
         )}
