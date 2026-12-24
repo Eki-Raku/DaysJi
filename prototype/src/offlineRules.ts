@@ -113,7 +113,11 @@ function nextAnniversary(
   }
 }
 
-export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route: string; at: number }[] {
+type Candidate = { route: string; at: number }
+
+const earliest = (a: Candidate, b: Candidate) => a.at - b.at
+
+function candidateQueue(data: Data, pref: ReminderPrefs, now: Date): Candidate[] {
   const after = +now
   if (!Number.isFinite(after)) return []
 
@@ -126,17 +130,11 @@ export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route:
       if (at > after) due.set(plan.id, at)
     }
   }
-  const earliest = (a: { at: number }, b: { at: number }) => a.at - b.at
-  const selected = [...due]
+  const queue = [...due]
     .map(([id, at]) => ({ route: 'plan/' + id, at }))
     .sort(earliest)
-    .slice(0, reminderLimit)
 
-  if (
-    selected.length < reminderLimit &&
-    clockPattern.test(pref.delivery) &&
-    (pref.memory || pref.month || pref.year)
-  ) {
+  if (clockPattern.test(pref.delivery) && (pref.memory || pref.month || pref.year)) {
     const today = zonedTime(now, pref.timeZone).slice(0, 10)
     const entries = reviewEntries(data.entries, pref, now)
     const reviewDays = new Set<string>()
@@ -176,10 +174,19 @@ export function candidates(data: Data, pref: ReminderPrefs, now: Date): { route:
     const review = [...reviewDays]
       .map((day) => ({ route: 'review/' + day, at: localTime(day, pref.delivery, pref.timeZone) }))
       .sort(earliest)
-    selected.push(...review.slice(0, reminderLimit - selected.length))
+    queue.push(...review)
   }
 
-  return selected.sort(earliest)
+  return queue
+}
+
+export function candidateSchedule(data: Data, pref: ReminderPrefs, now: Date) {
+  const queue = candidateQueue(data, pref, now)
+  return { items: queue.slice(0, reminderLimit).sort(earliest), waiting: queue.slice(reminderLimit) }
+}
+
+export function candidates(data: Data, pref: ReminderPrefs, now: Date) {
+  return candidateSchedule(data, pref, now).items
 }
 
 // Version-one entries lack a stable notification id. Keep the lightweight
@@ -274,7 +281,7 @@ export function inferFields(text: string, items: Entry[]): { object: string; tag
     return (
       !item.private &&
       !item.hidden &&
-      !item.pending &&
+      isFactEntry(item) &&
       canAssociate(item.text) &&
       object &&
       !genericObjects.has(object) &&

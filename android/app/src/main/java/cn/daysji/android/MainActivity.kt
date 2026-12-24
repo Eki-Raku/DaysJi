@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -113,7 +114,8 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         setContentView(root)
-        theme(systemDark())
+        val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
+        theme(appearance.getBoolean("fixedDark", systemDark()))
         refreshCover()
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -391,7 +393,12 @@ class MainActivity : Activity() {
                     work(id, Cloud.worker, "无法连接云端服务，请重试") { Cloud.post(op, token, body) }
                 }
                 "theme" -> {
-                    theme(args.boolean("dark"))
+                    val dark = args.boolean("dark")
+                    getSharedPreferences("appearance", MODE_PRIVATE).edit().apply {
+                        if (args.optBoolean("system", true)) remove("fixedDark")
+                        else putBoolean("fixedDark", dark)
+                    }.apply()
+                    theme(dark)
                     reply(id, Outcome(null, null))
                 }
                 else -> throw BridgeFailure("不支持此操作")
@@ -748,22 +755,27 @@ class MainActivity : Activity() {
         val request = args.boolean("request")
         val items = args.optJSONArray("items") ?: throw BridgeFailure("提醒项目无效")
         if (items.length() > 48) throw BridgeFailure("最多可设置 48 条提醒")
-        val now = System.currentTimeMillis()
-        val selected = List(items.length()) { index ->
-            val item = items.optJSONObject(index) ?: throw BridgeFailure("提醒项目无效")
+        val queue = if (!args.has("waiting")) JSONArray() else
+            args.optJSONArray("waiting") ?: throw BridgeFailure("提醒项目无效")
+        fun parseRows(rows: JSONArray) = List(rows.length()) { index ->
+            val item = rows.optJSONObject(index) ?: throw BridgeFailure("提醒项目无效")
             val target = item.string("id")
             if (!Reminders.idPattern.matches(target)) throw BridgeFailure("提醒项目无效")
             val at = (item.opt("at") as? Number)?.toDouble()
-            if (at == null || at > 9_007_199_254_740_991.0 || at <= now || at != kotlin.math.floor(at)) {
-                throw BridgeFailure("提醒时间必须是未来时间")
+            if (at == null || at > 9_007_199_254_740_991.0 || at <= 0 || at != kotlin.math.floor(at)) {
+                throw BridgeFailure("提醒时间无效")
             }
             Reminders.Item(target, at.toLong())
         }
-        if (selected.distinctBy { it.id }.size != selected.size) throw BridgeFailure("提醒项目重复")
+        val selected = parseRows(items)
+        val waiting = parseRows(queue)
+        val targets = HashSet<String>()
+        if (selected.any { !targets.add(it.id) } || waiting.any { !targets.add(it.id) })
+            throw BridgeFailure("提醒项目重复")
         Reminders.worker.execute {
             val written = runCatching {
                 reminders.channel()
-                reminders.replace(selected)
+                reminders.replace(selected, waiting)
             }.isSuccess
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread

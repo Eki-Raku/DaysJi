@@ -17,7 +17,7 @@ import { useApp, nice } from './store'
 import { add, today, diff } from './model'
 import { Empty, Sheet, useDayStrip } from './ui'
 import Spot, { isMotif, kind } from './Spot'
-import { getTodaySections } from './planRules'
+import { getTodaySections, snoozeLabel } from './planRules'
 import type { Plan } from './types'
 import './plan.css'
 import './browse.css'
@@ -129,7 +129,7 @@ export function TodayTitle() {
 }
 export const planLabel = (p: Plan) => (p.mode === '一次' ? '单次提醒' : '每 ' + p.n + ' ' + p.unit)
 export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean }) {
-  const { push } = useApp()
+  const { push, pref } = useApp()
   const delta = diff(p.due, today)
   const info = (event: MouseEvent<HTMLButtonElement>) =>
     push({ page: 'plan', id: p.id, origin: event.currentTarget.closest('article')! })
@@ -148,7 +148,7 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
         </span>
         <ChevronRight size={18} aria-hidden className="plan-card-chevron" />
       </button>
-      {p.snooze && <p className="hint">已延后至 {p.snooze}</p>}
+      {p.snooze && <p className="hint">已延后至 {snoozeLabel(p.snooze, pref.timeZone)}</p>}
       {!compact && (
         <div className="actions">
           <button className="primary" onClick={() => push({ page: 'complete', id: p.id })}>

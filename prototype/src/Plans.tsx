@@ -5,20 +5,24 @@ import { useRef, useState } from 'react'
 import { CalendarClock, Check, Clock3, Plus, RotateCcw, SkipForward, Trash2, BookOpen } from 'lucide-react'
 import { Sheet, Row, Empty, Segment, Feed, TimeField } from './ui'
 import { useApp, nice, type Layer } from './store'
-import { today, add, nextDue, uid } from './model'
+import { today, add, nextDue, planOccurrence, uid } from './model'
+import { planTime } from './offlineRules'
+import { factView } from './factView'
 import { planLabel, PlanCard } from './Today'
 import { suggestion } from './Entries'
 import {
   applyPlanCompletion,
+  applyPlanSkip,
   buildSavedPlan,
   completionRecordId,
   getCompletionCandidates,
   getPlanInterval,
   isBeforeLatestCompletion,
   isIsoDay,
-  isReminderPast,
   previewCompletionInterval,
   previewNextDue,
+  snoozeLabel,
+  snoozeTime,
   validatePlanForm,
   type RescheduleScope,
 } from './planRules'
@@ -122,7 +126,7 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
   const effectiveNText = keepFixedRule ? String(p!.n) : nText
   const parsedN = /^\d+$/.test(effectiveNText.trim()) ? Number(effectiveNText.trim()) : NaN
   const autoDue =
-    !keepFixedRule && recur && effectiveAnchor && Number.isInteger(parsedN) && parsedN >= 1 && parsedN <= 999
+    !keepFixedRule && recur && isIsoDay(effectiveAnchor) && Number.isInteger(parsedN) && parsedN >= 1 && parsedN <= 999
       ? add(effectiveAnchor, parsedN, effectiveUnit)
       : ''
   const due = override || autoDue
@@ -138,40 +142,32 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
     keepAnchor: keepFixedRule,
   })
   const timeZone = pref.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone
-  const previewPlan: Plan = {
-    ...(p || { id: '', title: '', object: '', action: '' }),
+  const previewPlan = buildSavedPlan({
+    existing: p,
+    scope,
+    title,
+    object,
+    action,
     mode,
     n: check.n,
     unit: effectiveUnit,
-    anchor: recur ? effectiveAnchor : due,
+    anchor: effectiveAnchor,
     due,
-  }
+    advance: check.advance,
+    clock,
+    source: src?.id,
+    isPrivate: vault,
+    newId: '',
+  })
   const followingDue = recur && check.ok ? previewNextDue(previewPlan) : ''
   const reminderDay = due && !check.errors.due && !check.errors.advance ? add(due, -check.advance) : ''
-  const reminderPast = !!reminderDay && !check.errors.clock && isReminderPast(due, check.advance, clock)
+  const reminderAt = reminderDay && !check.errors.clock ? planTime(previewPlan, clock, pref.timeZone) : NaN
+  const reminderPast = reminderAt < Date.now()
 
   async function submit() {
     setTouched(true)
     if (!check.ok) return
-    const saved = await savePlan(
-      buildSavedPlan({
-        existing: p,
-        scope,
-        title,
-        object,
-        action,
-        mode,
-        n: check.n,
-        unit: effectiveUnit,
-        anchor: effectiveAnchor,
-        due,
-        advance: check.advance,
-        clock,
-        source: src?.id,
-        isPrivate: vault,
-        newId: uid(),
-      }),
-    )
+    const saved = await savePlan(p ? previewPlan : { ...previewPlan, id: uid() })
     if (!saved) return
     pop()
     if (isNative && !vault && pref.due && !enabled) void schedule(true)
@@ -339,6 +335,8 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
               '私密计划不发送系统通知，解锁后可查看。'
             ) : isNative && !pref.due ? (
               '系统通知已关闭，仅在清单中显示。'
+            ) : !Number.isFinite(reminderAt) ? (
+              '该日期在所选时区没有这一提醒时刻，请调整提醒时间。'
             ) : reminderPast ? (
               <>
                 提醒时间已过（{reminderDay} {clock}
@@ -360,7 +358,7 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
   )
 }
 function Complete({ plan: p }: { plan: Plan }) {
-  const { entries, pop, notify, update } = useApp()
+  const { entries, pop, notify, update, journal } = useApp()
   const [actual, set] = useState(today)
   const [record, select] = useState('')
   const [saving, setSaving] = useState(false)
@@ -380,10 +378,10 @@ function Complete({ plan: p }: { plan: Plan }) {
     lockRef.current = true
     setSaving(true)
     try {
-      const newId = record ? '' : await completionRecordId(p.id, p.due)
+      const newId = record ? '' : await completionRecordId(p.id, planOccurrence(p))
       let result: ReturnType<typeof applyPlanCompletion> | undefined
       const saved = await update((d) => {
-        result = applyPlanCompletion(d, p, actual, record, newId)
+        result = applyPlanCompletion(d, p, actual, record, newId, factView(journal.get()).data.entries)
         return result.data
       })
       if (!saved || !result) return
@@ -450,14 +448,14 @@ function Complete({ plan: p }: { plan: Plan }) {
   )
 }
 function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
-  const { entries, push, update, clear, notify, savePlan, ask } = useApp()
+  const { entries, push, update, clear, notify, ask, pref } = useApp()
   const done = entries
     .filter((e) => p.completed?.includes(e.id))
     .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
   const source = entries.find((e) => e.id === p.source)
   const interval = getPlanInterval(p, entries)
   const meta = [p.object, p.action].filter(Boolean).join(' · ')
-  const notes = [meta, interval.label, p.snooze ? '已延后至 ' + p.snooze : ''].filter(Boolean)
+  const notes = [meta, interval.label, p.snooze ? '已延后至 ' + snoozeLabel(p.snooze, pref.timeZone) : ''].filter(Boolean)
   return (
     <Sheet detail title="计划详情">
       <div className="stack">
@@ -507,7 +505,7 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
                         '不新增完成记录，下次到期 ' + nextDue(p, p.due),
                         '跳过本期',
                         async () => {
-                          if (!(await savePlan({ ...p, due: nextDue(p, p.due), snooze: undefined }))) return
+                          if (!(await update((data) => applyPlanSkip(data, p)))) return
                           notify('已跳过本期')
                         },
                       )
@@ -556,50 +554,46 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
   )
 }
 export function PlanLayers({ layer: l }: { layer: Layer }) {
-  const { plans, pop, savePlan, notify } = useApp()
+  const { plans, pop, update, notify, pref } = useApp()
   const p = plans.find((p) => p.id === l.id)
   if (l.page === 'rule') return <Rule plan={p} l={l} />
   if (!p) return <Sheet title="计划">该计划已更新</Sheet>
   if (l.page === 'complete') return <Complete plan={p} />
-  if (l.page === 'snooze')
+  if (l.page === 'snooze') {
+    const options = [['1 小时后', 'hour'], ['明天 09:00', 1], ['一周后 09:00', 7]] as const
+    const now = new Date()
+    const timeZone = pref.timeZone
+    const current = p.snooze && snoozeLabel(p.snooze, timeZone)
+    const saveSnooze = async (snooze?: string) => {
+      const saved = await update((data) => {
+        if (p.done || !data.plans.includes(p)) throw Error('内容已更新')
+        return { ...data, plans: data.plans.map((plan) => plan === p ? { ...p, snooze } : plan) }
+      })
+      if (!saved) return
+      pop()
+      notify(snooze ? '已延后至 ' + snoozeLabel(snooze, timeZone) : '已恢复原定提醒')
+    }
     return (
       <Sheet title="稍后提醒">
         <div className="stack">
           <p className="hint">
-            仅延后本次提醒，到期日不变{p.snooze ? `（当前：${p.snooze}）` : ''}
+            仅延后本次提醒，到期日不变{current ? '（当前：' + current + '）' : ''}
+            {timeZone ? ' · ' + timeZone : ''}
             {!isNative ? ' · 网页演示不发通知' : ''}
           </p>
           <div className="browse-list">
-            {['1 小时后', '明天 09:00', '一周后 09:00'].map((v, i) => (
+            {options.map(([label, delay]) => (
               <Row
-                key={v}
+                key={label}
                 icon={<Clock3 />}
-                onClick={async () => {
-                  const t = new Date(Date.now() + 3600000)
-                  const when = i
-                    ? add(today, i === 1 ? 1 : 7) + ' 09:00'
-                    : [t.getFullYear(), t.getMonth() + 1, t.getDate()]
-                        .map((n) => String(n).padStart(2, '0'))
-                        .join('-') +
-                      ' ' +
-                      t.toTimeString().slice(0, 5)
-                  if (!(await savePlan({ ...p, snooze: when }))) return
-                  pop()
-                  notify('已延后至 ' + when)
-                }}
+                detail={snoozeLabel(snoozeTime(delay, now, timeZone), timeZone)}
+                onClick={() => saveSnooze(snoozeTime(delay, new Date(), timeZone))}
               >
-                {v}
+                {label}
               </Row>
             ))}
             {p.snooze && (
-              <Row
-                icon={<RotateCcw />}
-                onClick={async () => {
-                  if (!(await savePlan({ ...p, snooze: undefined }))) return
-                  pop()
-                  notify('已恢复原定提醒')
-                }}
-              >
+              <Row icon={<RotateCcw />} onClick={() => saveSnooze()}>
                 恢复原定提醒
               </Row>
             )}
@@ -607,5 +601,6 @@ export function PlanLayers({ layer: l }: { layer: Layer }) {
         </div>
       </Sheet>
     )
+  }
   return <PlanDetail p={p} fromList={!!l.origin?.matches('.deadline')} />
 }

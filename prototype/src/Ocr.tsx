@@ -377,6 +377,8 @@ const Ocr = forwardRef<
         }),
   )
   const authedByOcrRef = useRef(false)
+  const journal = useRef(app.journal)
+  journal.current = app.journal
   const inFlightIdsRef = useRef<Set<string>>(new Set())
   const pinchRef = useRef<{ distance: number; startZoom: number } | null>(null)
   const lockedRef = useRef(false)
@@ -487,10 +489,10 @@ const Ocr = forwardRef<
     return () => {
       if (authedByOcrRef.current && !vaultUnlocked) {
         authedByOcrRef.current = false
-        app?.journal?.lock?.()
+        void journal.current.lock()
       }
     }
-  }, [app, vaultUnlocked])
+  }, [vaultUnlocked])
 
   // 监听原生锁定/后台事件，立即销毁内存原图、裁片与草稿
   useEffect(() => {
@@ -805,7 +807,7 @@ const Ocr = forwardRef<
   )
 
   const runScan = async (source: ScanSource) => {
-    if (!isNative || scanning || savingId) return
+    if (!isNative || scanning || savingId || checkingPrivateId || draftActionBusy) return
     lockedRef.current = false
     const versionAtStart = sessionVersionRef.current
     setScanning(source)
@@ -813,6 +815,14 @@ const Ocr = forwardRef<
     setFeedback('')
     setConfirmRescan(null)
     try {
+      // The Android picker rejects open vault sessions. Wait for native
+      // acknowledgement before leaving this page, including after a duplicate check.
+      if (!vaultUnlocked && (authedByOcrRef.current || journal.current.isUnlocked())) {
+        if (!(await journal.current.lock())) throw Error('未能锁定私密区，请重试')
+        if (sessionVersionRef.current !== versionAtStart) return
+        authedByOcrRef.current = false
+        setVerifiedPrivateDup({})
+      }
       const result = await scanPage(source)
       if (sessionVersionRef.current !== versionAtStart) return
       if (!result) {
@@ -820,7 +830,9 @@ const Ocr = forwardRef<
         return
       }
       if (draftPersistedRef.current) {
-        void clearProtectedDraftSafely()
+        const cleared = await clearProtectedDraftSafely()
+        if (sessionVersionRef.current !== versionAtStart) return
+        if (!cleared) throw Error('旧草稿尚未清除，已保留原内容，请重试')
       }
       clearMemorySession()
       applyParsedScanResult(result, { preserveSaved: false, resetOriginal: true })
@@ -838,7 +850,7 @@ const Ocr = forwardRef<
   }
 
   const requestScan = (source: ScanSource) => {
-    if (!isNative || scanning || savingId) return
+    if (!isNative || scanning || savingId || checkingPrivateId || draftActionBusy) return
     if (pendingItems.length > 0) {
       setConfirmRescan(source)
       return
@@ -1334,7 +1346,7 @@ const Ocr = forwardRef<
       setItems(nextItems)
       setActiveId(nextPending?.id ?? '')
       setFeedback(`已保存至${item.visibility === 'private' ? '私密区' : '普通区'}`)
-      void handleFinishCleanupIfNeeded(nextItems)
+      await handleFinishCleanupIfNeeded(nextItems)
     } catch (err) {
       if (sessionVersionRef.current !== versionAtStart) return
       const message =

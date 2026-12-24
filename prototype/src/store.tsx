@@ -1,8 +1,10 @@
 import { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react'
 import { isDetail, canMove, returnFromSheet, bridgesSheets } from './motion'
 import type { Entry, Data, Plan } from './types'
-import { isFutureEntryDate, isUnoccurredText } from './composerLogic'
+import { detachPlanEntry, isFutureEntryDate, isUnoccurredText } from './composerLogic'
 import { destination } from './reminderTargets'
+import { isFactEntry } from './planRules'
+import { factView } from './factView'
 import { today, uid, nextDue, refreshToday, zonedTime } from './model'
 import { useJournal, type loadJournal } from './journal'
 import { isNative, native } from './native'
@@ -52,7 +54,9 @@ export type Layer = {
   draft?: Entry
 }
 export type OpenLayer = (layer: Layer) => void
-export const compare = (a: Entry, b: Entry) => (b.date + b.time).localeCompare(a.date + a.time)
+export const compare = (a: Entry, b: Entry) =>
+  Number(a.date === '待定') - Number(b.date === '待定') ||
+  b.date.localeCompare(a.date) || b.time.localeCompare(a.time)
 export const nice = (date: string) =>
   date.length === 10
     ? date.slice(0, 4) + '年' + +date.slice(5, 7) + '月' + +date.slice(8, 10) + '日'
@@ -63,6 +67,7 @@ export function createEntry(date = today, priv = false, zone?: string): Entry {
   return {
     id: uid(),
     writtenAt: new Date().toISOString(),
+    aiReferenceDate: zonedTime(new Date(), zone).slice(0, 10),
     text: '',
     tags: [],
     object: '',
@@ -78,8 +83,9 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [date, setDate] = useState(today)
   const [, setToday] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
-  const currentLayers = useRef(layers)
-  currentLayers.current = layers
+  const [notification, setNotification] = useState<{ id: string; owner?: string }>()
+  const announced = useRef<typeof notification>(undefined)
+  const editing = layers.some(({ page }) => ['write', 'ocr', 'rule', 'complete'].includes(page))
   const [leaving, setLeaving] = useState<Layer>()
   const [toast, setToast] = useState<{ text: string; entry?: string }>()
 
@@ -165,33 +171,14 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   }, [pref.timeZone])
   useEffect(() => {
     if (!isNative) return
-    async function follow() {
-      const { id } = await native('notificationTarget')
-      if (!id) return
-      const state = journal.get()
-      const target = await destination(state, id)
-      // Never throw away an open editor or a paper awaiting proofreading.
-      if (currentLayers.current.some((layer) => layer.page === 'write' || layer.page === 'ocr')) {
-        notify(target ? '请先完成当前编辑，再查看提醒' : '内容已更新')
-        return
-      }
-      if (state !== journal.get() || !target) {
-        journal.lock()
-        setVault(false)
-        setLeaving(undefined)
-        setTimelineDate('')
-        setLayers([])
-        setTab(id.startsWith('p') ? '提醒' : '时间线')
-        notify('内容已更新')
-        return
-      }
-      journal.lock()
-      setVault(false)
-      setLeaving(undefined)
-      setTab(target.page === 'plan' ? '提醒' : target.page === 'digest' ? '大事记' : '时间线')
-      setLayers([target])
+    // Native delivery is read-once. Hold just the opaque target until the
+    // editor closes, then resolve against the latest version and permissions.
+    const consume = () => {
+      const owner = journal.get().session?.userId
+      void native('notificationTarget').then(({ id }) => {
+        if (id) setNotification({ id, owner })
+      }).catch(() => notify('内容已更新'))
     }
-    const consume = () => void follow().catch(() => notify('内容已更新'))
     consume()
     window.addEventListener('daysji-notification', consume)
     window.addEventListener('daysji-resume', consume)
@@ -200,7 +187,41 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       window.removeEventListener('daysji-resume', consume)
     }
   }, [])
-  const entries = data.entries.filter((e) => !!e.private === vault).sort(compare)
+  const snapshot = journal.get()
+  useEffect(() => {
+    if (!notification) return
+    const { id, owner } = notification
+    const state = snapshot
+    if (owner !== state.session?.userId) {
+      setNotification(undefined)
+      return
+    }
+    if (editing) {
+      if (announced.current !== notification) notify('完成编辑后查看提醒')
+      announced.current = notification
+      return
+    }
+    let cancelled = false
+    void destination(factView(state), id).catch(() => undefined).then((target) => {
+      if (cancelled || state !== journal.get()) return
+      setNotification(undefined)
+      void journal.lock()
+      setVault(false)
+      setLeaving(undefined)
+      setTimelineDate('')
+      if (!target) {
+        setLayers([])
+        setTab(id.startsWith('p') ? '提醒' : '时间线')
+        notify('内容已更新')
+        return
+      }
+      setToast(undefined)
+      setTab(target.page === 'plan' ? '提醒' : target.page === 'digest' ? '大事记' : '时间线')
+      setLayers([target])
+    })
+    return () => { cancelled = true }
+  }, [notification, editing, snapshot])
+  const entries = factView(journal).data.entries.filter((e) => !!e.private === vault).sort(compare)
   const plans = data.plans.filter((p) => !!p.private === vault).sort((a, b) => a.due.localeCompare(b.due))
   const chains = [...data.chains, ...derivedChains(journal, evidence)].filter((c) => !!c.private === vault)
   const save = (entry: Entry, chainId?: string, transfer: 'move' | 'detach' | 'cancel' = 'move') => {
@@ -215,10 +236,13 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       const next = {
         ...entry,
         id: moved ? uid() : entry.id,
+        ...(!old && !entry.writtenAt ? {
+          writtenAt: new Date().toISOString(),
+          aiReferenceDate: zonedTime(new Date(), s.pref.timeZone).slice(0, 10),
+        } : {}),
         source: moved ? undefined : entry.source,
         periods: moved ? undefined : entry.periods,
         pending: isFutureEntryDate(entry.date, today) || isUnoccurredText(entry.text),
-
       }
       const changed: Data = {
         ...d,
@@ -249,18 +273,15 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
                   completed: completed ? [next.id] : [],
                 },
               ]
-            return [
-              {
-                ...p,
-                source: attached ? undefined : p.source,
-                completed: p.completed?.filter((id) => id !== entry.id),
-              },
-            ]
+            return [detachPlanEntry(p, entry.id)]
           }
           if (completed && old && old.date !== next.date && p.mode === '滚动') {
-            if (next.pending || next.date.length !== 10) throw Error('完成记录需要确定的实际日期')
-            const latest = d.entries
-              .filter((e) => p.completed?.includes(e.id))
+            const checked = factView(s).data.entries
+            if (next.pending || next.date.length !== 10 ||
+              (old.text === next.text && checked.find((e) => e.id === old.id)?.factBlocked))
+              throw Error('完成记录需要确定的实际日期')
+            const latest = checked
+              .filter((e) => p.completed?.includes(e.id) && (e.id === next.id || (e.date.length === 10 && isFactEntry(e))))
               .map((e) => (e.id === next.id ? next.date : e.date))
               .sort()
               .at(-1)!

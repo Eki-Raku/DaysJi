@@ -70,6 +70,7 @@ class Entry(Ordinary):
     pending: bool | None = None
     icon: str | None = None
     writtenAt: str | None = None
+    aiReferenceDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     periods: dict[Period, PeriodChoice] | None = None
     ignored: bool | None = None
 
@@ -112,6 +113,7 @@ class Plan(Ordinary):
     n: int | float
     unit: Literal["天", "周", "个月", "年"]
     anchor: str
+    occurrence: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     source: str | None = None
     object: str
     action: str

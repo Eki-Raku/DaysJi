@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Data, Entry } from './types'
-import { fresh, publicRows, recordDeletions, type Session, type Replica } from './replica'
+import { canonical, fresh, publicRows, recordDeletions, type Session, type Replica } from './replica'
 import type { Secret } from './vaultSync'
 import type { ProviderState } from './provider'
 import { seed } from './model'
 import { isNative, native } from './native'
-import { upcoming } from './reminderTargets'
+import { notificationSchedule } from './reminderTargets'
+import { factView } from './factView'
 
 const key = 'daysji:web-v3'
 const prefInit = {
@@ -141,6 +142,17 @@ export function join(a: Journal, b: Journal): Journal {
   }
 }
 
+// Device-local only. The locked journal can warn at logout without retaining
+// the type, count, IDs or content of outstanding changes.
+export function markPendingReview(state: Journal): Journal {
+  if (!state.session) return state
+  const { data, pref } = partition(state, true)
+  const needsReview = !!(state.releaseCopies?.length || state.secret?.conflict ||
+    (state.secret && canonical(state.secret.previous) !== canonical({ data, omitted: pref.omitted })))
+  if (!!state.meta?.needsReview === needsReview) return state
+  return { ...state, meta: { ...(state.meta || fresh()), needsReview: needsReview || undefined } }
+}
+
 export function useJournal(start: Journal, notify: (text: string) => void) {
   const [state, setState] = useState(start)
   const [enabled, setEnabled] = useState(false)
@@ -179,9 +191,9 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
     scheduling.current = scheduling.current.then(async () => {
       if (version !== revision.current && !request) return
       try {
-        const items = await upcoming(partition(current.current, false), new Date())
+        const snapshot = await notificationSchedule(factView(partition(current.current, false)), new Date())
         if (version !== revision.current && !request) return
-        const result = await native('notifications', { request, items })
+        const result = await native('notifications', { request, ...snapshot })
         if (request && !result.enabled) notify('请在系统设置中允许大世记发送通知')
         if (version !== revision.current) return
         setEnabled(result.enabled)
@@ -227,8 +239,8 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
   const dark = state.pref.theme === '系统' ? systemDark : state.pref.theme === '深色'
   useEffect(() => {
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-    if (isNative) void native('theme', { dark }).catch(() => {})
-  }, [dark])
+    if (isNative) void native('theme', { dark, system: state.pref.theme === '系统' }).catch(() => {})
+  }, [dark, state.pref.theme])
 
   const unlock = () =>
     enqueue(async (version) => {
@@ -247,7 +259,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
     epoch.current++
     unlocked.current = false
     show(partition(current.current, false))
-    void native('lock').catch(() => {})
+    return native('lock').then(() => true, () => false)
   }
 
   // A cross-scope import opens a short-lived vault session for this write
@@ -303,6 +315,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
             },
           }
         }
+        if (!switching && (ephemeral || unlocked.current || !isNative)) next = markPendingReview(next)
         if (!switching && next.providers && next.data !== base.data && next.providers === base.providers) {
           const old = new Map(base.data.entries.map((e) => [e.id, e]))
           const visible = new Map(next.data.entries.filter((e) => !e.private).map((e) => [e.id, e]))
@@ -349,7 +362,8 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           void native('lock').catch(() => {})
         }
         show(ephemeral || switching ? ordinary : next)
-        if (next.data !== base.data || next.pref !== base.pref || next.meta?.conflicts !== base.meta?.conflicts)
+        if (next.data !== base.data || next.pref !== base.pref || next.meta?.conflicts !== base.meta?.conflicts ||
+            next.meta?.results !== base.meta?.results || next.providers?.results !== base.providers?.results)
           void schedule()
       } finally {
         if (ephemeral) await native('lock')

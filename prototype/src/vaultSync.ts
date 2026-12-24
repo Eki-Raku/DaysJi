@@ -99,17 +99,17 @@ export function reviewSecret(previous: SealedBook | undefined, local: SealedBook
 
 export function resolveSecret(review: ReturnType<typeof reviewSecret>, decisions: Decisions): SealedBook {
   if (review.reviews.some((item) => !decisions[item.key])) throw Error('请逐项确认不同版本')
-  const both = review.reviews.filter((item) => decisions[item.key] === 'both')
+  const combine = review.reviews.filter((item) => ['both', 'merge'].includes(decisions[item.key]))
   const picked = review.reviews.flatMap((item) => {
     const choice = decisions[item.key]
-    if (choice === 'both') return []
+    if (choice === 'both' || choice === 'merge') return []
     const row = choice === 'remote' ? item.remote : item.local
     return row ? [row] : []
   })
   const rows = mergeImport(
-    both.flatMap((item) => item.local ? [item.local] : []),
-    [...review.rows, ...picked, ...both.flatMap((item) => item.remote ? [item.remote] : [])],
-    both,
+    combine.flatMap((item) => item.local ? [item.local] : []),
+    [...review.rows, ...picked, ...combine.flatMap((item) => item.remote ? [item.remote] : [])],
+    combine,
     decisions,
   )
   return { data: rowsBook(rows), omitted: review.omitted }

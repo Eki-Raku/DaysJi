@@ -7,6 +7,7 @@ import { native } from './native'
 import { request } from './sync'
 import { type Profile, type Digest, fresh } from './replica'
 import { uid } from './model'
+import { suggestionsFor } from './insights'
 import { CheckCircle, Plus, ShieldCheck } from 'lucide-react'
 import './ai-service.css'
 
@@ -422,7 +423,20 @@ function Consent() {
   )
 }
 
-export function Suggestion({ item }: { item: Digest }) {
+export function Suggestion({
+  item,
+  source,
+}: {
+  item: Digest
+  source?: 'personal' | 'account'
+}) {
+  const { journal } = useApp()
+  return suggestionsFor(journal, item.id)
+    .filter((result) => !source || source === result.source)
+    .map((result) => <SuggestionCard key={result.source} {...result} />)
+}
+
+function SuggestionCard({ item, source }: { item: Digest; source: 'personal' | 'account' }) {
   const { update, notify } = useApp()
   const apply = async (ignore: boolean) => {
     if (
@@ -442,27 +456,39 @@ export function Suggestion({ item }: { item: Digest }) {
     )
       notify(ignore ? '已忽略这条建议' : '已采用分类，原文保持不变')
   }
-  if (item.status !== 'ready')
-    return (
-      <p className="hint">
-        {item.status === 'failed' ? '记录已保存，暂时无法整理，可在 AI 服务重试。' : 'AI 整理中…'}
-      </p>
-    )
-  const metaLine = [item.object, item.action, ...(item.tags || [])].filter(Boolean).join(' · ')
+  const label = source === 'personal' ? '自选渠道' : '账号云端整理'
+  const time = item.eventTime
+  const fields: [string, string | undefined][] = [
+    ['人物', item.people?.join('、')],
+    ['地点', item.places?.join('、')],
+    ['物品', item.objects?.join('、')],
+    ['对象', item.object],
+    ['动作', item.action],
+    ['标签', item.tags?.join('、')],
+    ['事件时间', time && (time.date && time.date !== time.text ? time.text + ' · ' + time.date : time.text)],
+  ]
   return (
     <section className="note ai-suggestion">
-      <strong>AI 整理</strong>
-      <p>{item.summary || item.evidence}</p>
-      {metaLine && <small>{metaLine}</small>}
-      <p className="hint">原文依据「{item.evidence}」</p>
-      <div className="ai-suggestion-actions">
-        <button className="link" onClick={() => void apply(true)}>
-          忽略建议
-        </button>
-        <button className="link" onClick={() => void apply(false)}>
-          采用分类
-        </button>
-      </div>
+      <strong>AI 整理 · {label}</strong>
+      {item.status === 'ready' ? (
+        <>
+          <p>{item.summary || item.evidence}</p>
+          {fields.map(([name, value]) => value && <small key={name}>{name} · {value}</small>)}
+          <p className="hint">原文依据「{item.evidence}」</p>
+          <div className="ai-suggestion-actions">
+            <button className="link" onClick={() => void apply(true)}>
+              忽略建议
+            </button>
+            <button className="link" onClick={() => void apply(false)}>
+              采用分类
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="hint">
+          {item.status === 'failed' ? '记录已保存，暂时无法整理，可在 AI 服务重试。' : 'AI 整理中…'}
+        </p>
+      )}
     </section>
   )
 }

@@ -239,6 +239,34 @@ export function mergeInferredFields(params: {
   return { object: nextObject, action: nextAction, tags: nextTags }
 }
 
+// A transfer never rewrites the due date of a retained plan.
+export function detachPlanEntry(plan: Plan, id: string): Plan {
+  return {
+    ...plan,
+    source: plan.source === id ? undefined : plan.source,
+    completed: plan.completed?.filter((item) => item !== id),
+  }
+}
+
+export function transferSummary(plan: Plan, entry: Entry, entries: Entry[], mode: PlanMoveMode) {
+  if (mode === 'cancel') return '取消计划和后续提醒，其他原文保留。'
+  const moving = mode === 'move'
+  const before = computeIntervalSummary(plan, entries)
+  const after = computeIntervalSummary(moving ? plan : detachPlanEntry(plan, entry.id),
+    moving ? [entry] : entries)
+  const date = entry.date
+  const change = plan.completed?.includes(entry.id)
+    ? moving ? date + ' 的完成记录随计划移入，其他历史不随迁。' : '解除 ' + date + ' 的完成关联。'
+    : moving ? '仅这条依据随计划移入。' : '解除原文关联。'
+  const latest = after.latest ? '最近依据 ' + after.latest.date : '不再显示历史依据'
+  const interval = (days: number | null) => days === null ? '暂无' : days + ' 天'
+  const difference = before.days !== after.days
+    ? '，间隔由' + interval(before.days) + '变为' + interval(after.days)
+    : after.days !== null ? '，间隔仍为 ' + interval(after.days) : ''
+  return change + latest + difference + '。' +
+    (plan.done ? '计划仍为已完成。' : '下次到期仍为 ' + plan.due + '。')
+}
+
 export function getEditDatePlanImpacts(params: {
   editing: Entry
   nextDate: string
@@ -251,7 +279,8 @@ export function getEditDatePlanImpacts(params: {
   const cleanDate = nextDate.trim()
   const linked = plans.filter((p) => p.source === editing.id || p.completed?.includes(editing.id))
   const simulatedEntries = entries.map((item) =>
-    item.id === editing.id ? { ...item, date: cleanDate, text: nextText, pending: nextPending } : item,
+    item.id === editing.id ? { ...item, date: cleanDate, text: nextText, pending: nextPending,
+      factBlocked: item.text === nextText && item.factBlocked } : item,
   )
 
   return linked.map((plan) => {
@@ -280,12 +309,12 @@ export function getEditDatePlanImpacts(params: {
         blockedReason = '修改后的日期或正文属于未来/未发生状态，不能作为滚动计划的完成依据。'
       } else {
         const completionDates = simulatedEntries
-          .filter((item) => plan.completed?.includes(item.id) && item.date.length === 10)
+          .filter((item) => plan.completed?.includes(item.id) && item.date.length === 10 && isFactEntry(item))
           .map((item) => item.date)
           .sort()
         const latest = completionDates.at(-1)
         const prevLatest = entries
-          .filter((item) => plan.completed?.includes(item.id) && item.date.length === 10)
+          .filter((item) => plan.completed?.includes(item.id) && item.date.length === 10 && isFactEntry(item))
           .map((item) => item.date)
           .sort()
           .at(-1)

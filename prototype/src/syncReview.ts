@@ -1,3 +1,5 @@
+import { today } from './model.ts'
+import { isFutureEntryDate, isUnoccurredText } from './composerLogic.ts'
 import type { Data, Entry } from './types'
 import { canonical, isReviewCoverRow, keyOf, readReviewCovers, reviewCoverRows, type Row } from './replica'
 
@@ -34,16 +36,35 @@ export function importReview(local: Row[], remote: Row[]): Review[] {
   })
 }
 
-function mergeEntries(remote: Entry, local: Entry): Entry {
+export function mergeEntries(remote: Entry, local: Entry): Entry {
+  const separator = '\n\n'
+  const containsOriginal = (text: string, original: string) =>
+    (separator + text + separator).includes(separator + original + separator)
+  const text = containsOriginal(remote.text, local.text) ? remote.text
+    : containsOriginal(local.text, remote.text) ? local.text
+    : [remote.text, local.text].join(separator)
+  const periods = { ...remote.periods }
+  for (const [period, fields] of Object.entries(local.periods || {}))
+    periods[period] = {
+      ...periods[period], ...fields,
+      selected: fields.selected ?? periods[period]?.selected,
+      title: fields.title?.trim() || periods[period]?.title,
+    }
   return {
     ...remote,
     ...local,
     id: remote.id,
-    source: local.source || remote.source,
-    text: local.text === remote.text ? local.text : [remote.text, local.text].join('\n\n'),
+    title: local.title?.trim() || remote.title,
+    time: local.time || remote.time,
+    object: local.object.trim() || remote.object,
+    action: local.action.trim() || remote.action,
+    icon: local.icon ?? remote.icon,
+    pending: isFutureEntryDate(local.date, today) || isUnoccurredText(text),
+    source: local.source && local.source !== remote.id ? local.source : remote.source,
+    text,
     tags: [...new Set([...remote.tags, ...local.tags])],
     important: remote.important || local.important,
-    periods: { ...remote.periods, ...local.periods },
+    periods,
   }
 }
 
@@ -63,7 +84,11 @@ export function mergeImport(local: Row[], remote: Row[], reviews: Review[], deci
         remapped.set(row.id, crypto.randomUUID())
     }
   }
-  for (const row of local) {
+  // Resolve direct choices before accumulating contributions to the same target.
+  const merging = (row: Row) => decisions[keyOf(row)] === 'merge'
+  const ordered = [...local.filter((row) => !merging(row)), ...local.filter(merging).sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0)]
+  for (const row of ordered) {
     const key = keyOf(row)
     const match = review.get(key)
     const choice = decisions[key]
@@ -81,12 +106,32 @@ export function mergeImport(local: Row[], remote: Row[], reviews: Review[], deci
     if (value.source) value.source = link(value.source)
     if (value.completed) value.completed = [...new Set(value.completed.map(link))]
     if (value.ids) value.ids = [...new Set(value.ids.map(link))]
-    const merged = choice === 'merge' && other?.value && row.kind === 'entry'
-      ? mergeEntries(other.value as Entry, value as Entry)
+    const target = keyOf({ kind: row.kind, id })
+    const current = right.get(target)
+    const merged = choice === 'merge' && current?.value && row.kind === 'entry'
+      ? mergeEntries(current.value as Entry, value as Entry)
       : value
-    right.set(keyOf({ kind: row.kind, id }), { ...row, id, value: merged })
+    right.set(target, { ...row, id, value: merged })
   }
   return [...right.values()]
+}
+
+// Use the same order as the write path, including several near-duplicates
+// merging into a single record. Only the last selection shows the final text.
+export function mergedPreviews(reviews: Review[], choices: Decisions) {
+  const picked = reviews.filter(({ key, local }) => local?.kind === 'entry' &&
+    (choices[key] === 'merge' || choices[key] === 'local'))
+  const last = new Map<string, string>()
+  for (const { key, remote } of picked)
+    if (choices[key] === 'merge' && remote) last.set(remote.id, key)
+  const previews = new Map<string, string>()
+  if (!last.size) return previews
+  const rows = mergeImport(picked.map((r) => r.local!), picked.flatMap((r) => r.remote ? [r.remote] : []), picked, choices)
+  for (const row of rows) {
+    const key = last.get(row.id)
+    if (key && row.value) previews.set(key, (row.value as Entry).text)
+  }
+  return previews
 }
 
 export function bookRows(data: Data): Row[] {

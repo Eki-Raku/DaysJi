@@ -1,17 +1,18 @@
-import { add, diff, nextDue } from './model.ts'
+import { add, diff, nextDue, planOccurrence, zonedTime } from './model.ts'
 import type { Data, Entry, Plan, Unit } from './types'
 
 export type RescheduleScope = 'current' | 'rule'
 
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const negativeOutcome =
-  /(?:没(?:有|能|法)?|尚?未(?:能)?)(?:换|修|完成|做|办|签|还|上油|保养|弄完|搞定|去看|看房|入住|装|搬|交付|成功)|尚未|还没|取消(?:了|计划|提醒|换芯|保养|维修|预约|签约|看房|搬家|安装)|失败|延期|推迟|告吹|不成功/
+  /(?:没(?:有|能|法)?|尚?未(?:能)?|无法|不能|不会|不想|不再)(?:(?:如期|按时|及时|顺利|按原计划)\s*)?(?:(?:给|帮|替|为|把)[^，。；]{0,16})?(?:换|更换|修|完成|进行|做|办|签|还|上油|保养|弄完|搞定|去看|看房|入住|装|搬|交付|成功)|尚未|还没|取消(?:了|计划|提醒|换芯|保养|维修|预约|签约|看房|搬家|安装)|(?:换芯|签约|搬家|安装)(?:已|被)?取消|失败|延期|推迟|告吹|泡汤|爽约|落空|未果|不成功|没(?:成|办成|谈成)\s*了?$/
 const intention =
-  /打算|拟于|可能|或许|也许|(?:准备|计划|需要|想要?|该|待|决定)(?:着|要|去|下|换|修|做|办|签|买|搬|装|还|保养)|(?:预约|提醒)(?:了)?.{0,12}(?:换芯|换滤芯|修漏水|签约|搬家|安装)/
+  /打算|拟于|计划[于在]|试图|可能|或许|也许|(?:准备|预备|计划|需要|想要?|该|等待|待|决定)(?:着|要|去|下|换|更换|修|做|办|签|买|搬|装|还|保养)|(?:预约|提醒)(?:了)?.{0,12}(?:换芯|换滤芯|修漏水|签约|搬家|安装)/
 const futureAction =
   /(?:明天|后天|下周|下个?月|明年|改天|以后|下次|过\s*[\d一二两三四五六七八九十]+\s*(?:天|周|月|年)|[\d一二两三四五六七八九十]+\s*(?:天|周|个?月|年)后).*?(?:换|修|做|办|签|买|还|搬|装|保养|弄)/
-const failedFollowup = /^(?:但(?:是)?|结果|后来|最后|仍然|还是|却|可惜|尝试后)*(?:没(?:有|能)?(?:成功|换成|修好|装好|完成)|未成功|失败了?|告吹了?)/
+const failedFollowup = /^(?:结果|后来|最后|仍然|还是|可惜|尝试后)*(?:(?:没(?:有|能)?|未(?:能)?|无法)(?:(?:如期|按时|及时|顺利)\s*)?(?:成功|换成|修好|装好|完成|进行)|失败|告吹|泡汤|(?:被|已|已经)?(?:取消|延期|推迟|延后)(?:了)?(?:到.*|至.*|[啊呀呢吧])?$)/
 const deferredFollowup = /^(?:先(?:放着|等等|搁着|记一下)|(?:下次|改天|以后)再|记一下|待定|待确认|到时再说)/
+const clauseBoundary = /[，,]+|(?<!不)但是?|不过(?!是|去|来)|而是|然后|(?<=[了成好完])(?:却|随后|后来)|并且|(?:并|再|又|还)(?=给|帮|替|为)/
 const actions: [string, RegExp][] = [
   ['换芯', /(?:更换|换)(?:好|完|下|上|了|过|又|新|一次|一[个只套支枚]|净水器|的|\s)*(?:滤[芯心]|芯)|滤[芯心](?:已经|已)?(?:更换|换)(?:好了|好|过|完了|了)/],
   ['安装', /(?:安装|装)(?:好|完|上|了)*(?:厨房)?净水器|安装(?:好了|好|完了|完|了)|装好了/],
@@ -26,19 +27,23 @@ const actions: [string, RegExp][] = [
 ]
 
 export function factClauses(text: string): string[] {
-  const parts = text
-    .split(/[，。！？；,.!?;\n]+|(?:并|然后|再|又|还)(?=给|帮|替|为)/)
-    .map((part) => part.trim())
-    .filter(Boolean)
   const facts: string[] = []
-  for (const part of parts) {
-    if (failedFollowup.test(part)) facts.pop()
-    else if (
-      !negativeOutcome.test(part) &&
-      !intention.test(part) &&
-      !futureAction.test(part) &&
-      !deferredFollowup.test(part)
-    ) facts.push(part)
+  for (const sentence of text.split(/[。！？；.!?;\n]+/)) {
+    let precedingFact = ''
+    for (const raw of sentence.split(clauseBoundary)) {
+      const part = raw.trim()
+      if (!part) continue
+      const failed = failedFollowup.test(part)
+      if (precedingFact && failed) {
+        const failedActions = mentionedActions(part)
+        const precedingActions = mentionedActions(precedingFact)
+        if (!failedActions.length || !precedingActions.length ||
+          failedActions.some((action) => precedingActions.includes(action))) facts.pop()
+      }
+      precedingFact = !failed && !negativeOutcome.test(part) &&
+        !intention.test(part) && !futureAction.test(part) && !deferredFollowup.test(part) ? part : ''
+      if (precedingFact) facts.push(precedingFact)
+    }
   }
   return facts
 }
@@ -85,8 +90,9 @@ export function isGeneratedCompletion(entry: Pick<Entry, 'text'> & Partial<Pick<
   return !!entry.tags?.includes('完成') && /^完成了「[^」]+」。$/.test(entry.text)
 }
 
-export function isFactEntry(entry: Pick<Entry, 'text' | 'pending'> & Partial<Pick<Entry, 'tags'>>): boolean {
-  return !entry.pending && (!entry.text.trim() || isGeneratedCompletion(entry) || factClauses(entry.text).length > 0)
+export function isFactEntry(entry: Pick<Entry, 'text' | 'pending' | 'factBlocked'> & Partial<Pick<Entry, 'tags'>>): boolean {
+  return !entry.pending && !entry.factBlocked &&
+    (!entry.text.trim() || isGeneratedCompletion(entry) || factClauses(entry.text).length > 0)
 }
 
 function matchesPlanActivity(plan: Plan, entry: Entry): boolean {
@@ -284,29 +290,40 @@ export function buildCompletionEntry(plan: Plan, actualDate: string, id: string)
   }
 }
 
+function advancePlan(plan: Plan, actualDate: string): Plan {
+  return { ...plan, due: nextDue(plan, actualDate), occurrence: undefined, snooze: undefined }
+}
+
+export function applyPlanSkip(data: Data, plan: Plan): Data {
+  if (plan.mode !== '固定' || plan.done || !data.plans.includes(plan)) throw Error('内容已更新')
+  const next = advancePlan(plan, plan.due)
+  return { ...data, plans: data.plans.map((item) => (item === plan ? next : item)) }
+}
+
 export function applyPlanCompletion(
   data: Data,
   plan: Plan,
   actualDate: string,
   recordId: string,
   newId: string,
+  entryView: Entry[] = data.entries,
 ) {
   if (plan.done || !data.plans.includes(plan) || !isIsoDay(actualDate) || (!recordId && !newId)) {
     throw Error('内容已更新')
   }
-  if (isBeforeLatestCompletion(plan, data.entries, actualDate)) {
+  if (isBeforeLatestCompletion(plan, entryView, actualDate)) {
     throw Error('完成日早于上一次完成，请补记为历史记录')
   }
-  const existing = data.entries.find((entry) => entry.id === (recordId || newId))
-  if ((recordId || existing) && (!existing || !isCompletionCandidate(plan, existing, actualDate))) {
+  const id = recordId || newId
+  const existing = data.entries.find((entry) => entry.id === id)
+  const candidate = entryView.find((entry) => entry.id === id)
+  if ((recordId || existing) && (!existing || !candidate || !isCompletionCandidate(plan, candidate, actualDate))) {
     throw Error('内容已更新')
   }
   const entry = existing || buildCompletionEntry(plan, actualDate, newId)
   const next = {
-    ...plan,
-    due: nextDue(plan, actualDate),
+    ...advancePlan(plan, actualDate),
     done: plan.mode === '一次',
-    snooze: undefined,
     completed: [...(plan.completed || []), entry.id],
   }
   return {
@@ -395,6 +412,7 @@ export function buildSavedPlan(input: {
   const keepFixedRule =
     !!input.existing && input.scope === 'current' && input.existing.mode === '固定' && input.mode === '固定'
   const recur = input.mode !== '一次'
+  const occurrence = keepFixedRule ? planOccurrence(input.existing!) : undefined
 
   return {
     ...input.existing,
@@ -407,6 +425,7 @@ export function buildSavedPlan(input: {
     unit: keepFixedRule ? input.existing!.unit : input.unit,
     anchor: keepFixedRule ? input.existing!.anchor : recur ? input.anchor : input.due,
     due: input.due,
+    occurrence: occurrence === input.due ? undefined : occurrence,
     advance: input.advance,
     clock: input.clock,
     source: input.existing?.source || input.source,
@@ -421,13 +440,15 @@ export function previewNextDue(plan: Plan): string {
   return nextDue(plan, plan.due)
 }
 
-export function isReminderPast(due: string, advance: number, clock: string, now: Date = new Date()): boolean {
-  if (!isIsoDay(due) || !Number.isInteger(advance) || advance < 0 || advance > 365 || !isValidClock(clock)) {
-    return false
-  }
-  const day = add(due, -advance)
-  const local = new Date(`${day}T${clock}:00`)
-  return Number.isFinite(local.getTime()) && local.getTime() < now.getTime()
+export function snoozeTime(delay: 'hour' | 1 | 7, now: Date, timeZone?: string): string {
+  if (delay === 'hour') return new Date(now.getTime() + 3_600_000).toISOString()
+  return add(zonedTime(now, timeZone).slice(0, 10), delay) + ' 09:00'
+}
+
+export function snoozeLabel(value: string, timeZone?: string): string {
+  return value.endsWith('Z') && Number.isFinite(Date.parse(value))
+    ? zonedTime(new Date(value), timeZone).replace('T', ' ')
+    : value
 }
 
 export function getTodaySections(input: { date: string; today: string; entries: Entry[]; plans: Plan[] }) {

@@ -5,20 +5,15 @@ import { native, isNative } from './native'
 import { prompt, suggestion } from './provider'
 
 export function useNetwork(journal: ReturnType<typeof useJournal>) {
-  const busy = useRef(false)
+  const active = useRef<Promise<boolean> | undefined>(undefined)
   const again = useRef(false)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
   const [rev, setRev] = useState(0)
-  const sync = async () => {
+  const performSync = async () => {
     const before = journal.get()
-    if (!before.session) return
-    if (busy.current) {
-      again.current = true
-      return
-    }
-    busy.current = true
+    if (!before.session) return false
     setRunning(true)
     setProgress('')
     const valid = () => before === journal.get()
@@ -27,15 +22,20 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
       })
       if (valid()) {
-        const saved = await journal.change((s) => (s === before ? updated : s))
-        if (saved) setError('')
+        let applied = false
+        const saved = await journal.change((s) => {
+          if (s !== before) return s
+          applied = true
+          return updated
+        })
+        if (saved && applied) setError('')
+        return saved && applied
       }
     } catch (err) {
       if (valid() && err instanceof Error && err.message === '登录已失效，请重新登录') {
         if (await journal.change((s) => (s.session === before.session ? signOut(s) : s))) journal.lock()
       } else if (valid()) setError(err instanceof Error ? err.message : '同步失败，请重试')
     } finally {
-      busy.current = false
       setRunning(false)
       setProgress('')
       if (again.current) {
@@ -43,6 +43,15 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         setRev((n) => n + 1)
       }
     }
+    return false
+  }
+  const sync = () => {
+    if (active.current) {
+      again.current = true
+      return active.current
+    }
+    active.current = performSync().finally(() => { active.current = undefined })
+    return active.current
   }
   useEffect(() => {
     setError('')

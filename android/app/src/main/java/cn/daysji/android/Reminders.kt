@@ -17,6 +17,15 @@ import java.util.concurrent.Executors
 internal class Reminders(private val context: Context) {
     data class Item(val id: String, val at: Long)
 
+    data class Queue(val items: List<Item>, val waiting: List<Item>) {
+        fun refill(now: Long): Queue {
+            val active = items.filter { it.at > now }
+            val standby = waiting.filter { it.at > now }
+            val slots = LIMIT - active.size
+            return Queue(active + standby.take(slots), standby.drop(slots))
+        }
+    }
+
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val preferences = context.getSharedPreferences("reminders", Context.MODE_PRIVATE)
@@ -33,10 +42,11 @@ internal class Reminders(private val context: Context) {
                 it.importance != NotificationManager.IMPORTANCE_NONE
             } == true
 
-    fun replace(items: List<Item>) {
-        remember(items)
-        schedule(items)
-        val times = items.associate { it.id to it.at }
+    fun replace(items: List<Item>, waiting: List<Item> = emptyList()) {
+        val queue = Queue(items, waiting).refill(System.currentTimeMillis())
+        remember(queue)
+        schedule(queue.items)
+        val times = queue.items.associate { it.id to it.at }
         notifications.activeNotifications.forEach { active ->
             val tag = active.tag
             if (active.id == NOTIFICATION_ID && (tag == null || times[tag] != active.notification.`when`)) {
@@ -47,7 +57,7 @@ internal class Reminders(private val context: Context) {
 
     fun restore() {
         notifications.cancel(NOTIFICATION_ID)
-        schedule(read())
+        refill(read(), System.currentTimeMillis())
     }
 
     fun target(intent: Intent): String? {
@@ -58,17 +68,22 @@ internal class Reminders(private val context: Context) {
     }
 
     fun deliver() {
-        val items = read()
+        val queue = read()
         val now = System.currentTimeMillis()
-        val (due, remaining) = items.partition { it.at <= now }
+        val due = queue.items.filter { it.at <= now }
         if (due.isNotEmpty()) {
             channel()
             if (enabled()) {
                 due.forEach(::post)
             }
-            remember(remaining)
         }
-        schedule(remaining)
+        refill(queue, now)
+    }
+
+    private fun refill(queue: Queue, now: Long) {
+        val next = queue.refill(now)
+        if (next != queue) remember(next)
+        schedule(next.items)
     }
 
     private fun post(item: Item) {
@@ -114,17 +129,24 @@ internal class Reminders(private val context: Context) {
         }
     }
 
-    private fun remember(items: List<Item>) {
-        val encoded = JSONArray(items.map { JSONObject().put("id", it.id).put("at", it.at) })
-        check(preferences.edit().putString(SCHEDULE, encoded.toString()).remove("times").commit())
+    private fun remember(queue: Queue) {
+        fun encode(items: List<Item>) =
+            JSONArray(items.map { JSONObject().put("id", it.id).put("at", it.at) }).toString()
+        check(preferences.edit()
+            .putString(SCHEDULE, encode(queue.items))
+            .putString(WAITING, encode(queue.waiting))
+            .remove("times").commit())
     }
 
-    private fun read(): List<Item> {
-        val encoded = JSONArray(preferences.getString(SCHEDULE, "[]"))
-        return List(encoded.length()) { index ->
-            val item = encoded.getJSONObject(index)
-            Item(item.getString("id"), item.getLong("at"))
+    private fun read(): Queue {
+        fun decode(key: String): List<Item> {
+            val encoded = JSONArray(preferences.getString(key, "[]"))
+            return List(encoded.length()) { index ->
+                val item = encoded.getJSONObject(index)
+                Item(item.getString("id"), item.getLong("at"))
+            }
         }
+        return Queue(decode(SCHEDULE), decode(WAITING))
     }
 
     companion object {
@@ -136,6 +158,8 @@ internal class Reminders(private val context: Context) {
         private const val CHANNEL = "reminders"
         private const val NOTIFICATION_ID = 1
         private const val SCHEDULE = "items"
+        private const val WAITING = "waiting"
+        private const val LIMIT = 48
     }
 }
 

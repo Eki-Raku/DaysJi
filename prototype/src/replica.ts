@@ -20,6 +20,10 @@ export type Digest = {
   summary?: string
   state?: 'fact' | 'pending' | 'negative'
   evidence?: string
+  people?: string[]
+  places?: string[]
+  objects?: string[]
+  eventTime?: { text: string; date?: string }
 }
 export type Flags = {
   due: boolean
@@ -51,6 +55,7 @@ export type Replica = {
   modified?: number
   synced?: number
   dirty?: boolean
+  needsReview?: boolean
   cloud?: boolean
   optOut?: boolean
   results?: Digest[]
@@ -130,7 +135,7 @@ export function publicRows(data: Data, p: Flags): Row[] {
   })
   const visible = (id: string) => ids.has(id)
   return [
-    ...ordinary.map(({ draftRemind, draftChain, ...e }) =>
+    ...ordinary.map(({ draftRemind, draftChain, factBlocked, ...e }) =>
       row('entry', e.id, { ...e, source: e.source && visible(e.source) ? e.source : undefined }),
     ),
     ...data.plans
@@ -297,6 +302,30 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
     const opId = await fingerprint([scope, key, base, hash])
     changes.push({ opId, kind: row.kind, id: row.id, base, deleted: !here, value })
     if (here) merged.push(here)
+  }
+  // A fixed period can advance both copies to the same plan value while its
+  // deterministic completion record disagrees on the actual date.
+  const conflictingKeys = new Set(conflicts.map(keyOf))
+  for (const there of incoming.values()) {
+    if (there.kind !== 'plan' || there.deleted || !there.value) continue
+    const key = keyOf(there)
+    if (conflictingKeys.has(key)) continue
+    const here = own.get(key)
+    const plan = here?.value as Plan | undefined
+    const remotePlan = there.value as Plan
+    const id = plan?.completed?.at(-1)
+    if (plan?.mode !== '固定' || !id || id !== remotePlan.completed?.at(-1)) continue
+    const entryKey = 'entry/' + id
+    if (!conflictingKeys.has(entryKey) || canonical(plan) !== canonical(remotePlan)) continue
+    const previous = meta.versions[key]
+    if (previous?.completed?.includes(id) && meta.versions[entryKey]) continue
+    const localEntry = own.get(entryKey)?.value as Entry | undefined
+    const remoteEntry = incoming.get(entryKey)?.value as Entry | undefined
+    if (!localEntry || !remoteEntry || localEntry.date === remoteEntry.date) continue
+    conflicts.push(there)
+    // Keep the acknowledged period baseline until both conflict rows are settled.
+    if (previous) next[key] = previous
+    else delete next[key]
   }
   return { changes, merged, meta: { ...meta, versions: next, removed, conflicts, deletions, legacyMissing } }
 }

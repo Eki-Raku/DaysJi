@@ -8,6 +8,7 @@ import UserNotifications
 final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        Reminders.registerBackgroundRefresh()
         return true
     }
 
@@ -20,7 +21,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
+        willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        Task { _ = try? await Reminders.shared.refill() }
+        return [.banner, .sound]
+    }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse) async {
@@ -43,7 +47,10 @@ final class BookScene: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) { book?.pauseVoice() }
     func sceneDidEnterBackground(_ scene: UIScene) { book?.suspend() }
-    func sceneDidBecomeActive(_ scene: UIScene) { book?.resume() }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        book?.resume()
+        Task { _ = try? await Reminders.shared.refill() }
+    }
     func sceneDidDisconnect(_ scene: UIScene) { book?.cancelVoice() }
 }
 
@@ -102,7 +109,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     fileprivate var browser: WKWebView!
     private let veil = UIView()
     private let store = LocalStore()
-    private let reminders = Reminders()
+    private let reminders = Reminders.shared
     private let googleAuth = GoogleAuth()
     private lazy var voice = Voice(canRecord: { [weak self] in
         guard let self else { return false }
@@ -143,7 +150,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         veil.frame = view.bounds
         veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(veil)
-        applyTheme(systemDark)
+        applyTheme(UserDefaults.standard.object(forKey: "fixedDark") as? Bool ?? systemDark)
         NotificationCenter.default.addObserver(self, selector: #selector(notifyTarget),
                                                name: NotificationTarget.changed, object: nil)
 
@@ -430,6 +437,11 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 reply(id)
             case "theme":
                 guard let dark = args["dark"] as? Bool else { throw DeviceError.invalid }
+                if args["system"] as? Bool == false {
+                    UserDefaults.standard.set(dark, forKey: "fixedDark")
+                } else {
+                    UserDefaults.standard.removeObject(forKey: "fixedDark")
+                }
                 applyTheme(dark)
                 reply(id)
             case "appearance":
@@ -455,7 +467,9 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 else { throw DeviceError.invalid }
                 let buffer = try JSONSerialization.data(withJSONObject: items)
                 let notifications = try JSONDecoder().decode([Reminder].self, from: buffer)
-                let enabled = try await reminders.replace(notifications, request: request)
+                guard let rows = (args["waiting"] ?? []) as? [[String: Any]] else { throw DeviceError.invalid }
+                let waiting = try JSONDecoder().decode([Reminder].self, from: JSONSerialization.data(withJSONObject: rows))
+                let enabled = try await reminders.replace(notifications, waiting: waiting, request: request)
                 reply(id, value: ["enabled": enabled])
             case "notificationTarget":
                 reply(id, value: ["id": NotificationTarget.take() as Any? ?? NSNull()])

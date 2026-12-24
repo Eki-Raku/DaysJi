@@ -7,7 +7,7 @@ const hooks = registerHooks({
     return next(/^\.\/(?:reviewRules|offlineRules|planRules|replica|model)$/.test(name) ? name + '.ts' : name, context)
   },
 })
-const { destination, review, upcoming } = await import('../src/reminderTargets.ts')
+const { destination, notificationSchedule, review, upcoming } = await import('../src/reminderTargets.ts')
 hooks.deregister()
 
 const empty = { entries: [], plans: [], chains: [] }
@@ -85,4 +85,34 @@ test('回顾同日替换、原文编辑、期间手动标题或来路版本变�
   assert.deepEqual(await upcoming(excluded, start), [])
   assert.equal(await destination(excluded, item.id), undefined)
   assert.equal(await destination(before, 'r20260230' + 'a'.repeat(64)), undefined)
+})
+
+test('第 49 条待办进入持久候补，回顾即使更早也排在待办之后', async () => {
+  const plans = Array.from({ length: 49 }, (_, i) => ({
+    id: `plan-${i}`, title: '更换滤芯',
+    due: new Date(Date.UTC(2026, 3, i + 2)).toISOString().slice(0, 10),
+  }))
+  const state = {
+    data: { ...empty, plans: plans.toReversed(), entries: [entry('memory', '2025-04-01')] },
+    pref: { ...pref, due: true, memory: true },
+    session: { userId: 'owner', deviceId: 'phone' },
+  }
+  const { items, waiting } = await notificationSchedule(state, now)
+  assert.equal(items.length, 48)
+  assert.equal(waiting.length, 2)
+  assert.ok(items.every(({ id }, index) => id.startsWith('p') && (!index || items[index - 1].at < items[index].at)))
+  assert.ok(waiting[1].at < items[0].at)
+  assert.deepEqual(await destination(state, waiting[0].id), { page: 'plan', id: plans.at(-1).id })
+  assert.deepEqual(await destination(state, waiting[1].id), { page: 'notifications', date: '2026-04-01' })
+  assert.ok([...items, ...waiting].every((item) => Object.keys(item).join() === 'id,at'))
+
+  const revoked = {
+    ...state, data: { ...state.data, plans: [...plans.slice(0, -1), { ...plans.at(-1), private: true }] },
+  }
+  assert.deepEqual((await notificationSchedule(revoked, now)).waiting, [waiting[1]])
+  assert.equal(await destination(revoked, waiting[0].id), undefined)
+  for (const changed of [
+    { ...state, pref: { ...state.pref, deviceIds: ['other'] } },
+    { ...state, pref: { ...state.pref, due: false, memory: false } },
+  ]) assert.deepEqual(await notificationSchedule(changed, now), { items: [], waiting: [] })
 })

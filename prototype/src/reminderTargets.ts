@@ -1,4 +1,4 @@
-import { candidates, planReminderEligible, planTime, reviewEntries, reviewSelection, reviewTime } from './offlineRules'
+import { candidateSchedule, planReminderEligible, planTime, reviewEntries, reviewSelection, reviewTime } from './offlineRules'
 import { isIsoDay } from './planRules'
 import { fingerprint } from './replica'
 import type { Journal } from './journal'
@@ -67,23 +67,27 @@ async function reviewIdentifier(s: Journal, day: string, at: number, selection: 
 const ordinaryEntries = (s: Journal) =>
   new Map(s.data.entries.filter((entry) => !entry.private).map((entry) => [entry.id, entry]))
 
-export async function upcoming(s: Journal, now: Date) {
-  if (!receiver(s)) return []
+export async function notificationSchedule(s: Journal, now: Date) {
+  if (!receiver(s)) return { items: [], waiting: [] }
   const plans = eligiblePlans(s)
   const byRoute = new Map(plans.map((p) => ['plan/' + p.id, p]))
   const entries = ordinaryEntries(s)
-  const items = candidates({ ...s.data, plans }, s.pref, now)
-  const forReview = items.some(({ route }) => route.startsWith('review/'))
+  const { items, waiting } = candidateSchedule({ ...s.data, plans }, s.pref, now)
+  const forReview = [...items, ...waiting].some(({ route }) => route.startsWith('review/'))
     ? reviewEntries(s.data.entries, s.pref, now)
     : []
-  return Promise.all(
-    items.map(async ({ route, at }) => {
-      const plan = byRoute.get(route)
-      if (plan) return { id: await planIdentifier(s, plan, at, entries), at }
-      const day = route.slice('review/'.length)
-      return { id: await reviewIdentifier(s, day, at, reviewSelection(forReview, s.pref, day)), at }
-    }),
-  )
+  const opaque = async ({ route, at }: { route: string; at: number }) => {
+    const plan = byRoute.get(route)
+    if (plan) return { id: await planIdentifier(s, plan, at, entries), at }
+    const day = route.slice('review/'.length)
+    return { id: await reviewIdentifier(s, day, at, reviewSelection(forReview, s.pref, day)), at }
+  }
+  const [selected, standby] = await Promise.all([Promise.all(items.map(opaque)), Promise.all(waiting.map(opaque))])
+  return { items: selected, waiting: standby }
+}
+
+export async function upcoming(s: Journal, now: Date) {
+  return (await notificationSchedule(s, now)).items
 }
 export function review(s: Journal, date: string) {
   const { periods, memories } = reviewSelection(s.data.entries, s.pref, date)

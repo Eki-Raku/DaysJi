@@ -12,7 +12,8 @@ HTML = Path(__file__).resolve().parents[1] / "dist" / "大世记.html"
 ACTIVE = "[data-layer=active]"
 HOST = """ordinary => {
   window.DaysJi = {postMessage(raw) {
-    const {id, op} = JSON.parse(raw)
+    const {id, op, args} = JSON.parse(raw)
+    if (op === "notifications") window.latestSchedule = args
     if (op === window.failNext) {
       window.failNext = null
       queueMicrotask(() => window.daysjiReply({id,ok:false,error:"模拟设备操作失败"}))
@@ -27,13 +28,13 @@ HOST = """ordinary => {
 }"""
 
 
-def open_app(browser, entries, width, height, providers=None):
+def open_app(browser, entries, width, height, providers=None, *, plans=None):
     pg = browser.new_page(
         viewport={"width": width, "height": height}, locale="zh-CN",
         is_mobile=True, has_touch=True, timezone_id="Asia/Shanghai",
     )
     pg.set_default_timeout(8000)
-    journal = {"data": {"entries": entries, "chains": [], "plans": []}, "pref": {"theme": "系统"}, "drafts": []}
+    journal = {"data": {"entries": entries, "chains": [], "plans": plans or []}, "pref": {"theme": "系统"}, "drafts": []}
     if providers:
         journal["providers"] = providers
     pg.add_init_script(f"({HOST})({json.dumps(json.dumps(journal))})")

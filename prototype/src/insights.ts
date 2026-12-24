@@ -1,19 +1,39 @@
+import { isFactEntry } from './planRules.ts'
 import type { Chain, Data, Entry } from './types'
 import type { Digest } from './replica'
 import type { Journal } from './journal'
+
+function backedBy(item: Digest, entry: Entry) {
+  const evidence = item.evidence
+  return (
+    item.status === 'ready' && !!evidence?.trim() && !evidence.includes('█') && entry.text.includes(evidence) &&
+    [
+      item.summary, item.object, item.action, item.eventTime?.text,
+      ...(item.tags || []), ...(item.people || []), ...(item.places || []), ...(item.objects || []),
+    ].every((word) => !word || evidence.includes(word))
+  )
+}
+
+export function suggestionsFor(s: Journal, id: string) {
+  const entry = s.data.entries.find((e) => e.id === id && !e.private && !e.ignored)
+  if (!entry) return []
+  return ([
+    ['account', s.meta?.results],
+    ['personal', s.providers?.results],
+  ] as const).flatMap(([source, items]) => {
+    const item = items?.find((result) => result.id === id)
+    return item && (item.status !== 'ready' || backedBy(item, entry)) ? [{ source, item }] : []
+  })
+}
 
 export function evidenceFor(s: Journal) {
   const results = new Map<string, Digest>()
   const entries = new Map(s.data.entries.filter((e) => !e.private && !e.ignored).map((e) => [e.id, e]))
   for (const item of [...(s.meta?.results || []), ...(s.providers?.results || [])]) {
     const source = entries.get(item.id)
-    if (!source || item.status !== 'ready' || !item.evidence || !source.text.includes(item.evidence)) continue
-    if (
-      [item.summary, item.object, item.action, ...(item.tags || [])].some(
-        (word) => word && !item.evidence!.includes(word),
-      )
-    )
-      continue
+    if (!source || !backedBy(item, source)) continue
+    const previous = results.get(item.id)?.state
+    if (previous === 'negative' || (previous === 'pending' && item.state !== 'negative')) continue
     results.set(item.id, item)
   }
   return results
@@ -25,8 +45,8 @@ export function derivedChains(s: Journal, evidence = evidenceFor(s)): Chain[] {
   const grouped = new Map<string, Entry[]>()
   for (const e of s.data.entries) {
     const info = evidence.get(e.id)
-    if (!info?.object || info.state !== 'fact' || e.hidden || e.pending || e.date.length !== 10) continue
-    const key = e.object.trim() || info.object
+    if (!info || info.state !== 'fact' || e.hidden || !isFactEntry(e) || e.date.length !== 10) continue
+    const key = e.object.trim() || info.object || info.objects?.[0] || info.people?.[0] || ''
     if (key.length < 2 || key.length > 80 || !info.evidence!.includes(key)) continue
     const items = grouped.get(key) || []
     items.push(e)

@@ -23,7 +23,7 @@ type Calls = {
   lock: [undefined, null]
   unlock: [undefined, { vault: string | null }]
   scan: [{ source: 'camera' | 'photos' }, Photo | null]
-  notifications: [{ request: boolean; items: { id: string; at: number }[] }, { enabled: boolean }]
+  notifications: [{ request: boolean; items: { id: string; at: number }[]; waiting?: { id: string; at: number }[] }, { enabled: boolean }]
   inference: [
     { base: string; key: string; model?: string; text?: string; photo?: import('./photoAi').PhotoRequest },
     { models?: string[]; output?: string },
@@ -32,7 +32,7 @@ type Calls = {
   appearance: [undefined, { dark: boolean }]
   notificationTarget: [undefined, { id: string | null }]
   scanImage: [{ image: string }, Photo]
-  theme: [{ dark: boolean }, null]
+  theme: [{ dark: boolean; system: boolean }, null]
 }
 
 type Response = { id: string; ok: boolean; value: unknown; error?: string }

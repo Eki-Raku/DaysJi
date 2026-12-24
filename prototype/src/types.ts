@@ -3,6 +3,9 @@ export type Entry = {
   draftRemind?: boolean
   draftChain?: string
   writtenAt?: string
+  aiReferenceDate?: string
+  /** Non-enumerable eligibility flag on read-only views. Never synchronized. */
+  readonly factBlocked?: boolean
   periods?: Record<string, { selected?: boolean; title?: string }>
   ignored?: boolean
   id: string
@@ -37,6 +40,7 @@ export type Plan = {
   n: number
   unit: Unit
   anchor: string
+  occurrence?: string
   source?: string
   object: string
   action: string

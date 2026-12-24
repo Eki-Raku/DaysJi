@@ -291,11 +291,11 @@ def run(browser, client, store, width, login):
             click("预览要同步的私密资料")
         else:
             pw.fill("wrong")
-            click("解密并预览资料")
+            click("授权并预览资料")
             pg.get_by_text("恢复码不匹配", exact=False).wait_for()
             assert "私密测试" not in store.get("vault", "")
             pw.fill(recovery[0])
-            click("解密并预览资料")
+            click("授权并预览资料")
         click("确认所选资料并同步")
         pg.get_by_text("私密资料已加密同步", exact=True).wait_for()
         pg.wait_for_timeout(420)

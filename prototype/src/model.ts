@@ -54,19 +54,24 @@ function monthIndex(date: string): number {
   return value.getUTCFullYear() * 12 + value.getUTCMonth()
 }
 
+export function planOccurrence(plan: Plan): string {
+  return plan.mode === '固定' ? plan.occurrence ?? plan.due : plan.due
+}
+
 export function nextDue(plan: Plan, actual: string): string {
   const { mode, due, anchor, n, unit } = plan
   if (mode === '一次' || !Number.isInteger(n) || n <= 0) return due
   if (mode === '滚动') return add(actual, n, unit)
 
+  const occurrence = planOccurrence(plan)
   const calendarMonth = unit === '个月' || unit === '年'
-  const distance = calendarMonth ? monthIndex(due) - monthIndex(anchor) : diff(due, anchor)
+  const distance = calendarMonth ? monthIndex(occurrence) - monthIndex(anchor) : diff(occurrence, anchor)
   const interval = n * (unit === '年' ? 12 : unit === '周' ? 7 : 1)
   const period = Math.max(0, Math.floor(distance / interval))
 
   // 从锚点计算每一期，短月取月末后仍能恢复原来的日号。
   const candidate = add(anchor, period * n, unit)
-  return candidate > due ? candidate : add(anchor, (period + 1) * n, unit)
+  return candidate > occurrence ? candidate : add(anchor, (period + 1) * n, unit)
 }
 
 export function seed(): Data {

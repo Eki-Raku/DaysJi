@@ -35,6 +35,7 @@ import {
   formatEntryDateLabel,
   getDatePrecision,
   getEditDatePlanImpacts,
+  transferSummary,
   getLeaveAction,
   hasManualMetadata,
   hasMeaningfulText,
@@ -456,7 +457,8 @@ function Write({ l }: { l: Layer }) {
   const linkedEditPlans = editing
     ? plans.filter((p) => p.source === editing.id || p.completed?.includes(editing.id))
     : []
-  const editNextPending = isFutureEntryDate(e.date.trim(), today) || isUnoccurredText(e.text.trim())
+  const editNextPending = isFutureEntryDate(e.date.trim(), today) || isUnoccurredText(e.text.trim()) ||
+    !!(editing?.factBlocked && editing.text === e.text.trim())
   const editPlanImpacts =
     editing && editPlanConfirm
       ? getEditDatePlanImpacts({
@@ -1378,7 +1380,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
           <p>
             {isNative
               ? toPrivate
-                ? '验证身份后将移入私密区，解除原有事件链并取消提醒。其他设备联网前可能仍留有副本，已发出的内容无法追回。'
+                ? '验证身份后将移入私密区，解除原有事件链。其他设备联网前可能仍留有副本，已发出的内容无法追回。'
                 : '这条记录将转入普通区并按账号设置同步，若已授权 AI，文字可能用于整理。原有私密关联不带出。'
               : toPrivate
                 ? '网页演示不含加密，刷新后清空。原有事件链将解除。'
@@ -1389,7 +1391,17 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
           )}
           {attached.length > 0 && (
             <div className="stack">
-              <p className="hint">关联计划 · {attached.map((p) => p.title).join('、')}</p>
+              <div aria-live="polite">
+                {attached.map((plan) => (
+                  <p className="hint" key={plan.id}>
+                    <strong>{plan.title}</strong> · {transferSummary(plan, e, entries,
+                      !toPrivate && planMove === 'move' ? 'detach' : planMove)}
+                  </p>
+                ))}
+                {toPrivate && planMove === 'detach' && (
+                  <p className="hint">普通区仍能看到计划名称、到期日及其他历史，可能推知这次活动。</p>
+                )}
+              </div>
               <div
                 className="plan-move-options"
                 role="radiogroup"

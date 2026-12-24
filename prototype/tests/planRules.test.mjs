@@ -13,22 +13,24 @@ const hooks = registerHooks({
 })
 const {
   applyPlanCompletion,
+  applyPlanSkip,
   buildCompletionEntry,
   buildSavedPlan,
   completionRecordId,
+  factClauses,
+  inferAction,
   getCompletionCandidates,
   getPlanInterval,
   getTodaySections,
   isBeforeLatestCompletion,
   isFactEntry,
-  isReminderPast,
   previewCompletionInterval,
   previewNextDue,
   sha256HexFallback,
   validatePlanForm,
 } = await import(rulesUrl.href)
 hooks.deregister()
-const { add, nextDue, seed } = await import('../src/model.ts')
+const { add, nextDue, planOccurrence, seed } = await import('../src/model.ts')
 
 function makeEntry(id, date, extra = {}) {
   return {
@@ -275,7 +277,7 @@ test('跨机确定性完成记录 ID：不含明文、有无 crypto.subtle 一�
   assert.notEqual(entryOtherDay.date, entryA.date)
 })
 
-test('表单字段校验与过去提醒检测', () => {
+test('表单字段校验与按单位递增日期', () => {
   const invalid = validatePlanForm({
     title: '  ',
     mode: '滚动',
@@ -305,8 +307,6 @@ test('表单字段校验与过去提醒检测', () => {
     clock: '09:05',
   })
   assert.equal(valid.ok, true)
-  assert.equal(isReminderPast('2026-01-01', 0, '09:00', new Date('2026-01-02T09:00:00')), true)
-  assert.equal(isReminderPast('2026-01-05', 0, '09:00', new Date('2026-01-02T09:00:00')), false)
   assert.equal(add('2026-01-31', 3, '个月'), '2026-04-30')
   assert.equal(add('2026-01-31', 90, '天'), '2026-05-01')
 })
@@ -369,4 +369,106 @@ test('F01 首页四种组合与 2 月 29 日边界', () => {
   })
   assert.equal(completelyEmpty.isEmpty, true)
   assert.equal(completelyEmpty.recent.length, 0)
+})
+
+test('固定计划跨期改期、完成和跳过都只消费原定的一期', async () => {
+  const cases = [
+    ['个月', 1, '2026-01-31', '2026-02-28', '2026-03-31', '2026-01-27', '2026-04-02'],
+    ['个月', 2, '2026-01-31', '2026-03-31', '2026-05-31', '2026-03-20', '2026-06-03'],
+    ['天', 10, '2026-01-01', '2026-01-11', '2026-01-21', '2026-01-03', '2026-01-25'],
+    ['周', 2, '2026-01-01', '2026-01-15', '2026-01-29', '2026-01-03', '2026-02-01'],
+    ['年', 1, '2024-02-29', '2027-02-28', '2028-02-29', '2026-12-31', '2028-03-01'],
+  ]
+  for (const [unit, n, anchor, due, next, earlier, later] of cases) {
+    const original = makePlan({ mode: '固定', unit, n, anchor, due })
+    const save = (existing, adjustedDue, scope = 'current') => buildSavedPlan({
+      ...existing, existing, scope, due: adjustedDue, advance: 0, isPrivate: false, newId: 'unused',
+    })
+    const early = save(original, earlier)
+    const late = save(early, later)
+    const normal = save(late, due)
+    assert.equal(normal.occurrence, undefined)
+    assert.equal(save(late, next, 'rule').occurrence, undefined)
+    for (const plan of [early, late]) {
+      assert.equal(plan.occurrence, due)
+      assert.equal(previewNextDue(plan), next)
+      const id = await completionRecordId(plan.id, planOccurrence(plan))
+      assert.equal(id, await completionRecordId(original.id, original.due))
+      const entries = []
+      const data = { plans: [plan], entries, chains: [] }
+      const completed = applyPlanCompletion(data, plan, plan.due, '', id)
+      assert.equal(completed.plan.due, next)
+      assert.equal(completed.plan.occurrence, undefined)
+      assert.deepEqual(completed.plan.completed, [id])
+      assert.throws(() => applyPlanCompletion(completed.data, plan, plan.due, '', id), /内容已更新/)
+      const skipped = applyPlanSkip(data, plan)
+      assert.equal(skipped.plans[0].due, next)
+      assert.equal(skipped.plans[0].occurrence, undefined)
+      assert.equal(skipped.entries, entries)
+      assert.throws(() => applyPlanSkip(skipped, plan), /内容已更新/)
+    }
+  }
+})
+
+test('本机事实判断排除探针反例，保留同句中独立发生的动作', () => {
+  const rejected = [
+    '本来打算周五签约，后来没签',
+    '下个月可能搬家',
+    '90 天后换芯',
+    '换芯未能如期进行',
+    '房主爽约，合同没能签成',
+    '原定的签约泡汤了',
+    '原定的滤芯更换泡汤了',
+    '净水器换芯未能如期进行',
+    '净水器换芯，结果未能成功',
+    '净水器换芯无法按时进行',
+    '净水器准备更换滤芯',
+    '我后来没给净水器换芯',
+    '净水器换芯但未能如期进行',
+    '今天计划在周五签约',
+    '原定换芯被取消',
+  ]
+  const actual = '2026-02-20'
+  const plan = makePlan()
+  for (const [index, text] of rejected.entries()) {
+    const entry = makeEntry(String(index), actual, { text })
+    assert.deepEqual(factClauses(text), [], text)
+    assert.equal(isFactEntry(entry), false, text)
+    assert.deepEqual(getCompletionCandidates(plan, [entry], actual), [], text)
+  }
+  const mixed = [
+    ['净水器换芯未能如期进行但修好了漏水', '修漏水'],
+    ['净水器修好了漏水但换芯未能如期进行', '修漏水'],
+    ['今天收到滤芯，本来打算换芯，结果没成功', '收货'],
+    ['今天收到滤芯，但没完成换芯', '收货'],
+    ['厨房净水器换了滤芯但打算明年再换', '换芯'],
+    ['原定签约泡汤了后来签了合同', '签约'],
+  ]
+  for (const [text, action] of mixed) {
+    assert.equal(isFactEntry({ text }), true, text)
+    assert.equal(inferAction(text), action, text)
+    assert.equal(getCompletionCandidates(plan, [makeEntry('mixed', actual, { text, action: '' })], actual).length,
+      action === '换芯' ? 1 : 0, text)
+  }
+})
+
+test('临时事实屏蔽在候选、提交和完成间隔中生效', () => {
+  const actual = '2026-04-05'
+  const plan = makePlan({ source: 'source' })
+  const source = makeEntry('source', '2026-01-01')
+  const entry = makeEntry('blocked', actual, { factBlocked: true })
+  const generated = { ...buildCompletionEntry(plan, actual, 'auto'), factBlocked: true }
+  for (const record of [entry, generated, { ...entry, text: '' }]) {
+    assert.equal(isFactEntry(record), false)
+    assert.deepEqual(getCompletionCandidates(plan, [record], actual), [])
+    assert.throws(() => applyPlanCompletion({ plans: [plan], entries: [record], chains: [] }, plan, actual, record.id, 'unused'), /内容已更新/)
+    assert.equal(getPlanInterval({ ...plan, completed: [record.id] }, [source, record]).days, null)
+  }
+  assert.equal(isFactEntry({ ...entry, factBlocked: false }), true)
+  const raw = makeEntry(entry.id, actual)
+  const data = { plans: [plan], entries: [source, raw], chains: [] }
+  assert.throws(() => applyPlanCompletion(data, plan, actual, raw.id, '', [source, entry]), /内容已更新/)
+  const saved = applyPlanCompletion(data, plan, actual, raw.id, '', [source, { ...raw, factBlocked: false }])
+  assert.equal(saved.entry, raw)
+  assert.equal(saved.data.entries, data.entries)
 })

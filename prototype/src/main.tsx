@@ -18,6 +18,7 @@ import { isDetail, useNavigationMotion } from './motion'
 import { Store, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
 import { review } from './reminderTargets'
+import { factView } from './factView'
 import { Sheet, SheetDepth, Row, Feed } from './ui'
 import { today } from './model'
 import { Timeline, Threads, ThreadLayers } from './Browse'
@@ -38,7 +39,7 @@ function Overlay({ layer: l }: { layer: Layer }) {
     case 'date':
       return <Month />
     case 'notifications': {
-      const { memories, periods } = review(journal.get(), l.date!)
+      const { memories, periods } = review(factView(journal.get()), l.date!)
       return (
         <Sheet title="今日回顾">
           <div className="stack">

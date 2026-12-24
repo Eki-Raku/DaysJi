@@ -20,6 +20,10 @@ const { outputFiles: [module] } = await build({
       export { blank, partition } from './src/journal'
       export { signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict, previewVault, enableVault, privateBook, withPrivate } from './src/sync'
       export { recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId } from './src/replica'
+      export { applyPlanCompletion, applyPlanSkip, completionRecordId, snoozeLabel, snoozeTime } from './src/planRules'
+      export { planOccurrence } from './src/model'
+      export { planTime, candidates } from './src/offlineRules'
+      export { notificationSchedule } from './src/reminderTargets'
       export { reviewCover, reviewCoverIcon, saveReviewCover } from './src/reviewRules'
       export { encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret } from './src/vaultSync'
     `,
@@ -32,6 +36,7 @@ const {
   blank, partition, signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict,
   previewVault, enableVault, privateBook, withPrivate,
   recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId,
+  applyPlanCompletion, applyPlanSkip, completionRecordId, snoozeLabel, snoozeTime, planOccurrence, planTime, candidates, notificationSchedule,
   reviewCover, reviewCoverIcon, saveReviewCover,
   encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret,
 } = bundled.exports
@@ -346,4 +351,96 @@ test('私密恢复预览无写入，确认云端密文及当前设备授权后�
   assert.equal(restored.data.entries.length, 2)
   const saved = await openSealed(records.get('vault/root'), key, user.userId)
   assert.equal(saved.data.entries.length, 2)
+})
+
+test('固定月改期后双端异日完成，下一期一致仍待确认，双向选择后重试只生效一次', async () => {
+  const original = {
+    id: 'filter', title: '换芯', mode: '固定', n: 1, unit: '个月', anchor: '2026-01-31',
+    due: '2026-02-20', occurrence: '2026-02-28', clock: '09:00', object: '净水器', action: '换芯',
+  }
+  const id = await completionRecordId(original.id, planOccurrence(original))
+  const localUser = { ...user, deviceId: 'device-b' }
+  for (const useRemote of [false, true]) {
+    const options = { deviceId: user.deviceId }
+    const { batches, records } = mock([], options)
+    const cloud = await sync({ ...blank(), session: user, meta: fresh(), data: { ...book([]).data, plans: [original] } })
+    options.deviceId = localUser.deviceId
+    const local = await sync({ ...blank(), session: localUser, meta: fresh() })
+    const complete = (state, date) => ({
+      ...state, data: applyPlanCompletion(state.data, state.data.plans[0], date, '', id).data,
+    })
+    const done = complete(local, '2026-02-27')
+    options.deviceId = user.deviceId
+    await sync(complete(cloud, '2026-02-28'))
+
+    options.deviceId = localUser.deviceId
+    const uploads = batches.length
+    const waiting = await sync(done)
+    assert.equal(batches.length, uploads)
+    const schedule = (state) => notificationSchedule({
+      ...state, pref: { ...state.pref, due: true, month: false, year: false, memory: false, timeZone: 'Asia/Tokyo' },
+    }, new Date('2026-03-01T00:00:00Z'))
+    assert.deepEqual((await schedule(waiting)).items, [])
+    assert.deepEqual(waiting.meta.conflicts.map(keyOf).sort(), ['entry/' + id, 'plan/filter'])
+    const conflict = waiting.meta.conflicts.find((r) => r.kind === 'plan')
+    const pair = completionConflict(waiting.meta, waiting.data, conflict)
+    assert.deepEqual([pair.here.date, pair.plan.due, pair.there.date, pair.remote.due],
+      ['2026-02-27', '2026-03-31', '2026-02-28', '2026-03-31'])
+    const retry = await sync(JSON.parse(JSON.stringify(waiting)))
+    assert.equal(retry.meta.conflicts.length, 2)
+
+    const settled = await resolveConflict(retry, conflict, useRemote)
+    const saved = await sync(settled)
+    const chosen = useRemote ? '2026-02-28' : '2026-02-27'
+    assert.deepEqual(saved.meta.conflicts, [])
+    assert.deepEqual(saved.data.plans[0].completed, [id])
+    assert.deepEqual(saved.data.entries.map((e) => e.date), [chosen])
+    assert.equal(records.get('entry/' + id).value.date, chosen)
+    assert.equal(saved.data.plans[0].due, '2026-03-31')
+    assert.equal((await sync(saved)).meta.conflicts.length, 0)
+    assert.deepEqual((await schedule(saved)).items.map(({ at }) => new Date(at).toISOString()),
+      ['2026-03-31T00:00:00.000Z'])
+  }
+})
+
+test('时区跨日与夏令时间下，延后时刻和实际排程一致', () => {
+  const plan = { id: 'p', due: '2026-02-28', clock: '09:00' }
+  const now = new Date('2026-02-28T00:30:18.321Z')
+  const tokyo = 'Asia/Tokyo'
+  const shanghai = 'Asia/Shanghai'
+  assert.ok(planTime(plan, '09:00', tokyo) < +now)
+  assert.ok(planTime(plan, '09:00', shanghai) > +now)
+
+  const snoozed = { ...plan, snooze: snoozeTime('hour', now, tokyo) }
+  assert.equal(snoozeLabel(snoozed.snooze, tokyo), '2026-02-28 10:30')
+  assert.equal(planTime(snoozed, '09:00', tokyo) - +now, 3_600_000)
+  assert.equal(snoozed.due, plan.due)
+
+  const beforeMidnight = new Date('2026-02-28T15:30:00Z')
+  assert.equal(snoozeTime(1, beforeMidnight, tokyo), '2026-03-02 09:00')
+  assert.equal(snoozeTime(7, beforeMidnight, tokyo), '2026-03-08 09:00')
+  const newYork = 'America/New_York'
+  const beforeDst = new Date('2026-03-08T06:30:00Z')
+  const afterDst = snoozeTime('hour', beforeDst, newYork)
+  assert.equal(snoozeLabel(afterDst, newYork), '2026-03-08 03:30')
+  assert.equal(planTime({ ...plan, snooze: afterDst }, '09:00', newYork) - +beforeDst, 3_600_000)
+})
+
+test('固定月提前、完成和跳过后，排程不再出现旧提醒时刻', () => {
+  const pref = { ...blank().pref, due: true, timeZone: 'Asia/Tokyo', delivery: '09:00' }
+  const now = new Date('2026-02-19T00:00:00Z')
+  const original = {
+    id: 'p', title: '换芯', mode: '固定', n: 1, unit: '个月', anchor: '2026-01-31',
+    due: '2026-02-28', object: '净水器', action: '换芯',
+  }
+  const early = { ...original, occurrence: original.due, due: '2026-02-20' }
+  const base = { ...book([]).data, plans: [original] }
+  const adjusted = { ...base, plans: [early] }
+  const completion = applyPlanCompletion(adjusted, early, '2026-02-20', '', 'done').data
+  const queueDays = (data) => candidates(data, pref, now).filter((x) => x.route === 'plan/p')
+    .map((x) => new Date(x.at).toISOString())
+  assert.deepEqual(queueDays(base), ['2026-02-28T00:00:00.000Z'])
+  assert.deepEqual(queueDays(adjusted), ['2026-02-20T00:00:00.000Z'])
+  assert.deepEqual(queueDays(completion), ['2026-03-31T00:00:00.000Z'])
+  assert.deepEqual(queueDays(applyPlanSkip(adjusted, early)), ['2026-03-31T00:00:00.000Z'])
 })

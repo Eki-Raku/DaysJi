@@ -95,7 +95,13 @@ def voice(page):
         expect(control).to_have_attribute("data-phase", expected)
 
     save = page.locator(ACTIVE).locator(".composer-submit")
-    # Measure inside the drawer, which can still be animating into the viewport.
+    # Measure only the recording transition. The sheet entrance also scales its contents.
+    save.evaluate("""async el => {
+        const sheet = el.closest('.sheet')
+        const entering = sheet.getAnimations().concat(sheet.parentElement.getAnimations(), el.getAnimations())
+        await Promise.allSettled(entering.filter(a => a.effect.getTiming().iterations !== Infinity)
+            .map(a => a.finished))
+    }""")
     def save_inset():
         return save.evaluate("el=>el.closest('.sheet').getBoundingClientRect().bottom-el.getBoundingClientRect().bottom")
     before = save_inset()
