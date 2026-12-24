@@ -60,9 +60,11 @@ export function useKeyboardInset(ref: React.RefObject<HTMLDivElement | null>) {
       el.style.setProperty('--kb-inset', inset > 0 ? `${inset}px` : '0px')
     }
     sync()
+    window.addEventListener('resize', sync)
     vv.addEventListener('resize', sync)
     vv.addEventListener('scroll', sync)
     return () => {
+      window.removeEventListener('resize', sync)
       vv.removeEventListener('resize', sync)
       vv.removeEventListener('scroll', sync)
     }

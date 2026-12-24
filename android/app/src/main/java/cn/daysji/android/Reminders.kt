@@ -58,14 +58,14 @@ internal class Reminders(private val context: Context) {
                 it.importance != NotificationManager.IMPORTANCE_NONE
             } == true
 
-    fun replace(items: List<Item>, waiting: List<Item> = emptyList()) = synchronized(queueLock) {
+    fun replace(items: List<Item>, waiting: List<Item> = emptyList(), keepDelivered: Set<String> = emptySet()) = synchronized(queueLock) {
         val queue = Queue(items, waiting).inZone(ZoneId.systemDefault()).refill(System.currentTimeMillis())
         remember(queue, state()?.binding)
         schedule(queue.items)
         val times = queue.items.associate { it.id to it.at }
         notifications.activeNotifications.forEach { active ->
             val tag = active.tag
-            if (active.id == NOTIFICATION_ID && (tag == null || times[tag] != active.notification.`when`)) {
+            if (active.id == NOTIFICATION_ID && (tag == null || (tag !in keepDelivered && times[tag] != active.notification.`when`))) {
                 notifications.cancel(tag, NOTIFICATION_ID)
             }
         }

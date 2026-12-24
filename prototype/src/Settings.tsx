@@ -6,6 +6,7 @@ import { partition } from './journal'
 import { FileDown, Moon, Bell, LockKeyhole, Sparkles, RotateCcw, Fingerprint, Info } from 'lucide-react'
 import { useApp, type Layer } from './store'
 import { Account, DeviceNotifications, Recovery } from './Account'
+import { receivesNotifications } from './reminderTargets'
 import { Providers } from './AiService'
 import { UserRound, Settings2 } from 'lucide-react'
 import { Row, Sheet, Toggle, Segment, TimeField } from './ui'
@@ -90,9 +91,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
                 )
               )}
               <p className="hint">
-                {journal.session &&
-                journal.pref.deviceIds &&
-                !journal.pref.deviceIds.includes(journal.session.deviceId)
+                {!receivesNotifications(journal)
                   ? '这台手机已关闭通知，仍可在应用内查看。'
                   : enabled
                     ? '已开启通知；仅提醒普通记录，锁屏隐藏内容。'

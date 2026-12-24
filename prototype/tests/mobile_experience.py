@@ -171,7 +171,18 @@ def voice(page):
     page.mouse.up()
     expect(overlay).to_have_count(0)
     expect(field).to_have_value("前语音后")
-    page.wait_for_function("document.querySelector('.composer-textarea').selectionStart === 3")
+    assert field.evaluate("el => document.activeElement !== el"), "语音回填后不应自动聚焦拉起键盘"
+
+    # A second hold without refocusing should keep inserting at the previous caret (3).
+    queue(page, "voiceStart", ok(), ok(), fail("未授予麦克风权限"), ok(), ok(), ok())
+    queue(page, "voiceStop", ok({"text": "二"}), {"hold": True}, {"hold": True})
+    queue(page, "voiceCancel", ok(), ok(), ok(), ok())
+    press()
+    phase("recording")
+    page.mouse.up()
+    expect(overlay).to_have_count(0)
+    expect(field).to_have_value("前语音二后")
+    assert field.evaluate("el => document.activeElement !== el"), "连续语音回填后不应自动聚焦拉起键盘"
 
     x, y = press()
     phase("recording")
@@ -179,13 +190,13 @@ def voice(page):
     phase("discard")
     page.mouse.up()
     expect(control.get_by_role("status")).to_have_text("已取消")
-    expect(field).to_have_value("前语音后")
+    expect(field).to_have_value("前语音二后")
 
     press()
     expect(control.get_by_role("status")).to_have_text("未授予麦克风权限")
     page.mouse.up()
     phase("idle")
-    expect(field).to_have_value("前语音后")
+    expect(field).to_have_value("前语音二后")
 
     # 锁定发生在仍按住时，迟到的识别回执则分别覆盖锁定和超时。
     press()
@@ -193,7 +204,7 @@ def voice(page):
     page.evaluate("window.daysjiEvent('background')")
     phase("idle")
     page.mouse.up()
-    expect(field).to_have_value("前语音后")
+    expect(field).to_have_value("前语音二后")
     page.evaluate("window.daysjiEvent('foreground')")
 
     for expired in (False, True):
@@ -211,7 +222,7 @@ def voice(page):
           window.experience.finish('voiceStop', {text: '过期结果'})
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         }""")
-        expect(field).to_have_value("前语音后")
+        expect(field).to_have_value("前语音二后")
         if not expired:
             page.evaluate("window.daysjiEvent('foreground')")
 
@@ -229,7 +240,7 @@ def voice(page):
     phase("idle")
     page.evaluate("window.experience.finish('voiceStart', null)")
     expect(control.get_by_role("status")).to_contain_text("重新按住说话")
-    expect(field).to_have_value("前语音后")
+    expect(field).to_have_value("前语音二后")
 
     # The first system back/Escape cancels the take without dismissing the composer.
     queue(page, "voiceStart", ok(), ok())
@@ -243,13 +254,13 @@ def voice(page):
             assert page.evaluate("window.daysjiBack()")
         phase("idle")
         page.mouse.up()
-        expect(field).to_have_value("前语音后")
+        expect(field).to_have_value("前语音二后")
         expect(overlay).to_have_count(0)
 
     recorded = calls(page, "voiceStart", "voiceStop", "voiceCancel")
     expected = [
-        ["voiceStart", "voiceStop"], ["voiceStart", "voiceCancel"], ["voiceStart"],
-        ["voiceStart", "voiceCancel"], ["voiceStart", "voiceStop", "voiceCancel"],
+        ["voiceStart", "voiceStop"], ["voiceStart", "voiceStop"], ["voiceStart", "voiceCancel"],
+        ["voiceStart"], ["voiceStart", "voiceCancel"], ["voiceStart", "voiceStop", "voiceCancel"],
         ["voiceStart", "voiceStop", "voiceCancel"], ["voiceStart", "voiceCancel"],
         ["voiceStart", "voiceCancel"], ["voiceStart", "voiceCancel"],
     ]

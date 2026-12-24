@@ -122,10 +122,11 @@ type Candidate = { route: string; at: number }
 
 const earliest = (a: Candidate, b: Candidate) => a.at - b.at
 
-function candidateQueue(data: Data, pref: ReminderPrefs, now: Date): Candidate[] {
+function candidateQueue(data: Data, pref: ReminderPrefs, now: Date, delivered: Candidate[]): Candidate[] {
   const after = +now
   if (!Number.isFinite(after)) return []
 
+  const today = zonedTime(now, pref.timeZone).slice(0, 10)
   const due = new Map<string, number>()
   if (pref.due) {
     const privateEntries = new Set(data.entries.filter((entry) => entry.private).map((entry) => entry.id))
@@ -133,6 +134,8 @@ function candidateQueue(data: Data, pref: ReminderPrefs, now: Date): Candidate[]
       if (!planReminderEligible(plan, privateEntries)) continue
       const at = planTime(plan, pref.delivery, pref.timeZone)
       if (at > after) due.set(plan.id, at)
+      else if (at > after - 26 * 3600000 && zonedTime(new Date(at), pref.timeZone).startsWith(today))
+        delivered.push({ route: 'plan/' + plan.id, at })
     }
   }
   const queue = [...due]
@@ -140,8 +143,12 @@ function candidateQueue(data: Data, pref: ReminderPrefs, now: Date): Candidate[]
     .sort(earliest)
 
   if (clockPattern.test(pref.delivery) && (pref.memory || pref.month || pref.year)) {
-    const today = zonedTime(now, pref.timeZone).slice(0, 10)
     const entries = reviewEntries(data.entries, pref, now)
+    const at = reviewTime(today, pref)
+    if (at <= after) {
+      const { memories, periods } = reviewSelection(entries, pref, today)
+      if (memories.length || periods.length) delivered.push({ route: 'review/' + today, at })
+    }
     const reviewDays = new Set<string>()
     if (pref.memory) {
       for (const entry of entries) {
@@ -186,8 +193,11 @@ function candidateQueue(data: Data, pref: ReminderPrefs, now: Date): Candidate[]
 }
 
 export function candidateSchedule(data: Data, pref: ReminderPrefs, now: Date) {
-  const queue = candidateQueue(data, pref, now)
-  return { items: queue.slice(0, reminderLimit).sort(earliest), waiting: queue.slice(reminderLimit) }
+  // Keep still-valid deliveries separate from the 48 future slots. Opening one
+  // notification must not cancel its siblings or cause them to be sent again.
+  const delivered: Candidate[] = []
+  const queue = candidateQueue(data, pref, now, delivered)
+  return { delivered, items: queue.slice(0, reminderLimit).sort(earliest), waiting: queue.slice(reminderLimit) }
 }
 
 export function candidates(data: Data, pref: ReminderPrefs, now: Date) {

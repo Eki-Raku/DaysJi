@@ -1,12 +1,19 @@
 import { candidateSchedule, planReminderClock, planReminderEligible, planTime, reviewEntries, reviewSelection, reviewTime } from './offlineRules'
 import { isIsoDay } from './planRules'
-import { fingerprint } from './replica'
+import { fingerprint, type Profile } from './replica'
 import type { Journal } from './journal'
 import type { NativeReminder } from './native'
 import type { Entry, Plan } from './types'
 
-const receiver = (s: Journal) =>
+export const receivesNotifications = (s: Journal) =>
   !s.session || !s.pref.deviceIds || s.pref.deviceIds.includes(s.session.deviceId)
+
+export function activeReminderDevices(items: Profile['devices'] | undefined, currentId: string) {
+  // A valid /me response always includes the session that requested it.
+  if (!Array.isArray(items) || !items.every((item) => typeof item?.id === 'string') ||
+      !items.some(({ id }) => id === currentId)) return
+  return new Set(items.map(({ id }) => id))
+}
 
 function localSchedule(s: Journal) {
   return !s.session && !s.pref.timeZone
@@ -87,12 +94,12 @@ const ordinaryEntries = (s: Journal) =>
   new Map(s.data.entries.filter((entry) => !entry.private).map((entry) => [entry.id, entry]))
 
 export async function notificationSchedule(s: Journal, now: Date) {
-  if (!receiver(s)) return { items: [], waiting: [] }
+  if (!receivesNotifications(s)) return { items: [], waiting: [] }
   const plans = eligiblePlans(s)
   const byRoute = new Map(plans.map((p) => ['plan/' + p.id, p]))
   const entries = ordinaryEntries(s)
-  const { items, waiting } = candidateSchedule({ ...s.data, plans }, s.pref, now)
-  const forReview = [...items, ...waiting].some(({ route }) => route.startsWith('review/'))
+  const { items, waiting, delivered } = candidateSchedule({ ...s.data, plans }, s.pref, now)
+  const forReview = [...items, ...waiting, ...delivered].some(({ route }) => route.startsWith('review/'))
     ? reviewEntries(s.data.entries, s.pref, now)
     : []
   const opaque = ({ route, at }: { route: string; at: number }) => {
@@ -102,7 +109,8 @@ export async function notificationSchedule(s: Journal, now: Date) {
     return reviewReminder(s, day, at, reviewSelection(forReview, s.pref, day))
   }
   const [selected, standby] = await Promise.all([Promise.all(items.map(opaque)), Promise.all(waiting.map(opaque))])
-  return { items: selected, waiting: standby }
+  const keepDelivered = await Promise.all(delivered.map(async (row) => (await opaque(row)).id))
+  return { items: selected, waiting: standby, ...(keepDelivered.length ? { keepDelivered } : {}) }
 }
 
 export async function upcoming(s: Journal, now: Date) {
@@ -114,7 +122,7 @@ export function review(s: Journal, date: string) {
 }
 
 export async function destination(s: Journal, id: string) {
-  if (!receiver(s)) return
+  if (!receivesNotifications(s)) return
   if (/^p[a-f0-9]{64}$/.test(id) && s.pref.due) {
     const entries = ordinaryEntries(s)
     for (const p of eligiblePlans(s)) {

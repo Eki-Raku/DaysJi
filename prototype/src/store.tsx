@@ -101,7 +101,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const announced = useRef<typeof notification>(undefined)
   const editing = layers.some(({ page }) => ['write', 'ocr', 'rule', 'complete'].includes(page))
   const [leaving, setLeaving] = useState<Layer>()
-  const [toast, setToast] = useState<{ text: string; entry?: string; persistent?: boolean }>()
+  const [toast, setToast] = useState<{ text: string; entry?: string; persistent?: boolean; exitReceipt?: true }>()
 
   const [timelineDate, setTimelineDate] = useState('')
   const push: OpenLayer = (layer) => {
@@ -137,7 +137,8 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const previousSession = useRef(journal.session)
   useLayoutEffect(() => {
     if (previousSession.current !== journal.session) {
-      if (previousSession.current) setToast(undefined)
+      // The completion message can be batched with the transition back to local data.
+      if (previousSession.current) setToast((last) => !journal.session && last?.exitReceipt ? last : undefined)
       previousSession.current = journal.session
       clear()
       setVault(false)

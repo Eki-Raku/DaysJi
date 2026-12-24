@@ -116,3 +116,35 @@ test('第 49 条待办进入持久候补，回顾即使更早也排在待办之�
     { ...state, pref: { ...state.pref, due: false, memory: false } },
   ]) assert.deepEqual(await notificationSchedule(changed, now), { items: [], waiting: [] })
 })
+
+test('同刻打开一条不清掉其他通知，元旦合并回顾仍可点开，失效后及时撤回', async () => {
+  const before = new Date('2026-01-01T08:59:00+08:00')
+  const after = new Date('2026-01-01T09:01:00+08:00')
+  const state = {
+    pref: { ...pref, due: true, memory: true, month: true, year: true },
+    data: {
+      ...empty,
+      entries: [entry('a', '2025-01-01'), entry('b', '2025-12-10', { important: true })],
+      plans: ['甲', '乙'].map(id => ({ id, title: id, due: '2026-01-01', mode: '一次' })),
+    },
+  }
+  const { items } = await notificationSchedule(state, before)
+  const ids = items.filter(item => item.at === +before + 60000).map(item => item.id)
+  assert.equal(ids.length, 3)
+  const reviewId = ids.find(id => id.startsWith('r'))
+  assert.deepEqual(await destination(state, reviewId), { page: 'notifications', date: '2026-01-01' })
+  assert.deepEqual(review(state, '2026-01-01').periods, ['2025-12', '2025'])
+  const refreshed = await notificationSchedule(state, after)
+  assert.deepEqual(new Set(refreshed.keepDelivered), new Set(ids))
+  assert.ok(refreshed.items.every(item => !ids.includes(item.id)))
+  const planId = ids.find(id => id.startsWith('p'))
+  state.data.plans[0].due = '2026-01-02'
+  assert.equal(await destination(state, planId), undefined)
+  assert.deepEqual((await notificationSchedule(state, after)).keepDelivered, ids.filter(id => id !== planId))
+  state.pref.due = false
+  assert.deepEqual((await notificationSchedule(state, after)).keepDelivered, [reviewId])
+  state.pref.month = false
+  assert.equal(await destination(state, reviewId), undefined)
+  assert.ok(!(await notificationSchedule(state, after)).keepDelivered.includes(reviewId))
+  assert.ok(!(await notificationSchedule(state, new Date('2026-01-02T08:00:00+08:00'))).keepDelivered)
+})

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from time import time
 
-from .db import Database
+from .db import Database, delete_account
 
 OTP_TTL = 600
 SESSION_TTL = 30 * 24 * 3600
@@ -222,6 +222,6 @@ class Auth:
             if _google_email(conn, session.email):
                 raise APIError(403, "请用原 Google 账号验证后注销")
             if self._consume(conn, session.email, code, client, now, after=session.created):
-                conn.execute("DELETE FROM accounts WHERE id = ?", (session.account,))
+                delete_account(conn, session.account, session.email)
                 return
         raise APIError(400, "验证码无效或已失效，请重新获取")

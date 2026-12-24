@@ -6,6 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from time import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,6 +19,7 @@ from google.auth.exceptions import TransportError
 from google.oauth2 import id_token
 
 from server.app import create_app
+from server.backup import create, restore
 from server.config import Settings
 from server.db import Database
 from server.google_login import CHALLENGE_LIMIT, CHALLENGE_TTL, RATE_WINDOW, VERIFY_LIMIT
@@ -150,7 +152,7 @@ class GoogleAPI(unittest.TestCase):
         with Database(self.database).transaction(write=False) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM accounts").fetchone()[0], 0)
 
-    def test_official_verifier_with_local_certificate(self):
+    def local_google_signer(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         private_pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
@@ -164,6 +166,10 @@ class GoogleAPI(unittest.TestCase):
             status=200, data=json.dumps({"test-key": public_pem.decode()}).encode(),
         )
         self.verify.side_effect = self.official_verify
+        return signer
+
+    def test_official_verifier_with_local_certificate(self):
+        signer = self.local_google_signer()
         for expected in (200, 401):
             body = self.credential()
             valid_token = jwt.encode(signer, self.verify.return_value).decode()
@@ -173,6 +179,72 @@ class GoogleAPI(unittest.TestCase):
             response = self.post("auth/google", {**body, "idToken": valid_token})
             self.assertEqual(response.status_code, expected, response.text)
         self.assertEqual(self.cert_request.return_value.call_args.kwargs, {"timeout": 5, "method": "GET"})
+
+    def test_signed_deletion_invalidates_pending_google_logins_and_backup_identity(self):
+        signer = self.local_google_signer()
+
+        def signed_request():
+            body = self.credential()
+            return {**body, "idToken": jwt.encode(signer, self.verify.return_value).decode()}
+
+        # Simulate a leftover email code on an older Google account.
+        self.otp_code()
+        db = Database(self.database)
+        with db.transaction(write=False) as conn:
+            email_code = tuple(conn.execute("SELECT * FROM codes").fetchone())
+        login = self.post("auth/google", signed_request()).json()
+        in_flight = signed_request()
+        waiting = signed_request()
+        deletion = signed_request()
+        with db.transaction() as conn:
+            conn.execute("INSERT INTO codes VALUES (?, ?, ?, ?, ?, ?, ?)", email_code)
+        snapshot = create(self.database, self.database.parent / "snapshots")
+        verifying = Event()
+        proceed = Event()
+
+        def verify(token, *args, **kwargs):
+            if token == in_flight["idToken"]:
+                verifying.set()
+                if not proceed.wait(5):
+                    raise AssertionError("隔离验证等待超时")
+            return self.official_verify(token, *args, **kwargs)
+
+        self.verify.side_effect = verify
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self.post, "auth/google", in_flight)
+            try:
+                self.assertTrue(verifying.wait(5))
+                response = self.post("account/delete/google", deletion, token=login["token"])
+                self.assertEqual(response.status_code, 200, response.text)
+            finally:
+                proceed.set()
+            self.assertEqual(future.result().status_code, 401)
+        self.assertEqual(self.post("auth/google", waiting).status_code, 401)
+        self.assertEqual(self.post("me", token=login["token"]).status_code, 401)
+        with db.transaction(write=False) as conn:
+            for table in ("accounts", "codes", "google_challenges", "google_identities"):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
+        fresh = self.post("auth/google", signed_request()).json()
+        self.assertNotEqual(fresh["userId"], login["userId"])
+        restored = self.database.with_name("restored.sqlite3")
+        restore(snapshot, self.database, restored)
+        with Database(restored).transaction(write=False) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM google_identities").fetchone()[0], 0)
+
+    def test_delete_does_not_invalidate_another_users_challenge(self):
+        signed_in = self.google_login()
+        waiting = self.credential(sub="second", email="second@example.test")
+        other_claims = self.verify.return_value
+        self.assertEqual(self.post(
+            "account/delete/google", self.credential(), token=signed_in["token"],
+        ).status_code, 200)
+        self.verify.return_value = other_claims
+        response = self.post("auth/google", waiting)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["email"], "second@example.test")
+        with Database(self.database).transaction(write=False) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM google_exclusions").fetchone()[0], 0)
 
     def test_challenge_validation_and_concurrent_single_use(self):
         body = self.credential()

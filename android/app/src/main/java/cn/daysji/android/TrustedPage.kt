@@ -157,6 +157,8 @@ internal class TrustedPage(
                     try {
                       if (packet.event === 'daysji-appearance' || packet.event === 'daysji-notification') {
                         window.dispatchEvent(new Event(packet.event));
+                      } else if (packet.event === 'daysji-keyboard') {
+                        window.dispatchEvent(new CustomEvent(packet.event, {detail: packet.detail}));
                       } else if (packet.event === 'daysji-voice-level' || packet.event === 'daysji-voice-partial') {
                         if (document.visibilityState === 'visible') {
                           window.dispatchEvent(new CustomEvent(packet.event, {detail: packet.detail}));

@@ -1,8 +1,16 @@
+import hashlib
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS daysji_lifecycle (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    lineage TEXT NOT NULL,
+    deletion_serial INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO daysji_lifecycle (singleton, lineage) VALUES (1, lower(hex(randomblob(16))))
+    ON CONFLICT(singleton) DO NOTHING;
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
     ai INTEGER NOT NULL DEFAULT 0, ai_policy TEXT, ai_epoch INTEGER NOT NULL DEFAULT 0
@@ -13,9 +21,14 @@ CREATE TABLE IF NOT EXISTS google_identities (
 );
 CREATE TABLE IF NOT EXISTS google_challenges (
     nonce_digest BLOB NOT NULL PRIMARY KEY, platform TEXT NOT NULL, device TEXT NOT NULL,
-    audience TEXT NOT NULL, issued REAL NOT NULL, expires REAL NOT NULL
+    audience TEXT NOT NULL, issued REAL NOT NULL, expires REAL NOT NULL,
+    claimed INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS google_challenges_expiry ON google_challenges(expires);
+CREATE TABLE IF NOT EXISTS google_exclusions (
+    nonce_digest BLOB NOT NULL REFERENCES google_challenges(nonce_digest) ON DELETE CASCADE,
+    proof BLOB NOT NULL, PRIMARY KEY(nonce_digest, proof)
+);
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name TEXT NOT NULL, created REAL NOT NULL
@@ -67,6 +80,28 @@ CREATE INDEX IF NOT EXISTS session_jobs ON jobs(session, status);
 """
 
 
+def has_backup_marker(conn: sqlite3.Connection) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_schema WHERE name = 'daysji_backup'"
+    ).fetchone() is not None
+
+
+def lifecycle(conn: sqlite3.Connection) -> sqlite3.Row:
+    return conn.execute(
+        "SELECT lineage, deletion_serial FROM daysji_lifecycle WHERE singleton = 1"
+    ).fetchone()
+
+
+def delete_account(conn: sqlite3.Connection, account: str, email: str) -> None:
+    conn.execute("DELETE FROM codes WHERE email = ?", (email,))
+    conn.execute(
+        "DELETE FROM limits WHERE scope IN ('send-email-minute', 'send-email-hour') AND subject = ?",
+        (hashlib.sha256(email.encode()).digest(),),
+    )
+    conn.execute("DELETE FROM accounts WHERE id = ?", (account,))
+    conn.execute("UPDATE daysji_lifecycle SET deletion_serial = deletion_serial + 1 WHERE singleton = 1")
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -75,8 +110,12 @@ class Database:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         with self.transaction(write=False) as conn:
+            if has_backup_marker(conn):
+                raise RuntimeError("备份必须通过恢复命令处理后才能启动服务")
             conn.executescript(SCHEMA + vault_schema)
         with self.transaction() as conn:
+            if not any(column["name"] == "claimed" for column in conn.execute("PRAGMA table_info(google_challenges)")):
+                conn.execute("ALTER TABLE google_challenges ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0")
             if not any(column["name"] == "ai_epoch" for column in conn.execute("PRAGMA table_info(accounts)")):
                 conn.execute("ALTER TABLE accounts ADD COLUMN ai_epoch INTEGER NOT NULL DEFAULT 0")
 

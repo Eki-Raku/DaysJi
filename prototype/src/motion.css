@@ -210,7 +210,7 @@ html:has([data-layer='active'] > .detail-page) {
 .week::before {
   inset: auto auto 6px 0;
   width: max(48px, calc(100% / 7));
-  height: 31px;
+  height: var(--day-size);
   background: radial-gradient(circle closest-side, var(--ink) 95%, transparent 100%);
 }
 .tabbar button[aria-current='page'],

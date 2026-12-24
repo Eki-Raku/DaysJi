@@ -3,6 +3,10 @@
 .sheet:has(.composer) {
   height: 94%;
 }
+/* WKWebView can pan the page behind the editor into the status bar. */
+.native .shade:has(> .sheet .composer[data-keyboard='true']) {
+  background: color-mix(in srgb, var(--paper) 67%, #0c1a2a);
+}
 .native .sheet:has(.composer) {
   height: calc(var(--editor-viewport, 100dvh) - env(safe-area-inset-top) - 10px);
   margin-bottom: var(--editor-bottom, 0px);
@@ -197,6 +201,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   min-height: 182px;
+  align-items: stretch;
+  cursor: text;
 }
 .composer .composer-textarea {
   width: 100%;
@@ -211,6 +217,8 @@
   resize: none;
   color: var(--ink);
   overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
 }
 .composer .composer-textarea::placeholder {
   color: var(--sub);
@@ -226,6 +234,7 @@
   flex-direction: column;
   align-self: start;
   gap: 10px;
+  cursor: default;
 }
 .composer-tool-chip {
   position: relative;
@@ -278,8 +287,22 @@
   padding: 8px var(--gutter) calc(14px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   align-items: center;
+}
+.composer[data-keyboard='true'] .voice-control:not([data-holding]) {
+  display: none;
+}
+.composer[data-keyboard='true'] .composer-footer {
+  padding-block: 6px 8px;
+  gap: 0;
+}
+.composer[data-keyboard='true'] .composer-scroll {
+  gap: 10px;
+  padding-top: 6px;
+}
+.composer[data-keyboard='true'] .composer-paper {
+  min-height: 96px;
 }
 .composer-footer .composer-submit {
   width: 100%;
@@ -684,12 +707,8 @@
 }
 @container composer (max-height: 460px) {
   .composer-footer {
-    flex-direction: row;
-    gap: 12px;
-    padding-block: 6px max(6px, calc(env(safe-area-inset-bottom) - var(--kb-inset, 0px)));
-  }
-  .composer-footer .composer-submit {
-    flex: 1;
+    gap: 8px;
+    padding-block: 6px max(8px, env(safe-area-inset-bottom));
   }
   .composer .composer-scroll {
     gap: 10px;
@@ -698,7 +717,7 @@
 }
 @container composer (max-height: 348px) {
   .composer-paper {
-    min-height: 112px;
+    min-height: 96px;
   }
   .composer-toolbar {
     gap: 6px;

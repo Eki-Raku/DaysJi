@@ -7,6 +7,7 @@ import { EmailCodeButton } from './EmailCodeButton'
 import type { Journal } from './journal'
 import { native } from './native'
 import { uid } from './model'
+import { receivesNotifications } from './reminderTargets'
 import {
   fresh,
   canonical,
@@ -361,7 +362,7 @@ function hasPendingSync(s: Journal) {
 }
 
 function SignedIn() {
-  const { journal, network, ask, clear, notify, push } = useApp()
+  const { journal, network, ask, clear, setToast, push } = useApp()
   const user = journal.session!
   const devices = network.devices
   useEffect(() => network.refreshDevices(), [user])
@@ -408,7 +409,7 @@ function SignedIn() {
       }, remove)
       if (!saved) throw Error(remove ? '云端已注销，本机清理未完成' : '请重试退出本机账号')
       clear()
-      notify(remove ? '账号已注销' : '已回到本机记录')
+      setToast({ text: remove ? '账号已注销' : '已回到本机记录', exitReceipt: true })
       if (!remove) void request('logout', {}, user).catch(() => {})
     } finally {
       if (remove) journal.lock()
@@ -589,7 +590,7 @@ function SignedIn() {
           <summary>注销账号</summary>
           <div className="stack">
             <p>
-              将删除云端普通记录、已同步的私密资料及整理结果，并停止同步与提醒。未并入的本机记录会保留，请先导出备份。
+              注销后立即删除在线库中的普通记录、私密密文和整理结果，停止同步与提醒。历史备份最多保留 30 天，恢复时排除已注销账号。未并入的本机记录会保留。
             </p>
             <button className="soft" onClick={() => push({ page: 'export' })}>
               导出记录
@@ -630,28 +631,34 @@ export function DeviceNotifications() {
   const id = journal.session?.deviceId
   if (!id) return null
   const list = journal.pref.deviceIds ?? [id]
-  const checked = list.includes(id)
+  const checked = receivesNotifications(journal)
+  const status = network.receiverStatus
   return (
-    <Toggle
-      label="在这台手机接收通知"
-      checked={checked}
-      onClick={async () => {
-        const saved = await journal.change((s) => {
-          if (s.session?.deviceId !== id) throw Error('登录状态已变化')
-          const receivers = s.pref.deviceIds ?? [id]
-          // 接管提醒时替换旧设备。关闭时仍允许历史多选账号保留其他接收设备。
-          const deviceIds = checked ? receivers.filter((item) => item !== id) : [id]
-          return { ...s, pref: { ...s.pref, deviceIds } }
-        })
-        if (!saved || journal.get().session?.deviceId !== id) return
-        const syncing = network.sync()
-        if (!checked && !journal.enabled) void journal.schedule(true)
-        const synced = await syncing
-        if (journal.get().session?.deviceId !== id) return
-        if (!synced || journal.get().meta?.dirty) notify('本机设置已保存，待联网同步')
-        else if (!checked && list.length) notify('已切换到这台手机，离线设备可能仍会提醒')
-      }}
-    />
+    <>
+      <Toggle
+        label="在这台手机接收通知"
+        checked={checked}
+        onClick={async () => {
+          const saved = await journal.change((s) => {
+            if (s.session?.deviceId !== id) throw Error('登录状态已变化')
+            const receivers = s.pref.deviceIds ?? [id]
+            // 接管提醒时替换旧设备。关闭时仍允许历史多选账号保留其他接收设备。
+            const deviceIds = checked ? receivers.filter((item) => item !== id) : [id]
+            return { ...s, pref: { ...s.pref, deviceIds } }
+          })
+          if (!saved || journal.get().session?.deviceId !== id) return
+          const syncing = network.sync()
+          if (!checked && !journal.enabled) void journal.schedule(true)
+          const synced = await syncing
+          if (journal.get().session?.deviceId !== id) return
+          if (!synced || journal.get().meta?.dirty) notify('本机设置已保存，待联网同步')
+          else if (!checked && list.length) notify('已切换到这台手机，离线设备可能仍会提醒')
+        }}
+      />
+      {status === 'missing' && <p className="hint" role="status">账号没有有效的通知接收设备。开启上方开关，由这台手机接收通知。</p>}
+      {status === 'off' && <p className="hint">已关闭通知接收。可开启上方开关，由这台手机接收通知。</p>}
+      {status === 'unknown' && <p className="hint" role="status">暂时无法确认通知接收设备。</p>}
+    </>
   )
 }
 

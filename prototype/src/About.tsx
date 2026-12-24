@@ -178,6 +178,7 @@ function Info({ section }: { section: InfoPage }) {
         </p>
         <p>系统通知需授予通知权限；检查更新或打开项目链接时会连接 GitHub。</p>
         <h2>管理你的资料</h2>
+        <p>除非你主动删除，同步资料会保留到账号注销。注销后立即清除在线库中的账号资料。备份最多保留 30 天，从备份恢复时会排除已注销账号。</p>
         <p>你可随时编辑、导出或删除记录，在「账号与同步」管理账号。反馈时请勿附原文、密钥或个人信息。</p>
         <div className="about-group about-copy-group">
           <Row onClick={() => push({ page: 'about', id: 'feedback' })}>问题反馈</Row>

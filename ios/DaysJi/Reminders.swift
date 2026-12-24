@@ -201,13 +201,13 @@ actor Reminders {
         }
     }
 
-    func replace(_ items: [Reminder], waiting: [Reminder] = [], request: Bool) async throws -> Bool {
+    func replace(_ items: [Reminder], waiting: [Reminder] = [], request: Bool, keepDelivered: Set<String> = []) async throws -> Bool {
         let all = items + waiting
-        guard items.count <= ReminderQueue.limit, Set(all.map(\.id)).count == all.count, all.allSatisfy({
+        guard keepDelivered.allSatisfy(Reminder.validID), items.count <= ReminderQueue.limit, Set(all.map(\.id)).count == all.count, all.allSatisfy({
             Reminder.validID($0.id) && $0.validTime
         }) else { throw DeviceError.invalid }
         generation += 1
-        return try await enqueue(ReminderQueue(items: items, waiting: waiting), request: request)
+        return try await enqueue(ReminderQueue(items: items, waiting: waiting), request: request, keepDelivered: keepDelivered)
     }
 
     func refill() async throws -> Bool {
@@ -262,7 +262,7 @@ actor Reminders {
         return try await enqueue(nil, request: false, invalidation: invalidation)
     }
 
-    private func enqueue(_ snapshot: ReminderQueue?, request: Bool,
+    private func enqueue(_ snapshot: ReminderQueue?, request: Bool, keepDelivered: Set<String> = [],
                          invalidation: ReminderInvalidation = []) async throws -> Bool {
         let previous = replacement
         let next = Task {
@@ -275,7 +275,7 @@ actor Reminders {
             try Task.checkCancellation()
             let queue = base.removing(invalidation, hasAccount: hasAccount)
             if snapshot != nil || (invalidation.isEmpty && queue != base) { try remember(queue) }
-            return try await apply(queue, request: request, replacing: snapshot != nil, invalidation: invalidation)
+            return try await apply(queue, request: request, replacing: snapshot != nil, keepDelivered: keepDelivered, invalidation: invalidation)
         }
         replacement = next
         return try await withTaskCancellationHandler {
@@ -289,7 +289,7 @@ actor Reminders {
         UserDefaults.standard.set(try JSONEncoder().encode(queue), forKey: Self.storageKey)
     }
 
-    private func apply(_ queue: ReminderQueue, request: Bool, replacing: Bool,
+    private func apply(_ queue: ReminderQueue, request: Bool, replacing: Bool, keepDelivered: Set<String>,
                        invalidation: ReminderInvalidation) async throws -> Bool {
         if request { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
         let allowed = await notificationsAllowed()
@@ -320,7 +320,7 @@ actor Reminders {
         center.removeDeliveredNotifications(withIdentifiers: delivered.compactMap {
             let id = $0.request.identifier
             return !allowed || invalidation.includes(id) ||
-                (replacing && !isCurrent($0.request, in: components)) ? id : nil
+                (replacing && !keepDelivered.contains(id) && !isCurrent($0.request, in: components)) ? id : nil
         })
         let unchanged = Set(pending.filter { isCurrent($0, in: components) }.map(\.identifier))
         for item in upcoming where !unchanged.contains(item.id) && item.date(in: zone) > Date() {

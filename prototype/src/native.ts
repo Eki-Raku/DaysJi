@@ -25,7 +25,7 @@ type Calls = {
   lock: [undefined, null]
   unlock: [undefined, { vault: string | null }]
   scan: [{ source: 'camera' | 'photos'; imageOnly?: boolean }, Photo | null]
-  notifications: [{ request: boolean; items: NativeReminder[]; waiting?: NativeReminder[] }, { enabled: boolean }]
+  notifications: [{ request: boolean; items: NativeReminder[]; waiting?: NativeReminder[]; keepDelivered?: string[] }, { enabled: boolean }]
   inference: [
     { base: string; key: string; model?: string; text?: string; photo?: import('./photoAi').PhotoRequest },
     { models?: string[]; output?: string },
@@ -40,6 +40,7 @@ type Calls = {
 type Response = { id: string; ok: boolean; value: unknown; error?: string }
 declare global {
   interface WindowEventMap {
+    'daysji-keyboard': CustomEvent<{ visible: boolean }>
     'daysji-voice-partial': CustomEvent<{ session: string; text: string }>
   }
 

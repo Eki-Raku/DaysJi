@@ -107,9 +107,17 @@ class MainActivity : Activity() {
         }
         root.addView(page.view, FrameLayout.LayoutParams(-1, -1))
         root.addView(cover, FrameLayout.LayoutParams(-1, -1))
+        var imeVisible = false
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val keyboard = insets.getInsets(WindowInsets.Type.ime())
+            // Back can dismiss the keyboard while the WebView keeps its text selection.
+            val visible = insets.isVisible(WindowInsets.Type.ime())
+            if (visible != imeVisible && !pageClosed) {
+                imeVisible = visible
+                page.send(JSONObject().put("event", "daysji-keyboard")
+                    .put("detail", JSONObject().put("visible", visible)))
+            }
             view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
             WindowInsets.CONSUMED
         }
@@ -796,6 +804,11 @@ class MainActivity : Activity() {
             } else null
             Reminders.Item(target, at.toLong(), localAt)
         }
+        val keepDelivered = args.optJSONArray("keepDelivered")?.let { ids ->
+            List(ids.length()) { ids.getString(it) }.toSet().also { kept ->
+                if (!kept.all(Reminders.idPattern::matches)) throw BridgeFailure("提醒项目无效")
+            }
+        }.orEmpty()
         val selected = parseRows(items)
         val waiting = parseRows(queue)
         val targets = HashSet<String>()
@@ -804,7 +817,7 @@ class MainActivity : Activity() {
         Reminders.worker.execute {
             val written = runCatching {
                 reminders.channel()
-                reminders.replace(selected, waiting)
+                reminders.replace(selected, waiting, keepDelivered)
             }.isSuccess
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread

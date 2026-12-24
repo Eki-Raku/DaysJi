@@ -57,6 +57,59 @@ import {
 import Ocr from './Ocr'
 import './composer.css'
 
+function useComposerKeyboard(containerRef: React.RefObject<HTMLDivElement | null>) {
+  const [open, setOpen] = useState(false)
+
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport
+    const container = containerRef.current
+    let width = innerWidth
+    let height = innerHeight
+    let nativeVisible: boolean | undefined
+    let resized = false
+
+    // Focus alone also occurs with hardware keyboards. On Android the IME can close
+    // without a blur. Prefer the host signal, including for floating keyboards.
+    const measure = () => {
+      if (nativeVisible !== undefined) return
+      const focused = container?.contains(document.activeElement) &&
+        document.activeElement?.matches('textarea, input, [contenteditable="true"]')
+      if (Math.abs(innerWidth - width) > 20 || innerHeight >= height || (!focused && !resized)) {
+        width = innerWidth
+        height = innerHeight
+        resized = false
+      }
+      const threshold = Math.min(150, Math.max(100, height * 0.16))
+      resized = !!(focused || resized) && height - innerHeight >= threshold
+      const covered = viewport?.scale === 1 && document.documentElement.clientHeight - viewport.height >= threshold
+      setOpen(resized || covered)
+    }
+    const keyboard = ({ detail }: WindowEventMap['daysji-keyboard']) => {
+      if (typeof detail?.visible !== 'boolean') return
+      nativeVisible = detail.visible
+      setOpen(nativeVisible)
+    }
+    const reset = () => {
+      nativeVisible = undefined
+      resized = false
+      measure()
+    }
+    measure()
+    window.addEventListener('daysji-keyboard', keyboard)
+    window.addEventListener('resize', measure)
+    window.addEventListener('daysji-lock', reset)
+    viewport?.addEventListener('resize', measure)
+    return () => {
+      window.removeEventListener('daysji-keyboard', keyboard)
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('daysji-lock', reset)
+      viewport?.removeEventListener('resize', measure)
+    }
+  }, [containerRef])
+
+  return open
+}
+
 function useOverlayFocus(
   open: boolean,
   containerRef: React.RefObject<HTMLDivElement | null>,
@@ -402,12 +455,14 @@ function Write({ l }: { l: Layer }) {
   const [leaveMode, setLeaveMode] = useState<Exclude<LeaveAction, 'close'> | null>(null)
   const [editPlanConfirm, setEditPlanConfirm] = useState(false)
 
+  const composerRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const keyboardOpen = useComposerKeyboard(composerRef)
   const [preview, setPreview] = useState<{text: string; caret: number} | null>(null)
   useLayoutEffect(() => {
     const editor = bodyRef.current
     if (!editor || !preview) return
-    editor.setSelectionRange(preview.caret, preview.caret)
+    if (document.activeElement === editor) editor.setSelectionRange(preview.caret, preview.caret)
     if (preview.caret === preview.text.length) editor.scrollTop = editor.scrollHeight
   }, [preview])
   const dateBtnRef = useRef<HTMLButtonElement>(null)
@@ -694,7 +749,12 @@ function Write({ l }: { l: Layer }) {
         )
       }
     >
-      <div className="composer" data-private-draft={e.private || undefined}>
+      <div
+        ref={composerRef}
+        className="composer"
+        data-private-draft={e.private || undefined}
+        data-keyboard={keyboardOpen ? 'true' : undefined}
+      >
         <div className="composer-scroll">
           <div className="composer-header">
             <div className="composer-meta-row">
@@ -742,11 +802,16 @@ function Write({ l }: { l: Layer }) {
             </div>
           )}
 
-          <div className="composer-paper">
+          <div
+            className="composer-paper"
+            onClick={(ev) => {
+              if (ev.target !== ev.currentTarget || preview !== null) return
+              bodyRef.current?.focus({ preventScroll: true })
+            }}
+          >
             <textarea
               ref={bodyRef}
               className="composer-textarea"
-              data-focus
               placeholder="今天发生了什么？"
               rows={3}
               value={preview?.text ?? e.text}

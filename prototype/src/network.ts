@@ -4,7 +4,8 @@ import type { Entry } from './types'
 import { isSessionError, request, requestProfile, signOut, syncBook } from './sync'
 import { native, isNative } from './native'
 import { prompt, suggestion } from './provider'
-import { canonical, type Digest, type Profile, type Session } from './replica'
+import { canonical, keyOf, preferencesKey, type Digest, type Profile, type Session } from './replica'
+import { activeReminderDevices } from './reminderTargets'
 
 const manualFields = (state: Journal, id: string) => state.providers?.manualFields?.[id]
 type SyncReceipt = { snapshot: Journal; verified: boolean }
@@ -71,6 +72,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const [progress, setProgress] = useState('')
   const [rev, setRev] = useState(0)
   const [devices, setDevices] = useState<DeviceList>()
+  const [missingReceivers, setMissingReceivers] = useState<{ session: Session; ids: string[] }>()
   const lookup = useRef<{ session: Session; promise: Promise<Profile> }>(undefined)
   const expire = (session: Session) => {
     if (journal.get().session !== session || rejected.current === session) return
@@ -84,10 +86,18 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     const current = () => lookup.current?.promise === promise &&
       journal.get().session === session && rejected.current !== session
     const promise: Promise<Profile> = requestProfile(session).then((profile) => {
-      if (current()) setDevices({ session, items: profile.devices })
+      if (current()) {
+        const live = activeReminderDevices(profile.devices, session.deviceId)
+        if (live) setDevices({ session, items: profile.devices })
+        else {
+          setMissingReceivers(undefined)
+          setDevices({ session, failed: true })
+        }
+      }
       return profile
     }, (err) => {
       if (current()) {
+        setMissingReceivers(undefined)
         if (isSessionError(err)) expire(session)
         else setDevices((old) => ({ session, items: old?.session === session ? old.items : undefined, failed: true }))
       }
@@ -101,7 +111,12 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const refreshDevices = () => {
     const session = journal.get().session
     if (!session || rejected.current === session || active.current) return
-    void loadProfile(session).catch(() => {}) // List failures have their own retry, independent of sync.
+    void loadProfile(session).then((profile) => {
+      const ids = journal.get().pref.deviceIds
+      const live = activeReminderDevices(profile.devices, session.deviceId)
+      if (journal.get().session === session && live && ids?.length && !ids.some((id) => live.has(id)) &&
+          missingReceivers?.session !== session) setRev((n) => n + 1)
+    }).catch(() => {})
   }
   const revokeDevice = async (session: Session, id: string) => {
     if (journal.get().session !== session || rejected.current === session) return
@@ -114,9 +129,11 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     if (journal.get().session !== session) return
     // A response issued before revocation must never restore the revoked row.
     if (lookup.current?.session === session) lookup.current = undefined
+    setMissingReceivers(undefined)
     setDevices((old) => old?.session === session
       ? { ...old, items: old.items?.filter((device) => device.id !== id) }
       : old)
+    setRev((n) => n + 1)
   }
   const performSync = async () => {
     const before = journal.get()
@@ -127,11 +144,25 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     const valid = () => before === journal.get()
     try {
       let reconciled = false
+      let profile: Profile | undefined
       const updated = await syncBook(before, valid, (confirmed, total) => {
         // Early returns for privacy and vault reconciliation may save a partial snapshot.
         reconciled = true
         if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
-      }, loadProfile)
+      }, async (session) => (profile = await loadProfile(session)))
+      const ids = updated.pref.deviceIds
+      let missing: string[] | undefined
+      const live = activeReminderDevices(profile?.devices, session.deviceId)
+      if (valid() && reconciled && live && ids?.length && !ids.some((id) => live.has(id)) &&
+          !updated.meta?.conflicts.some((row) => keyOf(row) === preferencesKey)) {
+        // A receiver may have joined after the initial /me read. Confirm against a
+        // device list read after observing the synchronized preferences.
+        const latest = await loadProfile(session).catch((err: unknown) => {
+          if (isSessionError(err)) throw err
+        })
+        const confirmed = activeReminderDevices(latest?.devices, session.deviceId)
+        if (confirmed && !ids.some((id) => confirmed.has(id))) missing = ids
+      }
       if (valid()) {
         let applied = false
         const saved = await journal.change((s) => {
@@ -141,6 +172,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         })
         const snapshot = journal.get()
         if (saved && applied && snapshot.session === session) {
+          setMissingReceivers(missing ? { session, ids: missing } : undefined)
           setError(Object.keys(updated.meta?.blockedTransfers || {}).length
             ? '另一台设备新增或修改了关联计划，请核对后继续转私密'
             : '')
@@ -150,6 +182,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         }
       }
     } catch (err) {
+      if (journal.get().session === session) setMissingReceivers(undefined)
       if (isSessionError(err)) {
         // A local edit may have replaced the snapshot while the rejected session stayed the same.
         expire(session)
@@ -255,8 +288,16 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       clearTimeout(t)
     }
   }, [journal.session, expired, config?.allowed, chosen, id, entryRevision, manual])
+  const deviceList = devices?.session === journal.session ? devices : undefined
+  const live = journal.session && !deviceList?.failed &&
+    activeReminderDevices(deviceList?.items, journal.session.deviceId)
+  const ids = journal.pref.deviceIds
+  const receiverStatus = !journal.session || !ids ? 'available' : !ids.length ? 'off' :
+    !live ? 'unknown' : ids.some((id) => live.has(id)) ? 'available' :
+    missingReceivers?.session === journal.session && canonical(missingReceivers.ids) === canonical(ids)
+      ? 'missing' : 'unknown'
   return {
     sync, verifyNotification, expired, running, error, progress, refresh: () => setRev((n) => n + 1),
-    devices: devices?.session === journal.session ? devices : undefined, refreshDevices, revokeDevice,
+    devices: deviceList, receiverStatus, refreshDevices, revokeDevice,
   }
 }

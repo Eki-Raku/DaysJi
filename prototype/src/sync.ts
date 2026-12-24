@@ -11,10 +11,12 @@ import {
   type Replica,
   type Digest,
   type Change,
+  type Flags,
   completionConflict,
   canonical,
   fingerprint,
   keyOf,
+  preferencesKey,
   versionOf,
   publicRows,
   reconcile,
@@ -22,6 +24,7 @@ import {
   fresh,
   settle,
 } from './replica'
+import { activeReminderDevices } from './reminderTargets'
 import {
   recoveryCode, authorizedSecret, openSealed, encryptedChange, mergeSecret, reviewSecret, resolveSecret, type SealedBook,
   localForReview, quarantineDeletions,
@@ -127,7 +130,7 @@ export function signIn(s: Journal, session: Session, merge: boolean, prepared?: 
       ...pref,
       deviceIds,
       theme: s.pref.theme,
-      timeZone: pref.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+      timeZone: pref.timeZone || (first ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined),
     },
   }
 }
@@ -136,7 +139,15 @@ export function signOut(s: Journal, deleted = false): Journal {
   const shelves = { ...s.shelves },
     guest = shelves.local || blank()
   delete shelves.local
-  if (!deleted) shelves[s.session.userId] = shelf(s)
+  if (!deleted) {
+    const account = shelf(s)
+    const ids = account.pref.deviceIds
+    const previousReceiver = ids?.includes(s.session.deviceId) ? s.session.deviceId :
+      ids?.length === 1 && ids[0] === account.meta?.previousReceiver ? account.meta.previousReceiver : undefined
+    if (previousReceiver || account.meta?.previousReceiver)
+      account.meta = { ...(account.meta || fresh()), previousReceiver }
+    shelves[s.session.userId] = account
+  }
   return { ...guest, pref: { ...guest.pref, theme: s.pref.theme }, shelves }
 }
 
@@ -404,6 +415,37 @@ export async function syncBook(
     await push(batch)
     confirmed += batch.length
     progress?.(confirmed, total)
+  }
+  const lastReceiver = meta.previousReceiver
+  if (lastReceiver && !result.meta.conflicts.some((row) => keyOf(row) === preferencesKey)) {
+    const devices = activeReminderDevices(profile.devices, user.deviceId)
+    let settings = remote.find((row) => keyOf(row) === preferencesKey)
+    const stillSelected = () => {
+      const ids = !settings?.deleted && (settings?.value as Flags | null)?.deviceIds
+      return ids && ids.length === 1 && ids[0] === lastReceiver
+    }
+    if (settings && stillSelected() && devices && !devices.has(lastReceiver)) {
+      // Replay only the receiver change on the latest cloud preferences. A competing
+      // takeover or shutoff changes the version and wins if it reached the server first.
+      for (let attempt = 0; attempt < 2 && stillSelected(); attempt++) {
+        const base = settings.version
+        const value = { ...settings.value, deviceIds: [user.deviceId] }
+        const opId = await fingerprint([user.deviceId, preferencesKey, base, value])
+        const receipt: Response = await send('sync', {
+          changes: [{ opId, kind: settings.kind, id: settings.id, base, value, deleted: false }],
+        })
+        const confirmed: Row | undefined = receipt.items.find((row) => keyOf(row) === preferencesKey)
+        if (!confirmed || confirmed.version <= base ||
+            (!receipt.conflicts.length && canonical(confirmed.value) !== canonical(value)))
+          throw Error('通知接收设备尚未确认，请重试同步')
+        settings = confirmed
+        if (!receipt.conflicts.length) break
+      }
+      result.merged = result.merged.filter((row) => keyOf(row) !== preferencesKey)
+      if (!settings.deleted) result.merged.push(settings)
+      result.meta.versions[preferencesKey] = await versionOf(settings)
+    }
+    result.meta.previousReceiver = stillSelected() ? lastReceiver : undefined
   }
   if (next.secret)
     next.secret.version = remote.find((r) => r.kind === 'vault' && r.id === 'root')?.version || 0

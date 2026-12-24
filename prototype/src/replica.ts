@@ -68,9 +68,11 @@ export type Replica = {
   transfers?: Record<string, true>
   importing?: string
   legacyMissing?: boolean
+  previousReceiver?: string // Device-local evidence retained with the signed-out account shelf.
 }
 export const fresh = (): Replica => ({ versions: {}, conflicts: [], removed: [] })
 export const keyOf = (r: Pick<Row, 'kind' | 'id'>) => r.kind + '/' + r.id
+export const preferencesKey = 'preferences/main'
 export function canonical(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value)
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'

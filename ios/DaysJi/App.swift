@@ -195,6 +195,10 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                                                name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notifyTarget),
                                                name: NotificationTarget.changed, object: nil)
+        for name in [UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)),
+                                                   name: name, object: nil)
+        }
 
         // The packaged HTML also denies connections through its Content Security Policy.
         let rules = """
@@ -229,6 +233,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
+        updateTextSize()
         refreshAppearance()
         revealWhenSafe()
         notifyTarget()
@@ -394,7 +399,23 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateTextSize()
+        }
         if browser != nil { refreshAppearance() }
+    }
+
+    private func updateTextSize() {
+        guard pageReady else { return }
+        // The WebView's default rem does not track the system Dynamic Type setting.
+        let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: traitCollection)
+        browser.evaluateJavaScript("document.documentElement.style.fontSize = '\(min(size, 32))px'")
+    }
+
+    @objc private func keyboardChanged(_ note: Notification) {
+        guard pageReady else { return }
+        let visible = note.name == UIResponder.keyboardWillShowNotification
+        browser.evaluateJavaScript("window.dispatchEvent(new CustomEvent('daysji-keyboard',{detail:{visible:\(visible)}}))")
     }
 
     private func refreshAppearance() {
@@ -640,7 +661,8 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 let notifications = try JSONDecoder().decode([Reminder].self, from: buffer)
                 guard let rows = (args["waiting"] ?? []) as? [[String: Any]] else { throw DeviceError.invalid }
                 let waiting = try JSONDecoder().decode([Reminder].self, from: JSONSerialization.data(withJSONObject: rows))
-                let enabled = try await reminders.replace(notifications, waiting: waiting, request: request)
+                let keep = Set(args["keepDelivered"] as? [String] ?? [])
+                let enabled = try await reminders.replace(notifications, waiting: waiting, request: request, keepDelivered: keep)
                 reply(id, value: ["enabled": enabled])
             case "notificationTarget":
                 reply(id, value: ["id": NotificationTarget.take() as Any? ?? NSNull()])

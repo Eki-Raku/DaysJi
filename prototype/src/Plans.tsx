@@ -7,6 +7,7 @@ import { Sheet, Row, Empty, Segment, Feed, TimeField } from './ui'
 import { useApp, nice, type Layer } from './store'
 import { today, add, nextDue, planOccurrence, uid } from './model'
 import { planTime } from './offlineRules'
+import { receivesNotifications } from './reminderTargets'
 import { factView } from './factView'
 import { planLabel, PlanCard } from './Today'
 import { suggestion } from './Entries'
@@ -117,7 +118,7 @@ export function Plans() {
   )
 }
 function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
-  const { entries, pref, savePlan, vault, pop, notify, schedule, enabled } = useApp()
+  const { entries, pref, savePlan, vault, pop, notify, schedule, enabled, journal, network } = useApp()
   const src = entries.find((e) => e.id === (p?.source || l.source))
   const idea = !p && src && pref.ai ? suggestion(src) : undefined
   const [title, name] = useState(p?.title || src?.text.split(/[，。；\n]/)[0] || '')
@@ -360,6 +361,12 @@ function Rule({ plan: p, l }: { plan?: Plan; l: Layer }) {
               '私密计划不发送系统通知，解锁后可查看。'
             ) : isNative && !pref.due ? (
               '系统通知已关闭，仅在清单中显示。'
+            ) : isNative && network.receiverStatus === 'off' ? (
+              '已关闭通知接收，仅在清单中显示。'
+            ) : isNative && network.receiverStatus === 'missing' ? (
+              '账号没有有效的通知接收设备。可在「通知偏好」开启本机接收。'
+            ) : isNative && network.receiverStatus === 'unknown' && !receivesNotifications(journal) ? (
+              '暂时无法确认通知接收设备。'
             ) : !Number.isFinite(reminderAt) ? (
               '该日期在所选时区没有这一提醒时刻，请调整提醒时间。'
             ) : reminderPast ? (

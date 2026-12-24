@@ -412,6 +412,7 @@ main {
   height: 98%;
 }
 .week {
+  --day-size: clamp(31px, 1.65rem, 46px);
   margin: 19px 0 0;
   /* Use the card padding before the seven-day strip needs to scroll. */
   margin-inline: clamp(calc(-1 * var(--pad-card)), calc(50% - 168px), 0px);
@@ -431,8 +432,9 @@ main {
   color: var(--secondary);
 }
 .week span {
-  width: 31px;
-  height: 31px;
+  width: var(--day-size);
+  height: var(--day-size);
+  line-height: 1;
   font-weight: 630;
   letter-spacing: -0.02em;
 }

@@ -100,6 +100,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
   const [phase, change] = useState<'idle' | 'waiting' | 'recording' | 'discard' | 'ending'>('idle')
   const [message, tell] = useState('')
   const take = useRef<Take | null>(null)
+  const lastCaret = useRef<{ value: string; pos: number } | null>(null)
   const button = useRef<HTMLButtonElement | null>(null)
   const overlay = useRef<HTMLDivElement | null>(null)
   const exit = useRef<{ node: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null)
@@ -279,11 +280,22 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
     return () => observer.disconnect()
   }, [textarea])
 
+  useEffect(() => {
+    const field = textarea.current
+    if (!field) return
+    const reset = () => {
+      lastCaret.current = null
+    }
+    field.addEventListener('focus', reset)
+    return () => field.removeEventListener('focus', reset)
+  }, [textarea])
   async function start(pointer: number, y: number) {
     if (take.current || !canUseEditor()) return
     if (!isNative) return tell('请在手机应用中使用语音录入')
     clearExit()
     const field = textarea.current
+    const focused = !!field && document.activeElement === field
+    const remembered = !focused && lastCaret.current?.value === value ? lastCaret.current.pos : undefined
     const t: Take = {
       session: uid(),
       before: value,
@@ -294,8 +306,8 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       partial: '',
       previewing: false,
       deadline: 0,
-      start: field?.selectionStart ?? value.length,
-      end: field?.selectionEnd ?? value.length,
+      start: remembered ?? field?.selectionStart ?? value.length,
+      end: remembered ?? field?.selectionEnd ?? value.length,
     }
     take.current = t
     field?.blur()
@@ -328,10 +340,14 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       const at = latest === t.before ? t.start : latest.length
       const next = latest.slice(0, at) + text + latest.slice(latest === t.before ? t.end : at)
       finish(t)
+      lastCaret.current = { value: next, pos: at + text.length }
       write(next)
       requestAnimationFrame(() => {
-        if (!take.current && canUseEditor() && textarea.current?.value === next)
-          textarea.current.setSelectionRange(at + text.length, at + text.length)
+        const field = textarea.current
+        // Only update the DOM selection when already focused; setSelectionRange on
+        // a blurred textarea can steal focus and summon the soft keyboard on iOS.
+        if (!take.current && canUseEditor() && field && document.activeElement === field && field.value === next)
+          field.setSelectionRange(at + text.length, at + text.length)
       })
     } catch (e) {
       finish(t, e instanceof Error ? e.message : '未能转成文字，请重试')
