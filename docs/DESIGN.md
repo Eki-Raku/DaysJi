@@ -5,7 +5,7 @@ description: "A calm, trustworthy Material Design 3 system for 《大世记》, 
 
 ## Overview
 
-v1.1 · 2026-12-23 · [Interaction specification](./大世记产品信息架构与核心交互设计规范.md) · [Business requirements](./大世记应用业务需求大纲.md)
+v1.2 · 2026-12-24 · [Interaction specification](./大世记产品信息架构与核心交互设计规范.md) · [Business requirements](./大世记应用业务需求大纲.md)
 
 This file defines visual roles, dimensions, components and motion. The interaction specification defines navigation, state changes and acceptance scenarios. The Chinese labels below are shared across Android, iOS and the WeChat Mini Program.
 
@@ -15,7 +15,29 @@ The design system defaults to a **light paper-like theme** for comfortable long-
 
 The offline mobile build packages a single React DOM and TypeScript interface in Android WebView and iOS WKWebView. Native Kotlin and Swift handle device services. The browser demo retains fixtures. See the [mobile architecture decision](./大世记应用技术可行性设计方案.md).
 
+## Brand identity
+
+![大世记 and DaysJi lockups on paper and dark surfaces](./品牌标识.svg)
+
+The `logo.html` prototype pairs a sage pencil with a single round dot in the lettering. Use the [light master](../mobile/icon.svg) or [dark master](../mobile/icon-dark.svg). The app name is 大世记 in Chinese and DaysJi in English. 大事记 names a feature.
+
+| Element | Specification |
+|---|---|
+| Pencil | The 512 × 512 viewBox uses a +24° rotation about (256, 270) and a 12-unit downward translation. The point faces up and right. Extend the shaft beyond the lower edge to accommodate different launcher masks. |
+| Color | Sage `#5A7D63` with lit and shaded faces `#72967A` and `#45634D`. Warm paper `#FAF7F2`, wood `#EAD0AD`, graphite `#2E2A27`. On dark surfaces use a lighter graphite tip `#B8B2A8`. |
+| [大世记](../mobile/wordmark-zh.svg) | Fixed Noto Serif SC 700 outlines. The sage circle replaces the top stroke of the speech radical in 记. Keep its 7.5% em radius and 0.12 em spacing between characters in the lockup. |
+| [DaysJi](../mobile/wordmark-en.svg) | Fixed Inter 700 outlines. Keep the capital D and J, and place one sage dot over the lowercase i. Use each language independently. |
+| Appearance | Light lettering uses `#2A2521` with a `#5A7D63` dot. Dark lettering uses `#FAF7F2` with a `#72967A` dot and an icon tile of `#322E2A`. Monochrome lettering uses the same ink for the text and dot. |
+| In the app | Use the shared [Brand component](../prototype/src/Brand.tsx). Today uses a 40 px icon, 11 px gap and 21 px lettering. Settings uses 44 / 12 / 23 px horizontally. About stacks 72 / 10 / 25 px above the version. Announce the name once. The pencil and lettering form a single button in the heading. Tap or press Enter or Space to bounce the green dot on 记. The pencil follows with a small nod. Keep the text and navigation still. |
+| Distribution | Supply opaque square 1024 px PNGs to iOS, including the dark `#262320` tile. Android uses the center 72 dp of a 108 dp adaptive layer. The OS owns the launcher mask. Use the original 114 / 512 corner radius inside the app, a circle for avatars and the symbol alone at favicon size. |
+
+The wordmarks are offline artwork. Use system fonts for other text. Keep functional icons, illustrations, record stickers and notification symbols independent of the brand. Check the silhouette at 120, 80, 60, 40, 29 and 16 px. Verify both appearances and the header at 320 px width.
+
 ## Colors
+
+The shipped mobile theme uses [the stationery palette](../prototype/src/extras.css) over the base roles below. Use `#123A2E` for primary actions on light surfaces and `#C7E9A6` on dark surfaces. The brand palette applies to identity artwork only.
+
+### Base Material roles
 
 The palette is anchored in **Archival Ink Blue** (`#13345B` in light mode, `#ABC8F7` in dark mode) to convey trust, memory, and clarity, paired with a muted **Slate Secondary** for metadata/filters and a warm **Amber Ochre Tertiary** (`#442F00` / `#E8C178`) reserved strictly for milestone highlights and "On This Day" memory anchors.
 
@@ -209,7 +231,7 @@ Use the available window width after safe insets. At widths below 600, use four 
 
 - Compact navigation reads **今天 · 时间线 · ＋ · 大事记 · 提醒**. The central action announces 「记一条」. In the ordinary area on phones it opens 「手动录入」 and 「照片识别」 above the bar. In the private area it opens the editor directly. Preserve the selected destination. Place the gear 「设置」 in the top bar. A wide navigation rail keeps the same four destinations and a separate capture action.
 - Reserve safe space for the bottom bar, keyboard and WeChat capsule. Keep capture within thumb reach. Let text wrap and controls stack at larger sizes. Expand the hit box of small icons without overlap. A removable filter chip has a separately labeled remove action. A seven-day strip needs 336 units. In smaller spaces, scroll only the dates and keep the selected day in view.
-- On short screens, show the active OCR crop above its editable text, with a way back to the full page. Keep 「保存这条」 reachable above the keyboard.
+- Show the paper above the record list. Use the Today row for every candidate. Expand the current text fully and keep its decision next to the content. Open form controls only on edit.
 
 ```yaml
 spacing:
@@ -263,9 +285,11 @@ Keep one title per task. Put the available actions first. Show help when a choic
 | `DigestItem` | Period heading, editable monthly/yearly cover, milestone and source link. Show generated text separately from quoted text. | Open the original, edit or reset the cover to auto (without changing source records), add a milestone or 「从本期移除」. Collapse repeated entries with a visible expansion action. |
 | `DeadlineCard` | Object and action, target date and status, then configured and actual intervals. | Lead with 「确认完成」 and 「稍后提醒」. Stack actions if needed. Completion requires a date and a successful save. Time inputs use system time pickers and align at equal height centered with adjacent fields. |
 | `Login` | One 「登录」 title and equal buttons for Google and email. | Show the email form only after selection. Ask about importing records after verification. |
-| `CaptureSheet` | Privacy in the title bar. A calendar icon and date share a row with the record icon selector. Optional tools sit beside the writing area. | Open date granularity inside the date picker. Keep the bottom save action in reach above the keyboard. |
+| `CaptureSheet` | Use the lock in the title bar to set the destination without a dialog. A draft stays in its original area. Authenticate on the first protected write. A calendar icon and date share a row with the record icon selector. Optional tools sit beside the writing area. | Open date granularity inside the date picker. Keep the bottom save action in reach above the keyboard. |
 | `VoiceInput` | The note remains readable. A curved bottom scrim fades in and out below the note. | Show elapsed time and live input levels below the text. When native supplies partials, preview and replace while holding; commit once on release, restore on slide-up cancel, or insert only on final return when partials are unavailable. |
-| `OCRReviewPanel` | Original crop, editable text, date evidence, explicit privacy choice, and an off-by-default one-time AI enhancement toggle. | Local OCR runs without AI. Enabling the toggle runs one soft-glow sweep around its perimeter then rests (honors reduced motion) and sends nothing by itself. Pair uncertain text with a label; allow split, merge, per-item adoption/confirmation, and single-confirmed sending of chosen text or a flattened PNG preview with optional opaque masking (never private items or pages with private items). Use the full screen when space is tight. |
+| `PhotoStart` / `KmsPhotoEditor` | Choose local OCR or whole-page AI before capture. AI starts off. | With AI on, go straight from camera or gallery to the editor. Show masking tools, recipient and cost notice next to 「发送整页给 AI」. Only a tap sends the full flattened PNG, including areas outside the zoomed view. No selection or adoption screen. Never send existing drafts or private entries. |
+| `PhotoDock` | Return to the current tab after sending. Keep one draggable status tab clear of the header and navigation. | Snap to either edge. Show a scan, the number awaiting review or a retry indicator. Tap to check progress, review or return to the editor. Hide behind forms and clear on lock. |
+| `RecordRow` in photo review | Use the Today illustration, text, tags and date for each result. | Show the scope and actions on the current row only. A single 「通过」 commits the visible record. 「编辑」 opens corrections. Private items require authentication. Keep advanced tools under 「更多操作」 and draft actions in the exit drawer. |
 | `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore only after authorization. |
 
 ## Motion & Micro-interaction

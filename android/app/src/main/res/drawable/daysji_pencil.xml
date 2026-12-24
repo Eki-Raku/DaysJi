@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The central 72dp of the 108dp layer matches mobile/icon.svg (512 units).
+     Outer bleed keeps the shaft flush with circular and rounded launcher masks. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="768" android:viewportHeight="768">
+    <group android:translateX="128" android:translateY="140"
+        android:pivotX="256" android:pivotY="270" android:rotation="24">
+        <path android:fillColor="#F4DFC4" android:pathData="M172,272 L222,272 L242,156 L232,156 Z"/>
+        <path android:fillColor="#EAD0AD" android:pathData="M222,272 L290,272 L270,156 L242,156 Z"/>
+        <path android:fillColor="#DCBA8E" android:pathData="M290,272 L340,272 L280,156 L270,156 Z"/>
+        <path android:fillColor="#72967A" android:pathData="M172 272 C188 260, 206 260, 222 272 L222 820 L172 820 Z"/>
+        <path android:fillColor="#5A7D63" android:pathData="M222 272 C244 256, 268 256, 290 272 L290 820 L222 820 Z"/>
+        <path android:fillColor="#45634D" android:pathData="M290 272 C306 260, 324 260, 340 272 L340 820 L290 820 Z"/>
+        <path android:fillColor="#2E2A27" android:pathData="M232 156 L252 98 C254 93, 258 93, 260 98 L280 156 Z"/>
+        <path android:fillColor="#433D39" android:pathData="M232 156 L252 98 C253.5 94.5, 255 94, 256 94 L256 156 Z"/>
+    </group>
+</vector>

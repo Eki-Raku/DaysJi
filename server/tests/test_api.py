@@ -12,7 +12,7 @@ from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
 
-from server.ai import CompatibleModel
+from server.ai import PHOTO_INSTRUCTIONS, CompatibleModel
 from server.app import BODY_LIMIT, create_app
 from server.config import SMTP, Model, Settings
 
@@ -113,14 +113,15 @@ class API(unittest.TestCase):
                 self.assertIn(self.post("ai/photo", body | invalid, token).status_code, (403, 422))
             chat.assert_not_called()
             self.assertEqual(self.post("ai/photo", body, token).json(), {"output": '{"items":[]}'})
-            self.assertEqual(chat.call_args.args[1], body["content"])
+            self.assertEqual(chat.call_args.args[:2], (PHOTO_INSTRUCTIONS, body["content"]))
             for bad_image in ("data:image/jpeg;base64,/9j/AA==", "data:image/png;base64,SGVsbG8="):
                 self.assertEqual(self.post("ai/photo", body | {"kind": "image", "content": bad_image}, token).status_code, 422)
             png = ("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
                    "+A8AAQUBAScY42YAAAAASUVORK5CYII=")
             self.assertEqual(self.post("ai/photo", body | {"kind": "image", "content": png}, token).status_code, 200)
+            self.assertEqual(chat.call_args.args[2], 8192)
             parts = chat.call_args.args[1]
-            self.assertEqual(parts[0]["type"], "text")
+            self.assertEqual(parts[0], {"type": "text", "text": PHOTO_INSTRUCTIONS})
             self.assertEqual(parts[1:], [{"type": "image_url", "image_url": {"url": png}}])
 
             def revoke(*_):
@@ -578,6 +579,14 @@ class Transport(unittest.TestCase):
             message = client.send_message.call_args.args[0]
             self.assertEqual(message["To"], EMAIL)
             self.assertIn("123456", message.get_content())
+
+    def test_rejects_truncated_page_even_if_first_entry_is_valid_json(self):
+        choice = {"finish_reason": "length", "message": {"content": '{"items":[{"text":"第一条"}]}'}}
+        with patch("server.ai.httpx.Client") as client:
+            stream = client.return_value.__enter__.return_value.stream.return_value.__enter__.return_value
+            stream.iter_bytes.return_value = [json.dumps({"choices": [choice]}).encode()]
+            with self.assertRaisesRegex(ValueError, "incomplete page"):
+                CompatibleModel(MODEL).chat(PHOTO_INSTRUCTIONS, [{"type": "image_url"}], 8192)
 
     def test_compatible_https_wire_protocol_without_network(self):
         observed = []

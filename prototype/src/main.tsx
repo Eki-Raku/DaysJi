@@ -24,6 +24,7 @@ import { today } from './model'
 import { Timeline, Threads, ThreadLayers } from './Browse'
 import { Plans, PlanLayers } from './Plans'
 import { EntryLayers } from './Entries'
+import { PhotoDock } from './PhotoDock'
 import { Objects } from './Objects'
 import { Settings } from './Settings'
 import './style.css'
@@ -254,13 +255,18 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
                 <PenLine aria-hidden />
                 手动录入{draft && !draft.private && <small>继续草稿</small>}
               </button>
-              <button ref={photo} onClick={() => record('ocr')}>
+              <button ref={photo} onClick={() => record('ocr')} aria-label="照片识别">
                 <ScanLine aria-hidden />
                 照片识别
+                {store.photoTask.task && <small>{
+                  store.photoTask.task.status === 'ready' ? '待校对' :
+                  store.photoTask.task.status === 'running' ? '识别中' : '识别失败'
+                }</small>}
               </button>
             </div>
           )}
         </div>
+        <PhotoDock menuOpen={menuOpen} />
         {(leaving ? [...layers, leaving] : layers).map((l, i) => {
           // Keep the real parent in place behind an expanding page, including nested details.
           const active = l === layers.at(-1)

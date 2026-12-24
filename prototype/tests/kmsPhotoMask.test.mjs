@@ -132,6 +132,25 @@ test('全图尺寸、图层对齐及最后一像素不受源颜色影响', () =>
   assert.equal(padded.at(144, 193), transparent)
 })
 
+test('大图只等比例缩小遮盖后的完整画面，边角和不透明遮盖保留', () => {
+  const mask = new PhotoMask(size)
+  mask.stroke(point(0, 0), point(30, 30), 64, false)
+  mask.finish(true)
+  let attempts = 0
+  encode = (ctx) => {
+    if (++attempts === 1) return png + 'A'.repeat(6 * 1024 * 1024)
+    const { width, height } = ctx.canvas
+    assert.ok(width < size.width && height < size.height)
+    assert.ok(Math.abs(width / height - size.width / size.height) < .01)
+    assert.notEqual(ctx.at(0, 0), red)
+    assert.equal(ctx.at(width - 1, height - 1), red)
+    assert.equal(ctx.options.alpha, false)
+    return png
+  }
+  assert.equal(mask.renderPng(solid(red)), png)
+  assert.equal(attempts, 2)
+})
+
 test('橡皮擦只影响对应色块并逐笔撤销', () => {
   const mask = new PhotoMask(size)
   const source = solid(green)

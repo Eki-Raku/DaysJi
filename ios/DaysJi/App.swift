@@ -126,11 +126,18 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private var pageReady = false
     private var pageGeneration = 0
     private var vaultGeneration = 0
+    private var vaultAccessGeneration: Int?
     private var exportAuthorization: Int?
     private var recordExport: RecordExport?
     private var lastAppearance: Bool?
     private var barAppearance: Bool?
-    var scanID: String?
+    var scanRequest: ScanRequest?
+
+    var canReturnPickedImage: Bool {
+        pageReady && !backgrounded && vaultAccessGeneration == nil &&
+            UIApplication.shared.isProtectedDataAvailable &&
+            viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -178,6 +185,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         if local && pageReady {
             pageReady = false
             voice.cancelAll()
+            cancelScan(replyToPage: false)
         }
         decisionHandler(local ? .allow : .cancel)
     }
@@ -192,6 +200,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         pageReady = false
         pageGeneration += 1
         voice.cancelAll()
+        cancelScan(replyToPage: false)
         googleAuth.cancelPresentation()
         lastAppearance = nil
         invalidateExportAuthorization()
@@ -321,6 +330,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
 
     private func invalidateExportAuthorization() {
         vaultGeneration += 1
+        vaultAccessGeneration = nil
         exportAuthorization = nil
         if recordExport?.vaultGeneration != nil {
             cancelRecordExport("请重新验证后导出私密记录")
@@ -331,7 +341,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         guard let text = args["text"] as? String, let scope = args["private"] as? NSNumber,
               CFGetTypeID(scope) == CFBooleanGetTypeID() else { throw DeviceError.invalid }
         guard pageReady, !backgrounded, view.window?.windowScene?.activationState == .foregroundActive,
-              presentedViewController == nil, scanID == nil, recordExport == nil else {
+              presentedViewController == nil, scanRequest == nil, recordExport == nil else {
             reply(id, errorMessage: "请完成当前操作后再导出记录")
             return
         }
@@ -419,15 +429,22 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 let ordinary = try await store.load()
                 reply(id, value: ["ordinary": ordinary as Any? ?? NSNull()])
             case "unlock":
-                guard !backgrounded else { throw DeviceError.locked }
+                guard !backgrounded, scanRequest?.imageOnly != true else { throw DeviceError.locked }
                 invalidateExportAuthorization()
                 let attempt = vaultGeneration
+                vaultAccessGeneration = attempt
+                defer {
+                    if vaultAccessGeneration == attempt && exportAuthorization != attempt {
+                        vaultAccessGeneration = nil
+                    }
+                }
                 let vault = try await store.unlock()
                 guard attempt == vaultGeneration, !backgrounded else { throw DeviceError.locked }
                 exportAuthorization = attempt
                 reply(id, value: ["vault": vault as Any? ?? NSNull()])
             case "lock":
                 voice.cancelAll()
+                if scanRequest?.imageOnly == true { cancelScan() }
                 invalidateExportAuthorization()
                 await store.lock()
                 reply(id)
@@ -477,7 +494,15 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 guard !backgrounded else { throw DeviceError.scan }
                 guard let source = args["source"] as? String, ["camera", "photos"].contains(source)
                 else { throw DeviceError.invalid }
-                try await scan(id: id, camera: source == "camera")
+                let imageOnly: Bool
+                if let value = args["imageOnly"] {
+                    guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
+                    else { throw DeviceError.invalid }
+                    imageOnly = flag.boolValue
+                } else {
+                    imageOnly = false
+                }
+                try await scan(id: id, camera: source == "camera", imageOnly: imageOnly)
             case "scanImage":
                 guard !backgrounded, let image = args["image"] as? String else { throw DeviceError.scan }
                 try scanImage(id: id, image: image)

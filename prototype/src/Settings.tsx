@@ -1,5 +1,5 @@
 import { About, type InfoPage } from './About'
-import { BrandIcon } from './Brand'
+import { Brand } from './Brand'
 import { isNative, native } from './native'
 import { useOperation } from './operation'
 import { partition } from './journal'
@@ -163,8 +163,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
     <Sheet title="设置">
       <div className="settings-root">
         <div className="brand">
-          <BrandIcon />
-          <h2>大世记</h2>
+          <Brand />
         </div>
         <div className="settings-group">
           {isNative && (

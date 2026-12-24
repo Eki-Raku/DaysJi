@@ -73,13 +73,13 @@ internal class Scan(private val context: Context) {
         addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION)
     }
 
-    fun recognize(uri: Uri, capture: Capture?): JSONObject {
+    fun read(uri: Uri, capture: Capture?, imageOnly: Boolean): JSONObject {
         val image = try {
             decode(ImageDecoder.createSource(context.contentResolver, uri))
         } finally {
             capture?.delete(context)
         }
-        return recognize(image)
+        return recognize(image, imageOnly)
     }
 
     fun recognize(dataURL: String): JSONObject {
@@ -105,12 +105,15 @@ internal class Scan(private val context: Context) {
             }
         }
 
-    private fun recognize(image: Bitmap): JSONObject {
+    private fun recognize(image: Bitmap, imageOnly: Boolean = false): JSONObject {
         try {
             val compressed = ByteArrayOutputStream().use { output ->
                 check(image.compress(Bitmap.CompressFormat.JPEG, 85, output))
                 Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
             }
+            val result = JSONObject().put("image", "data:image/jpeg;base64,$compressed")
+            if (imageOnly) return result.put("lines", JSONArray()).put("boxes", JSONArray())
+
             val recognizer = TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
             val lines = try {
                 val text = Tasks.await(recognizer.process(InputImage.fromBitmap(image, 0)))
@@ -118,9 +121,7 @@ internal class Scan(private val context: Context) {
             } finally {
                 recognizer.close()
             }
-            val result = JSONObject()
-                .put("image", "data:image/jpeg;base64,$compressed")
-                .put("lines", JSONArray(lines.map { it.text }))
+            result.put("lines", JSONArray(lines.map { it.text }))
             val boxes = lines.mapNotNull { line ->
                 val box = line.boundingBox ?: return@mapNotNull null
                 val x = box.left.coerceIn(0, image.width)

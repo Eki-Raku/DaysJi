@@ -46,7 +46,7 @@ class MainActivity : Activity() {
         val cancellation = CancellationSignal()
     }
 
-    private data class ScanRequest(val id: String, var capture: Scan.Capture?)
+    private data class ScanRequest(val id: String, var capture: Scan.Capture?, val imageOnly: Boolean = false)
     private data class ExportRequest(val id: String, var text: String?, val generation: Long?)
     private data class Outcome(val value: Any?, val error: String?)
 
@@ -365,8 +365,12 @@ class MainActivity : Activity() {
                     voice.cancelAll()
                     lock()
                     reply(id, Outcome(null, null))
+                    if (scanRequest?.imageOnly == true) returnToForeground()
                 }
-                "scan" -> startScan(id, args.string("source"))
+                "scan" -> {
+                    val imageOnly = args.has("imageOnly") && args.boolean("imageOnly")
+                    startScan(id, args.string("source"), imageOnly)
+                }
                 "scanImage" -> scanImage(id, args.string("image"))
                 "voiceStart" -> voice.start(voiceSession(args)) { result -> replyVoice(id, result) }
                 "voiceStop" -> voice.stop(voiceSession(args)) { result -> replyVoice(id, result) }
@@ -588,6 +592,13 @@ class MainActivity : Activity() {
 
     private fun lock() {
         session.lock()
+        scanRequest?.takeIf { it.imageOnly }?.let { pending ->
+            scanResult = Outcome(null, null)
+            val capture = pending.capture
+            pending.capture = null
+            if (capture != null) runCatching { capture.delete(applicationContext) }
+            if (systemFlow == SystemFlow.CAMERA || systemFlow == SystemFlow.PHOTOS) finishActivity(IMAGE_REQUEST)
+        }
         exportAuthorization = null
         exportRequest?.takeIf { it.generation != null }?.text = null
         val attempt = authentication ?: return
@@ -662,7 +673,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startScan(id: String, source: String) {
+    private fun startScan(id: String, source: String, imageOnly: Boolean) {
         if (!interactive() || background || systemFlow != null || scanRequest != null) {
             throw BridgeFailure("请完成当前操作后再导入图像")
         }
@@ -674,7 +685,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             throw BridgeFailure("无法创建拍照临时文件")
         }
-        scanRequest = ScanRequest(id, capture)
+        scanRequest = ScanRequest(id, capture, imageOnly)
         systemFlow = if (capture == null) SystemFlow.PHOTOS else SystemFlow.CAMERA
         try {
             if (capture == null) {
@@ -702,11 +713,16 @@ class MainActivity : Activity() {
             finishExport(resultCode, data?.data)
             return
         }
-        if (requestCode != IMAGE_REQUEST) return
+        if (requestCode != IMAGE_REQUEST ||
+            (systemFlow != SystemFlow.CAMERA && systemFlow != SystemFlow.PHOTOS)) return
+        systemFlow = null
         val pending = scanRequest ?: return
+        if (scanResult != null) {
+            returnToForeground()
+            return
+        }
         val capture = pending.capture
         pending.capture = null
-        systemFlow = null
         if (resultCode == RESULT_CANCELED) {
             capture?.delete(applicationContext)
             completeScan(null, null)
@@ -719,9 +735,15 @@ class MainActivity : Activity() {
             return
         }
         Scan.worker.execute {
-            val result = runCatching { scan.recognize(uri, capture) }.getOrNull()
+            val result = runCatching { scan.read(uri, capture, pending.imageOnly) }.getOrNull()
             runOnUiThread {
-                if (scanRequest === pending) completeScan(result, if (result == null) "无法识别图像，请重试" else null)
+                if (scanRequest !== pending || scanResult != null) return@runOnUiThread
+                val error = when {
+                    result != null -> null
+                    pending.imageOnly -> "无法读取选择的图像，请重试"
+                    else -> "无法识别图像，请重试"
+                }
+                completeScan(result, error)
             }
         }
     }

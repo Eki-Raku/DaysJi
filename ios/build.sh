@@ -14,8 +14,10 @@ perl -0777 -pe '
     or die "Missing HTML head\n";
 ' "$page" > "$packaged_page"
 cmp -s "$packaged_page" DaysJi/index.html || cp "$packaged_page" DaysJi/index.html
-cmp -s ../mobile/icon.png DaysJi/Assets.xcassets/AppIcon.appiconset/icon.png ||
-    cp ../mobile/icon.png DaysJi/Assets.xcassets/AppIcon.appiconset/
+for icon in icon.png icon-dark.png; do
+    cmp -s "../mobile/$icon" "DaysJi/Assets.xcassets/AppIcon.appiconset/$icon" ||
+        cp "../mobile/$icon" DaysJi/Assets.xcassets/AppIcon.appiconset/
+done
 xcodegen generate
 xcodebuild -project DaysJi.xcodeproj -scheme DaysJi -configuration Debug -derivedDataPath build \
     "$@" "DAYSJI_API_URL=${DAYSJI_API_URL-}" build

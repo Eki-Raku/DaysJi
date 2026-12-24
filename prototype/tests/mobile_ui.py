@@ -28,13 +28,13 @@ HOST = """ordinary => {
 }"""
 
 
-def open_app(browser, entries, width, height, providers=None, *, plans=None):
+def open_app(browser, entries, width, height, providers=None, *, plans=None, theme="系统"):
     pg = browser.new_page(
         viewport={"width": width, "height": height}, locale="zh-CN",
         is_mobile=True, has_touch=True, timezone_id="Asia/Shanghai",
     )
     pg.set_default_timeout(8000)
-    journal = {"data": {"entries": entries, "chains": [], "plans": plans or []}, "pref": {"theme": "系统"}, "drafts": []}
+    journal = {"data": {"entries": entries, "chains": [], "plans": plans or []}, "pref": {"theme": theme}, "drafts": []}
     if providers:
         journal["providers"] = providers
     pg.add_init_script(f"({HOST})({json.dumps(json.dumps(journal))})")
@@ -164,8 +164,10 @@ def ocr_back(pg):
     pg.mouse.move(165, 130, steps=6)
     pg.mouse.up()
     button(panel, "从相册选择").tap()
-    item = panel.locator("textarea.ocr-textarea").first
-    item.fill("校对后的看房内容")
+    button(panel, "编辑").tap()
+    panel.locator("textarea.ocr-textarea").fill("校对后的看房内容")
+    button(panel, "完成").tap()
+    item = panel.locator(".review-entry[data-current] .rec strong")
     pg.mouse.move(8, 150)
     pg.mouse.down()
     pg.mouse.move(180, 150, steps=8)
@@ -174,12 +176,12 @@ def ocr_back(pg):
     dialog = pg.get_by_role("alertdialog", name="尚未完成校对")
     assert pg.evaluate("window.daysjiBack()")
     button(dialog, "继续校对").last.tap()
-    assert item.input_value() == "校对后的看房内容"
+    assert item.text_content() == "校对后的看房内容"
     assert pg.evaluate("window.daysjiBack()")
     pg.evaluate("window.failNext = 'unlock'")
-    button(dialog, "安全留作草稿").tap()
+    button(dialog, "留作草稿").tap()
     button(dialog, "重试留作草稿").wait_for()
-    assert item.input_value() == "校对后的看房内容"
+    assert item.text_content() == "校对后的看房内容"
     button(dialog, "放弃进度并退出").tap()
     button(pg, "记一条").wait_for()
     assert not panel.count()

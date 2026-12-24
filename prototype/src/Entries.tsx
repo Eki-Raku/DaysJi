@@ -31,6 +31,7 @@ import type { Entry, Unit } from './types'
 import {
   buildDraftPayload,
   canSaveComposer,
+  composerTargetsPrivate,
   createComposerSnapshot,
   formatEntryDateLabel,
   getDatePrecision,
@@ -46,13 +47,14 @@ import {
   isUnoccurredText,
   mergeInferredFields,
   parseTags,
+  prepareComposerSave,
   resolveDetailMotif,
   switchDatePrecision,
   type ComposerEntry,
   type LeaveAction,
   type PlanMoveMode,
 } from './composerLogic'
-import Ocr, { type OcrHandle } from './Ocr'
+import Ocr from './Ocr'
 import './composer.css'
 
 function useOverlayFocus(
@@ -320,8 +322,8 @@ function EntryDatePicker({
 
 function Write({ l }: { l: Layer }) {
   const app = useApp()
-  const { entries, chains, plans, clear, pop, notify, push, ask, vault, pref, setDraft, setDate, tab } = app
-  const { save: saveEntry, authenticate } = app
+  const { entries, chains, plans, clear, pop, notify, push, vault, pref, setDraft, setDate, tab } = app
+  const { save: saveEntry } = app
 
   const src = entries.find((item) => item.id === l.source)
   const editing = entries.find((item) => item.id === l.id) as ComposerEntry | undefined
@@ -340,6 +342,7 @@ function Write({ l }: { l: Layer }) {
     const base: ComposerEntry = editing
       ? {
           ...editing,
+          draftPrivate: undefined,
           icon: editing.icon && isMotif(editing.icon) ? editing.icon : undefined,
         }
       : hasRestoredDraft && rawDraft
@@ -445,6 +448,8 @@ function Write({ l }: { l: Layer }) {
   }, [e, tags, chain, remind, editing, setDraft, clear])
 
   const parsedTags = parseTags(tags)
+  const toPrivate = composerTargetsPrivate(e)
+  const changed = toPrivate !== Boolean(e.private)
   const autoPreview = autoKind({ text: e.text, tags: parsedTags })
   const previewMotif = e.icon && isMotif(e.icon) ? e.icon : autoPreview
   const hasText = hasMeaningfulText(e.text)
@@ -485,15 +490,7 @@ function Write({ l }: { l: Layer }) {
     try {
       const text = e.text.trim()
       const dateValue = e.date.trim()
-      const changed = !!e.private !== vault
-
-      if (e.private && changed) {
-        const verified = await authenticate()
-        if (!verified) {
-          setSaveError('未完成身份验证，当前内容已保留，请重试')
-          return
-        }
-      }
+      const prepared = prepareComposerSave(e, chain, remind)
 
       const isUnoccurred = isUnoccurredText(text)
       const isFuture = isFutureEntryDate(dateValue, today)
@@ -508,12 +505,12 @@ function Write({ l }: { l: Layer }) {
         touched: touchedFieldsRef.current,
         inferred: attrs,
         isEditing: Boolean(editing),
-        enabled: Boolean(pref.ai || e.private),
+        enabled: Boolean(pref.ai || toPrivate),
         isUnoccurred: isUnoccurred || isFuture,
       })
 
       const next: ComposerEntry = {
-        ...e,
+        ...prepared.entry,
         date: dateValue,
         pending: isFuture || isUnoccurred,
         title: editing && text === editing.text ? editing.title : undefined,
@@ -523,13 +520,11 @@ function Write({ l }: { l: Layer }) {
         action: merged.action,
         icon: e.icon && isMotif(e.icon) ? e.icon : undefined,
       }
-      delete next.draftChain
-      delete next.draftRemind
       if (!next.icon) delete next.icon
 
-      let link = chain
+      let link = prepared.chain
       if (
-        (pref.ai || e.private) &&
+        (pref.ai || toPrivate) &&
         !editing &&
         !initRef.current?.manual &&
         !Object.values(touchedFieldsRef.current).some(Boolean) &&
@@ -545,9 +540,8 @@ function Write({ l }: { l: Layer }) {
             (c) => !c.hidden && entries.some((a) => a.object === merged.object && c.ids.includes(a.id)),
           )?.id || ''
       }
-      if (changed) next.source = undefined
-
-      const ok = await saveEntry(next, l.chain ? link : link || undefined)
+      // The journal handles scoped authentication and persistence in the same save.
+      const ok = await saveEntry(next, !changed && l.chain ? link : link || undefined)
       if (!ok) {
         setSaveError('保存未完成，已保留当前内容，请重试')
         return
@@ -558,10 +552,10 @@ function Write({ l }: { l: Layer }) {
       if (!returning && tab === '今天' && next.date.length === 10 && !changed) setDate(next.date)
       if (returning) pop()
       else clear()
-      if (remind && !changed) push({ page: 'rule', source: next.id })
+      if (prepared.remind) push({ page: 'rule', source: next.id })
       else if (!changed && !editing && pref.ai && suggestion(next)) push({ page: 'entry', id: next.id })
       notify(
-        changed ? '已保存到私密区' : editing ? '已更新记录' : '已保存到本机',
+        changed ? (toPrivate ? '已保存到私密区' : '已保存到普通区') : editing ? '已更新记录' : '已保存到本机',
         changed || (returning && editing) ? undefined : next.id,
       )
     } catch (err) {
@@ -592,14 +586,6 @@ function Write({ l }: { l: Layer }) {
     setSaving(true)
     setSaveError('')
     try {
-      if (e.private && !!e.private !== vault) {
-        const verified = await authenticate()
-        if (!verified) {
-          setLeaveMode(null)
-          setSaveError('未完成身份验证，草稿尚未保存，当前内容已保留')
-          return
-        }
-      }
       const ok = await setDraft(buildDraftPayload(e, tags, chain, remind))
       if (!ok) {
         setLeaveMode(null)
@@ -674,35 +660,10 @@ function Write({ l }: { l: Layer }) {
 
   const flip = () => {
     if (savingRef.current) return
-    const toPrivate = !e.private
-    ask(
-      toPrivate ? '使用私密区？' : '转为普通草稿？',
-      isNative
-        ? toPrivate
-          ? '保存和保留草稿时将验证本人身份。私密同步需单独开启。'
-          : '保存后将在本机普通区展示。'
-        : toPrivate
-          ? '网页演示不含加密，刷新后清空，请勿输入真实隐私。'
-          : '保存后将在普通区展示。',
-      toPrivate ? (isNative ? '使用私密区' : '模拟解锁') : '转为普通',
-      () => {
-        void (async () => {
-          if (toPrivate && !vault) {
-            const verified = await authenticate()
-            if (!verified) {
-              notify('未完成身份验证，仍保留在普通区')
-              return
-            }
-          }
-          patch({ private: toPrivate, source: undefined })
-          join('')
-          alarm(false)
-        })()
-      },
-    )
+    patch({ draftPrivate: changed ? undefined : !toPrivate })
   }
 
-  const title = editing ? '编辑记录' : src || chain ? '续记' : hasRestoredDraft ? '继续草稿' : '记一条'
+  const title = editing ? '编辑记录' : src || (!changed && chain) ? '续记' : hasRestoredDraft ? '继续草稿' : '记一条'
   const bottomLabel = saving ? '保存中…' : editing ? '保存修改' : '保存记录'
   const hasExtraValues = Boolean(parsedTags.length || e.object.trim() || e.action.trim())
   const dateLabel = composerDateLabel(e.date)
@@ -720,11 +681,15 @@ function Write({ l }: { l: Layer }) {
         ) : (
           <button
             type="button"
-            className={`composer-scope${e.private ? ' composer-scope--private' : ''}`}
+            className={`composer-scope${toPrivate ? ' composer-scope--private' : ''}`}
+            aria-pressed={toPrivate}
+            onMouseDown={(event) => {
+              if (document.activeElement === bodyRef.current) event.preventDefault()
+            }}
             onClick={flip}
           >
-            {e.private ? <LockKeyhole size={15} aria-hidden /> : <LockKeyholeOpen size={15} aria-hidden />}
-            <span>{e.private ? '私密' : '普通'}</span>
+            {toPrivate ? <LockKeyhole size={15} aria-hidden /> : <LockKeyholeOpen size={15} aria-hidden />}
+            <span>{toPrivate ? '私密' : '普通'}</span>
           </button>
         )
       }
@@ -759,7 +724,7 @@ function Write({ l }: { l: Layer }) {
                 <ChevronDown size={13} aria-hidden className="composer-caret" />
               </button>
             </div>
-            {chain && (
+            {chain && !changed && (
               <button type="button" className="composer-chain-chip" onClick={() => join('')}>
                 <span>加入「{chains.find((c) => c.id === chain)?.name || '事件链'}」</span>
                 <X size={13} aria-hidden />
@@ -817,7 +782,7 @@ function Write({ l }: { l: Layer }) {
                 <span>标签</span>
                 {!extra && hasExtraValues && <i className="composer-tool-dot" aria-hidden />}
               </button>
-              {!!e.private === vault && (
+              {!changed && (
                 <button
                   type="button"
                   className="composer-tool-chip"
@@ -830,7 +795,7 @@ function Write({ l }: { l: Layer }) {
               )}
             </div>
           </div>
-          {remind && !!e.private === vault && <p className="composer-remind-note">保存后设置提醒</p>}
+          {remind && !changed && <p className="composer-remind-note">保存后设置提醒</p>}
           {mode === 'draft' && (
             <button
               type="button"
@@ -1698,20 +1663,16 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
   const app = useApp()
   const { entries, pop, notify } = app
   const { save: saveEntry } = app
-  const ocrRef = useRef<OcrHandle>(null)
   if (l.page === 'ocr')
     return (
-      <Sheet title="照片识别" onClose={() => (ocrRef.current ? ocrRef.current.requestClose() : pop())}>
-        <Ocr
-          ref={ocrRef}
-          entries={entries}
-          onSave={async (e) => {
-            if (!(await saveEntry(e))) throw new Error('保存未完成，请重试')
-            notify('已保存这条')
-          }}
-          onClose={pop}
-        />
-      </Sheet>
+      <Ocr
+        entries={entries}
+        onSave={async (e) => {
+          if (!(await saveEntry(e))) throw new Error('保存未完成，请重试')
+          notify('已保存这条')
+        }}
+        onClose={pop}
+      />
     )
   if (l.page === 'write') return <Write l={l} />
   const e = entries.find((a) => a.id === l.id)

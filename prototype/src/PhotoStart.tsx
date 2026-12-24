@@ -11,6 +11,7 @@ export interface PhotoStartProps {
   resume: () => void
   manual: () => void
   notices: ReactNode
+  enhanced: boolean
   enhance: ReactNode
 }
 
@@ -211,8 +212,10 @@ export default function PhotoStart({
   manual,
   notices,
   enhance,
+  enhanced,
 }: PhotoStartProps) {
   const disabled = Boolean(scanning) || reading || busy
+  const progress = enhanced ? '正在打开照片…' : '正在识别…'
 
   return (
     <section className="ocr-capture-stage photo-start" aria-label="获取纸质笔记">
@@ -230,7 +233,7 @@ export default function PhotoStart({
           <ScanPageArt />
           <span className="ps-camera-pill">
             <Camera size={18} aria-hidden="true" />
-            <span>{scanning === 'camera' ? '正在识别…' : '拍照识别'}</span>
+            <span>{scanning === 'camera' ? progress : '拍照识别'}</span>
           </span>
         </button>
 
@@ -243,7 +246,7 @@ export default function PhotoStart({
           onClick={() => scan('photos')}
         >
           <ImageIcon size={18} aria-hidden="true" />
-          <span>{scanning === 'photos' ? '正在识别…' : '从相册选择'}</span>
+          <span>{scanning === 'photos' ? progress : '从相册选择'}</span>
         </button>
       </div>
 

@@ -42,12 +42,14 @@ function pinchGeometry(points: Point[]) {
 // PhotoCanvas and brush controls from KnowMyShare's kms/ui/PhotoEditor.kt (8e9f257).
 export function KmsPhotoEditor({
   image,
+  restoredMask,
   disabled,
   onPreview,
 }: {
   image: string
+  restoredMask?: PhotoMask
   disabled: boolean
-  onPreview: (png: string, dirty: boolean) => void
+  onPreview: (png: string, dirty: boolean, mask?: PhotoMask) => void
 }) {
   const stage = useRef<HTMLCanvasElement>(null)
   const photo = useRef<Photo | undefined>(undefined)
@@ -100,7 +102,7 @@ export function KmsPhotoEditor({
     } catch {
       setError('无法生成预览，请重试或重新选图')
     }
-    notify.current(png, current.mask.dirty)
+    notify.current(png, current.mask.dirty, current.mask)
   }, [paint])
 
   const endGesture = useCallback(
@@ -147,7 +149,7 @@ export function KmsPhotoEditor({
         source.drawImage(decoded, 0, 0, size.width, size.height)
         photo.current = {
           source: source.canvas,
-          mask: new PhotoMask(size),
+          mask: restoredMask ?? new PhotoMask(size),
           frame: { width: canvas.clientWidth, height: canvas.clientHeight },
         }
         setSize(size)
@@ -163,7 +165,7 @@ export function KmsPhotoEditor({
     if (image.startsWith('data:image/')) decoded.src = image
     else unreadable()
     return releaseDecoded
-  }, [image, attempt, endGesture, publish])
+  }, [image, restoredMask, attempt, endGesture, publish])
 
   useLayoutEffect(() => {
     const canvas = stage.current
@@ -391,7 +393,9 @@ export function KmsPhotoEditor({
             aria-label={tool === 'eraser' ? '橡皮擦大小' : '马赛克大小'}
             onChange={(event) => setTips({ ...tips, [tool]: Number(event.target.value) })}
           />
-          <span>{diameter} px</span>
+          <span className="kms-tip-size" aria-hidden="true">
+            <i style={{ width: Math.min(28, Math.max(4, diameter / 3)) }} />
+          </span>
         </label>
       )}
       {error && (

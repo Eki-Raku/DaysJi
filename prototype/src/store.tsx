@@ -9,6 +9,7 @@ import { today, uid, nextDue, refreshToday, zonedTime } from './model'
 import { useJournal, type loadJournal } from './journal'
 import { isNative, native } from './native'
 import { useNetwork } from './network'
+import { usePhotoTask } from './photoTask'
 import { derivedChains, evidenceFor, revise } from './insights'
 import { organize } from './offlineRules'
 
@@ -116,6 +117,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   }
   const notify = (text: string, entry?: string) => setToast({ text, entry })
   const journal = useJournal(start, notify)
+  const photoTask = usePhotoTask(journal, vault)
   const network = useNetwork(journal)
   const previousOwner = useRef(journal.session?.userId)
   useEffect(() => {
@@ -381,6 +383,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     reset,
     cover,
     draft,
+    photoTask,
     journal,
     network,
     authenticate: journal.unlock,

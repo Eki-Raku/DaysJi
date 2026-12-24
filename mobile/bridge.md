@@ -7,7 +7,7 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 - unlock() → {vault:string|null}，每次新会话通过系统生物识别或设备凭据，解密已有私密区，首次为空。未设屏幕锁拒绝。设备文件加密密钥留在原生层。私密同步密钥随受保护的分区解锁，仅用于客户端加解密。
 - save({ordinary:string,vault?:string}) → null。若未传 vault，绝对不能覆盖盘上已有私密数据。传入则必须在认证后加密保存。两个分区单文件原子写入，普通区也加密，禁止备份。拒绝静默丢数据。
 - lock() → null 清除认证状态与临时私密密钥。App 进入后台原生自行锁定并遮罩，调用 window.daysjiEvent?.('background') 通知 JS 清除，回到前台调用 window.daysjiEvent?.('foreground')。原生认证弹窗、相机和照片选择过程中不能弄丢当前前台编辑器或 OCR 请求，私密区不可调相机。
-- scan({source:"camera"|"photos"}) → {image:string,lines:string[]}，image 是纠正方向且压缩过的 JPEG data URL，长边不超过 1800。取消返回 null。无字可返回空数组。可附带与行一一对应的归一化坐标 boxes。清理临时文件，不落入相册，端内中文 OCR。
+- `scan({source:"camera"|"photos",imageOnly?:boolean})` 返回 `{image:string,lines:string[],boxes?:Box[]}`。默认本机中文 OCR，可附归一化行坐标。开启整页 AI 时传 `imageOnly:true`，两端只返回纠正方向的 JPEG data URL（长边至多 1800 像素），行和坐标为空，不执行本机 OCR 或上传。取消返回 null，清理临时文件，不写入相册。
 - notifications({request:boolean,items:[{id:string,at:number}]}) → {enabled:boolean}，at 为未来毫秒时间戳。request=true 时才触发系统通知授权。每次替换本应用的提醒，空数组清理。使用通用文案「大世记」「今天有一件事待查看」，无其他内容。最多 48 条，无网络。点击后按有效标识进入计划或回顾，失效时提示内容已更新。标识绑定接收设备、提醒时间、期次和内容版本，即使触发时刻相同也要重新校验。更新失败时可从「通知偏好」重试。
 - theme({dark:boolean}) → null，系统栏深浅色。Android 系统返回键调 window.daysjiBack()，返回 false 才退出。页面不自行处理通知以外的原生跳转。
 
@@ -29,6 +29,6 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 | `exportRecords({text,private})` | 通过系统保存面板输出选定分区的 JSON 原文。私密导出先重新验证。取消不算成功 |
 | `googleAuth({device,token?})` | 原生宿主申请一次性挑战并调起系统登录。无 token 时返回大世记会话，传已有会话 token 时须再次验证同一 Google 用户并注销账号。Google 凭证始终由宿主直接发往配置的服务端 |
 | `cloud({op,token?,body})` | 仅支持[服务端接口](../server/README.md)中的常规操作（含照片识别一次性 AI 增强 `ai/photo`，其他端点仍拒绝图片）。Google 验证和注销仅由原生宿主调用。地址在构建时由 `DAYSJI_API_URL` 指定，空配置返回未配置提示 |
-| `inference({base,key,model?,text?,photo?})` | 请求手机所选的 HTTPS 服务。无 `text` 与 `photo` 时获取模型列表；有 `text` 时仅提交已授权的已保存普通原文片段；照片识别一次性 AI 增强传 `photo`（同 `{kind:"text"\|"image",content:string,provider:string,confirmed:true}` 代替 `text`），仅该通路接受图片，其他端点与调用仍拒绝图片。自选与账号通路的图片均为 KMS 同规格的扁平 PNG，含用户遮盖、无原图元数据，最大 4 MiB。密钥不进入账号同步 |
+| `inference({base,key,model?,text?,photo?})` | 无正文或照片时列出模型。后台整理只用 `text` 传授权的已保存普通原文片段。新照片只用 `photo: {kind:"image",content:string,provider:string,confirmed:true}`。自选与账号渠道都只发送合成遮盖的完整 PNG，去除元数据，最大 4 MiB。整页请求时限 60 秒，截断结果视为失败，密钥不进入账号同步 |
 
 本机记录与账号资料按所属用户分别保存。退出后可用同一账号重新登录接续尚未同步的资料。私密资料在解锁时同步，未授权设备需要恢复码或已授权设备生成的临时码。锁定后不得用空白私密区替换云端密文。

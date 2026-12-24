@@ -143,7 +143,8 @@ test('Android 和 iOS 自选提取指令约定相同字段，照片仍用单独�
     assert.match(source, /people（人物）、places（地点）、objects（物品）/)
     assert.match(source, /eventTime（主要事项的完整原文时间表达）/)
     assert.match(source, /不要换算日期/)
-    assert.match(source, /你负责校对纸质笔记/)
+    assert.match(source, /你负责识读纸质笔记/)
+    assert.match(source, /完整识读整页，按纸面阅读顺序输出/)
   }
 })
 

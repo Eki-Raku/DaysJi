@@ -422,6 +422,7 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
 
   const items: ParsedOcrItem[] = []
   let pendingAnchor: Omit<ParsedOcrItem, 'text'> | null = null
+  let listAnchor: Omit<ParsedOcrItem, 'text'> | null = null
 
   const pushItem = (item: ParsedOcrItem) => {
     item.riskReason = appendMultiClauseHint(item.riskReason, item.text, item.riskFlags)
@@ -433,22 +434,34 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
     const raw = lines[i]?.trim() ?? ''
     if (!raw) continue
 
+    // Preserve the original in sourceLines. Only unambiguous list markers
+    // start new records. A decimal, a date, or a wrapped sentence stays intact.
+    const marker =
+      /^(?:[•●▪]|[-*]\s+|[（(]\d{1,2}[)）]|\d{1,2}(?:[、)）]|[.．](?!\s*[0-9０-９])))\s*(?=\S)/u.exec(raw)
+    const body = marker ? raw.slice(marker[0].length) : raw
+    const heading = /^(?:date|日期)\s*[:：]\s*(.*)$/i.exec(body)
+    if (heading && !heading[1]) {
+      pendingAnchor = listAnchor = null
+      continue
+    }
+
     // 1. Check standalone year header (e.g., "2025" / "2025年" / "页眉：2025")
-    const yearHeader = matchYearHeader(raw)
+    const yearHeader = matchYearHeader(heading?.[1] ?? body)
     if (yearHeader) {
       if (headerYear === null) headerYear = yearHeader.year
       contextYear = yearHeader.year
       contextMonth = null
       lastMonthInContext = null
       contextLabel = yearHeader.label
-      pendingAnchor = null
+      pendingAnchor = listAnchor = null
       continue
     }
 
     // 2. Check date prefix
-    const dm = matchDatePrefix(raw)
+    const dm = matchDatePrefix(heading?.[1] ?? body)
 
     if (dm) {
+      listAnchor = null
       let date = '待定'
       let precision: DatePrecision = 'pending'
       let riskReason = '请核对日期与文字'
@@ -587,7 +600,25 @@ export function parseOcrLines(lines: string[]): ParseOcrResult {
       continue
     }
 
-    // 3. No date prefix on this line
+    // 3. A standalone date can head a list. A dated sentence does not
+    // supply a date for an unrelated list that follows it.
+    if (marker) {
+      if (pendingAnchor) listAnchor = pendingAnchor
+      const date = listAnchor ?? {
+        date: '待定',
+        precision: 'pending' as const,
+        riskFlags: ['missing-date'] as RiskFlag[],
+        riskReason: '日期待定',
+      }
+      pushItem({
+        ...date,
+        riskFlags: [...date.riskFlags],
+        lineRefs: [...(pendingAnchor?.lineRefs ?? []), lineNo],
+        text: body,
+      })
+      pendingAnchor = null
+      continue
+    }
     if (pendingAnchor) {
       pushItem({
         ...pendingAnchor,

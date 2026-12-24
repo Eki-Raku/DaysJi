@@ -277,11 +277,11 @@ def create_app(
         check_access()
         content = body.material()
         try:
-            output = CompatibleModel(settings.model).chat(PHOTO_INSTRUCTIONS, content, 3000)
+            output = CompatibleModel(settings.model).chat(PHOTO_INSTRUCTIONS, content, 8192 if body.kind == "image" else 3000)
             if not isinstance(output, str) or not output.strip() or len(output) > 32768:
                 raise ValueError()
         except Exception:
-            raise APIError(502, "AI 校对未完成，请检查模型是否支持所选内容") from None
+            raise APIError(502, "识别未完成，请重试或检查模型能力") from None
         check_access()
         return {"output": output}
 

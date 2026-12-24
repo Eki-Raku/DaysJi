@@ -19,4 +19,5 @@ xcuserdata/
 output/
 ios/DaysJi/index.html
 ios/DaysJi/Assets.xcassets/AppIcon.appiconset/icon.png
+ios/DaysJi/Assets.xcassets/AppIcon.appiconset/icon-dark.png
 __pycache__/

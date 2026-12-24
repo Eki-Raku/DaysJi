@@ -288,28 +288,6 @@ main {
   font-weight: 750;
   letter-spacing: -0.04em;
 }
-.wordmark {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.wordmark h1 {
-  font-size: 1.36rem;
-  letter-spacing: 0.01em;
-}
-.wordmark span {
-  width: 34px;
-  height: 34px;
-  color: #c6ee99;
-  background: #164333;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  transform: rotate(-3deg);
-}
-.wordmark span svg {
-  stroke-width: 2.15;
-}
 .top .icons {
   gap: 3px;
 }

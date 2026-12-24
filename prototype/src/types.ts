@@ -2,6 +2,8 @@ export type Entry = {
   icon?: import('./Spot').Motif
   draftRemind?: boolean
   draftChain?: string
+  /** Save destination override for a draft. `private` still identifies its storage partition. */
+  draftPrivate?: boolean
   writtenAt?: string
   aiReferenceDate?: string
   /** Non-enumerable eligibility flag on read-only views. Never synchronized. */

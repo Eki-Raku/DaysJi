@@ -5,6 +5,19 @@ export type Size = { width: number; height: number }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
+export const maxPhotoBytes = 4 * 1024 * 1024
+
+export function pngBytes(png: string) {
+  const encoded = png.length - 'data:image/png;base64,'.length
+  return (encoded / 4) * 3 - (png.endsWith('==') ? 2 : png.endsWith('=') ? 1 : 0)
+}
+
+function encodePage(canvas: HTMLCanvasElement) {
+  const png = canvas.toDataURL('image/png')
+  if (!png.startsWith('data:image/png;base64,iVBORw0KGgo')) throw new Error('PNG encoding failed')
+  return png
+}
+
 export function photoOutputSize({ width, height }: Size): Size {
   if (width <= 0 || height <= 0) throw new Error('Invalid photo size')
   const scale = Math.min(1, 1800 / Math.max(width, height))
@@ -200,9 +213,21 @@ export class PhotoMask {
     try {
       this.draw(ctx, image)
       // Re-encode only the composited pixels, including the source page outside the viewport.
-      const png = ctx.canvas.toDataURL('image/png')
-      if (!png.startsWith('data:image/png;base64,iVBORw0KGgo')) throw new Error('PNG encoding failed')
-      return png
+      const png = encodePage(ctx.canvas)
+      const bytes = pngBytes(png)
+      if (bytes <= maxPhotoBytes) return png
+      // Camera noise can make a full-resolution PNG exceed the bridge limit.
+      // Resize the already opaque composite only, never re-read the source.
+      const scale = Math.sqrt(maxPhotoBytes * 0.85 / bytes)
+      const width = Math.max(1, Math.round(this.size.width * scale))
+      const height = Math.max(1, Math.round(this.size.height * scale))
+      const small = photoCanvas({ width, height }, false)
+      try {
+        small.drawImage(ctx.canvas, 0, 0, width, height)
+        return encodePage(small.canvas)
+      } finally {
+        small.canvas.width = 0
+      }
     } finally {
       ctx.canvas.width = 0
     }

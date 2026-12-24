@@ -58,8 +58,6 @@ export type InferredFields = {
 
 export type ComposerEntry = Entry & {
   icon?: Motif
-  draftRemind?: boolean
-  draftChain?: string
 }
 
 export type ComposerSnapshot = {
@@ -70,7 +68,7 @@ export type ComposerSnapshot = {
   object: string
   action: string
   important: boolean
-  private: boolean
+  targetPrivate: boolean
   icon?: Motif
   chain: string
   remind: boolean
@@ -387,8 +385,12 @@ export function isEmptyLegacyDraft(draft: Partial<ComposerEntry> | undefined): b
   return !hasMeaningfulText(draft.text || '') && !hasManualMetadata(draft) && !draft.source
 }
 
+export function composerTargetsPrivate(e: Pick<Entry, 'private' | 'draftPrivate'>): boolean {
+  return e.draftPrivate ?? Boolean(e.private)
+}
+
 export function createComposerSnapshot(
-  e: Pick<ComposerEntry, 'text' | 'date' | 'object' | 'action' | 'important' | 'private' | 'icon'>,
+  e: Pick<ComposerEntry, 'text' | 'date' | 'object' | 'action' | 'important' | 'private' | 'draftPrivate' | 'icon'>,
   tagsRaw: string,
   chain: string,
   remind: boolean,
@@ -403,7 +405,7 @@ export function createComposerSnapshot(
     object: e.object.trim(),
     action: e.action.trim(),
     important: Boolean(e.important),
-    private: Boolean(e.private),
+    targetPrivate: composerTargetsPrivate(e),
     icon: e.icon && isMotif(e.icon) ? e.icon : undefined,
     chain: chain.trim(),
     remind: Boolean(remind),
@@ -418,7 +420,7 @@ export function isSnapshotDirty(a: ComposerSnapshot, b: ComposerSnapshot): boole
     a.object !== b.object ||
     a.action !== b.action ||
     a.important !== b.important ||
-    a.private !== b.private ||
+    a.targetPrivate !== b.targetPrivate ||
     a.icon !== b.icon ||
     a.chain !== b.chain ||
     a.remind !== b.remind ||
@@ -460,6 +462,17 @@ export function buildDraftPayload(
   if (!next.draftRemind) delete next.draftRemind
   if (!next.icon) delete next.icon
   return next
+}
+
+export function prepareComposerSave(e: ComposerEntry, chain: string, remind: boolean) {
+  const { draftPrivate, draftChain, draftRemind, ...entry } = e
+  const isPrivate = composerTargetsPrivate(e)
+  const changed = isPrivate !== Boolean(entry.private)
+  return {
+    entry: { ...entry, private: isPrivate, source: changed ? undefined : entry.source },
+    chain: changed ? '' : chain,
+    remind: !changed && remind,
+  }
 }
 
 export function formatEntryDateLabel(date: string, today: string): string {

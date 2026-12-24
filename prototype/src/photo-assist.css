@@ -85,9 +85,6 @@
   text-align: start;
   min-width: 0;
 }
-.ocr-scroll:not(.ocr-scroll--capture) > .photo-ai-controls {
-  padding: 0 16px 4px;
-}
 .photo-ai-toggle {
   flex: 1 1 auto;
   gap: 10px;
@@ -95,8 +92,7 @@
   min-width: 0;
   text-align: start;
 }
-.photo-ai-toggle > svg,
-.photo-ai-head > svg {
+.photo-ai-toggle > svg {
   color: var(--blue);
   flex: none;
 }
@@ -115,96 +111,123 @@
   color: var(--sub);
   font-size: 0.88rem;
 }
-.photo-ai-open {
-  color: var(--blue);
-  font-weight: 600;
-  font-size: 0.9rem;
-}
 .photo-ai-controls small {
   width: 100%;
   color: var(--sub);
   padding: 0 0 6px 30px;
   font-size: 0.82rem;
 }
-.photo-ai-review {
-  gap: 16px;
-  padding: 22px 20px calc(24px + var(--kb-inset, 0px) + env(safe-area-inset-bottom));
-  outline: none;
+.photo-ai-work {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.photo-ai-review > * {
-  flex: none;
-}
-.photo-ai-review p,
-.photo-ai-review h3 {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.photo-ai-review > p,
-.photo-ai-review small {
-  font-size: 0.9rem;
-  color: var(--sub);
-}
-.photo-ai-review p[role='alert'] {
-  color: var(--danger);
-}
-.photo-ai-head {
-  display: flex;
-  align-items: center;
+.photo-ai-work .kms-photo {
+  height: 100%;
+  grid-template-rows: minmax(144px, 1fr) auto 48px;
   gap: 8px;
 }
-.photo-ai-review textarea {
-  font: inherit;
-  font-size: max(1rem, 16px);
-  min-height: 148px;
-  resize: vertical;
+.photo-ai-work .kms-photo-stage {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  width: 100%;
+  min-width: 0;
+  border-radius: 18px;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
 }
-.photo-ai-recipient,
-.photo-ai-review > section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-start;
-  overflow-wrap: anywhere;
-  padding: 15px 0;
-  border-top: 1px solid var(--line);
+.photo-ai-work .kms-photo-tools {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(48px, 3.4rem)), 1fr));
 }
-.photo-ai-review > section button {
-  align-self: end;
+.photo-ai-work .kms-photo-tools button {
+  padding: 8px 2px;
+  min-width: 48px;
+  background: transparent;
+  font-size: 0.85rem;
+  gap: 4px;
 }
-.photo-ai-review > section button[aria-pressed='true'] {
-  background: var(--soft);
+.photo-ai-work .kms-photo-tools button[aria-pressed='true'] {
   color: var(--blue);
+  background: var(--soft);
 }
-
-.photo-discard {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 16px;
-  padding: 24px;
-  background: var(--paper);
-  text-align: center;
-  overflow: auto;
+.photo-ai-work .kms-photo-tools svg {
+  width: 20px;
+  height: 20px;
 }
-.photo-discard > :is(h3, p) {
-  margin: 0;
-}
-.photo-discard p {
-  color: var(--sub);
-}
-
-.photo-ai-review .kms-photo-tip {
+.photo-ai-work .kms-photo-tip {
   flex-direction: row;
-  justify-content: space-between;
+  flex-wrap: nowrap;
 }
-.photo-ai-review .kms-photo-tip input {
+.photo-ai-work .kms-photo-tip input {
   width: 0;
+  min-width: 48px;
   padding: 0;
 }
-.photo-ai-review .kms-photo-tip span:last-child {
-  min-width: 3.2em;
-  text-align: end;
+.photo-ai-work .kms-tip-size {
+  width: 32px;
+  display: grid;
+  place-items: center;
+}
+.photo-ai-work .kms-tip-size i {
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.photo-ai-send {
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--sub);
+  max-height: 44%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.photo-ai-send p {
+  margin: 0;
+}
+.photo-ai-recipient {
+  display: grid;
+  gap: 2px;
+}
+.photo-ai-recipient strong {
+  color: var(--ink);
+  font-weight: 540;
+}
+.photo-ai-failure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+}
+.photo-ai-failure button {
+  color: var(--blue);
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.photo-ai-send .primary {
+  margin-top: 12px;
+  min-height: 52px;
+}
+@media (max-width: 368px) {
+  .photo-ai-work .kms-photo-tools {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(48px, 3rem)), 1fr));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .photo-ai-review {
+    animation: review-in 280ms var(--move) both;
+  }
+  .photo-ai-work[data-waiting] .kms-photo-stage {
+    animation: photo-processing 1.4s ease-in-out alternate infinite;
+  }
+  @keyframes photo-processing {
+    to {
+      opacity: 0.86;
+    }
+  }
 }

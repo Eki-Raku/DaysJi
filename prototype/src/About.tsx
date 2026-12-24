@@ -3,7 +3,7 @@ import { BookText, FileCheck2, Github, History, MessageSquare, ShieldCheck } fro
 import reactNotice from '../node_modules/react/LICENSE?raw'
 import domNotice from '../node_modules/react-dom/LICENSE?raw'
 import lucideNotice from '../node_modules/lucide-react/LICENSE?raw'
-import { BrandIcon } from './Brand'
+import { Brand } from './Brand'
 import { isNative, native } from './native'
 import { useApp } from './store'
 import { Row, Sheet } from './ui'
@@ -173,7 +173,7 @@ function Info({ section }: { section: InfoPage }) {
           自动整理只发送已授权的普通记录文字。历史记录需手动选择。可在「AI 服务」关闭。
         </p>
         <p>
-          照片识别的 AI 增强需逐次确认。你可以只发一段文字，也可以先遮盖再发整页图片。放大查看不会裁掉相邻内容。
+          照片识别默认在本机完成。开启 AI 增强后，点发送才会将编辑后的整页照片发给所选服务。可先遮盖敏感内容，放大查看不会裁掉其他部分。
           已标为私密的条目和含有这些条目的整页不会发送。发送后无法撤回，留存时间取决于接收方。
         </p>
         <p>系统通知需授予通知权限；检查更新或打开项目链接时会连接 GitHub。</p>
@@ -264,8 +264,7 @@ export function About({ section }: { section?: InfoPage }) {
     <Sheet title="关于大世记">
       <div className="about-root">
         <header className="about-title">
-          <BrandIcon />
-          <h2>大世记</h2>
+          <Brand />
           <small>
             版本 {info?.version || __APP_VERSION__}
             {info?.build && ' (' + info.build + ')'}

@@ -5,7 +5,7 @@ import type { Journal } from './journal'
 import type { Profile } from './replica'
 
 export type PhotoRequest = {
-  kind: 'image' | 'text'
+  kind: 'image'
   confirmed: true
   provider: string
   content: string
@@ -41,7 +41,8 @@ export type PhotoService = Awaited<ReturnType<typeof describeService>>
 
 export async function sendPhoto(service: PhotoService, post: PhotoRequest): Promise<Reading[]> {
   const { target, provider } = service
-  if (post.confirmed !== true || provider !== post.provider) throw Error('请重新确认发送内容')
+  if (post.kind !== 'image' || post.confirmed !== true || provider !== post.provider)
+    throw Error('请重新确认发送内容')
   const response =
     'base' in target
       ? await native('inference', { base: target.base, key: target.key, model: target.model, photo: post })
@@ -49,12 +50,8 @@ export async function sendPhoto(service: PhotoService, post: PhotoRequest): Prom
   const raw = response.output
   if (!raw || raw.length > 32768) throw Error('没有可用的校对结果')
   const data = JSON.parse(raw.trim().replace(/^```(?:json)?|```$/gi, ''))
-  if (
-    !Array.isArray(data?.items) ||
-    !data.items.length ||
-    data.items.length > (post.kind === 'image' ? 60 : 1)
-  )
-    throw Error('请重新选择内容')
+  if (!Array.isArray(data?.items) || !data.items.length || data.items.length > 60)
+    throw Error('没有可用的整页识别结果')
   return data.items.map((item: Partial<Reading>) => {
     const text = typeof item?.text === 'string' ? item.text.trim() : ''
     if (!text || text.length > 4000 || /data:image/i.test(text)) throw Error('无法校对')

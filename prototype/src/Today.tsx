@@ -2,7 +2,6 @@ import { SectionArt } from './SectionArt'
 import { useState, useRef, type CSSProperties, type MouseEvent } from 'react'
 import { useChangeMotion } from './motion'
 import {
-  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -16,7 +15,9 @@ import {
 import { useApp, nice } from './store'
 import { add, today, diff } from './model'
 import { Empty, Sheet, useDayStrip } from './ui'
-import Spot, { isMotif, kind } from './Spot'
+import Spot, { isMotif } from './Spot'
+import { Brand } from './Brand'
+import { RecordRow } from './RecordRow'
 import { getTodaySections, snoozeLabel } from './planRules'
 import type { Plan } from './types'
 import './plan.css'
@@ -118,14 +119,7 @@ export function Calendar() {
   )
 }
 export function TodayTitle() {
-  return (
-    <div className="wordmark">
-      <span>
-        <BookOpen size={22} />
-      </span>
-      <h1>大世记</h1>
-    </div>
-  )
+  return <Brand home />
 }
 export const planLabel = (p: Plan) => (p.mode === '一次' ? '单次提醒' : '每 ' + p.n + ' ' + p.unit)
 export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean }) {
@@ -323,20 +317,14 @@ export function Today() {
             </div>
           )}
           {(isEmpty ? recent : records).map((item) => (
-            <button
-              className="rec"
+            <RecordRow
+              entry={item}
+              stamp={isEmpty || (item.source === '纸页识别' && !item.time) ? item.date : item.time}
               data-saved={item.id === toast?.entry || undefined}
               data-entry={item.id}
               key={item.id}
               onClick={(event) => push({ page: 'entry', id: item.id, origin: event.currentTarget })}
-            >
-              <Spot name={kind(item)} />
-              <span className="rec-text">
-                <strong>{item.title || item.text.replace(/。$/, '')}</strong>
-                <small>{item.tags.join(' · ') || item.object || '日常'}</small>
-              </span>
-              <span className="stamp">{isEmpty ? item.date : item.time}</span>
-            </button>
+            />
           ))}
           {!entries.length && (
             <Empty>

@@ -55,13 +55,14 @@ internal object Cloud {
         if (token?.any { it.isISOControl() } == true) throw BridgeFailure("云端认证参数无效")
         val payload = body.toString().toByteArray(Charsets.UTF_8)
         val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
-        val expiresAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TIMEOUT_MS.toLong())
-        val deadline = deadlines.schedule({ connection.disconnect() }, TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        val timeout = if (op == "ai/photo" && body.opt("kind") == "image") Inference.PHOTO_TIMEOUT_MS else TIMEOUT_MS
+        val expiresAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout.toLong())
+        val deadline = deadlines.schedule({ connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS)
         try {
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
+            connection.readTimeout = timeout
             connection.useCaches = false
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")

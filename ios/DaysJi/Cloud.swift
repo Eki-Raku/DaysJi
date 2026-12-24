@@ -72,7 +72,9 @@ enum Cloud {
         } else if containsPageImage(body) {
             throw DeviceError.cloud("此操作不支持发送图片")
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        let image = op == "ai/photo" && body["kind"] as? String == "image"
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: image ? Inference.photoTimeout : timeout)
         request.httpMethod = "POST"
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -106,7 +108,7 @@ enum Cloud {
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        configuration.timeoutIntervalForResource = timeout
+        configuration.timeoutIntervalForResource = request.timeoutInterval
         if request.url?.scheme == "http" {
             configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0]
         }

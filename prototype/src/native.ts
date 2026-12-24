@@ -22,7 +22,7 @@ type Calls = {
   save: [{ ordinary: string; vault?: string }, null]
   lock: [undefined, null]
   unlock: [undefined, { vault: string | null }]
-  scan: [{ source: 'camera' | 'photos' }, Photo | null]
+  scan: [{ source: 'camera' | 'photos'; imageOnly?: boolean }, Photo | null]
   notifications: [{ request: boolean; items: { id: string; at: number }[]; waiting?: { id: string; at: number }[] }, { enabled: boolean }]
   inference: [
     { base: string; key: string; model?: string; text?: string; photo?: import('./photoAi').PhotoRequest },
@@ -99,4 +99,5 @@ export function native<K extends keyof Calls>(
   })
 }
 
-export const scanPage = (source: 'camera' | 'photos') => native('scan', { source })
+export const scanPage = (source: 'camera' | 'photos', imageOnly = false) =>
+  native('scan', imageOnly ? { source, imageOnly: true } : { source })

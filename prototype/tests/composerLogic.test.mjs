@@ -4,6 +4,7 @@ import {
   autoKind,
   buildDraftPayload,
   canSaveComposer,
+  composerTargetsPrivate,
   createComposerSnapshot,
   formatEntryDateLabel,
   getDatePrecision,
@@ -20,6 +21,7 @@ import {
   motifLabels,
   motifs,
   parseTags,
+  prepareComposerSave,
   resolveDetailMotif,
   splitObjectItems,
   switchDatePrecision,
@@ -169,6 +171,45 @@ test('U02/F02: 旧版空草稿识别、草稿载荷与顿号多项标签对象',
   assert.equal(payload.icon, 'boat')
   assert.equal(payload.draftChain, 'chain-1')
   assert.equal(payload.draftRemind, true)
+})
+
+test('草稿分区与保存目标独立，往返切换保留原分区关联及提醒', () => {
+  const ordinary = {
+    id: 'draft', date: '2026-12-23', time: '12:00', text: '测试正文',
+    tags: [], object: '', action: '', private: false, source: 'ordinary-source',
+  }
+  const base = createComposerSnapshot(ordinary, '', 'ordinary-chain', true)
+  const selected = { ...ordinary, draftPrivate: true }
+  assert.equal(isSnapshotDirty(base, createComposerSnapshot(selected, '', 'ordinary-chain', true)), true)
+
+  const draft = JSON.parse(JSON.stringify(buildDraftPayload(selected, '', 'ordinary-chain', true)))
+  assert.equal(draft.private, false)
+  assert.equal(composerTargetsPrivate(draft), true)
+  assert.equal(draft.source, 'ordinary-source')
+  assert.equal(draft.draftChain, 'ordinary-chain')
+  assert.equal(draft.draftRemind, true)
+
+  const saved = prepareComposerSave(draft, draft.draftChain, draft.draftRemind)
+  assert.deepEqual(saved, { entry: { ...ordinary, private: true, source: undefined }, chain: '', remind: false })
+
+  const switchedBack = { ...draft, draftPrivate: undefined }
+  assert.equal(isSnapshotDirty(base, createComposerSnapshot(switchedBack, '', draft.draftChain, draft.draftRemind)), false)
+  const restored = prepareComposerSave(switchedBack, draft.draftChain, draft.draftRemind)
+  assert.deepEqual(restored, { entry: ordinary, chain: 'ordinary-chain', remind: true })
+})
+
+test('既有私密草稿沿用私密分区，选择普通目标也保留加密草稿归属', () => {
+  const original = {
+    id: 'private-draft', date: '2026-12-23', time: '12:00', text: '测试正文',
+    tags: [], object: '', action: '', private: true, source: 'private-source',
+  }
+  assert.equal(composerTargetsPrivate(original), true)
+  const draft = JSON.parse(JSON.stringify(buildDraftPayload({ ...original, draftPrivate: false }, '', 'private-chain', true)))
+  assert.equal(draft.private, true)
+  assert.equal(composerTargetsPrivate(draft), false)
+  assert.deepEqual(prepareComposerSave(draft, draft.draftChain, draft.draftRemind), {
+    entry: { ...original, private: false, source: undefined }, chain: '', remind: false,
+  })
 })
 
 test('P1/F02: 日期精度切换、待定不被当未来、未发生事实识别', () => {
