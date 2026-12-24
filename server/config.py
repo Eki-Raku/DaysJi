@@ -72,6 +72,7 @@ class Settings:
     google_web_client_id: str = ""
     google_ios_client_id: str = ""
     google_android_client_id: str = ""
+    google_android_release_client_id: str = ""
 
     @classmethod
     def from_env(cls):
@@ -130,5 +131,6 @@ class Settings:
             model,
             google_web_client_id=get("DAYSJI_GOOGLE_WEB_CLIENT_ID", "").strip(),
             google_ios_client_id=get("DAYSJI_GOOGLE_IOS_CLIENT_ID", "").strip(),
+            google_android_release_client_id=get("DAYSJI_GOOGLE_ANDROID_RELEASE_CLIENT_ID", "").strip(),
             google_android_client_id=get("DAYSJI_GOOGLE_ANDROID_CLIENT_ID", "").strip(),
         )

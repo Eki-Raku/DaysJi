@@ -24,7 +24,8 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 | `voiceCancel({session})` | 上滑后松手、系统返回、离开编辑器、锁屏或超时后取消。过期回执不得写回当前记录。音频不落盘 |
 | `appInfo()` | 返回原生安装包的 `{platform,version,build}`。平台为 `android` 或 `ios` |
 | `openProject({page})` | 仅支持 `repository`、`releases`、`issues`。宿主拼接固定的 GitHub 项目链接并在外部打开，不接收任意地址 |
-| `updateCheck()`、`updateInstall()`、`updateSettings()`、`updateProgress()` | 仅 Android 支持。桥接不接受下载地址和安装路径，交给系统安装器后不得声称已安装。参见[更新协议](../docs/Android应用更新.md) |
+| `updateCheck()`、`updateSkip({version})` | 双端查询最新正式版，只跳过本机明确选中的版本。手动检查仍可查看已跳过版本。 |
+| `updateDownload({version})`、`updateInstall({version})`、`updateSettings()`、`updateProgress()` | Android 分开下载与安装，桥接不接受地址和路径。iOS 保留置灰操作并提示，不调用安装桥。参见[更新协议](../docs/Android应用更新.md) |
 | `scanImage({image})` | 在本机重新识别裁切或旋转的页图，返回格式同 scan |
 | `exportRecords({text,private})` | 通过系统保存面板输出选定分区的 JSON 原文。私密导出先重新验证。取消不算成功 |
 | `googleAuth({device,token?})` | 原生宿主申请一次性挑战并调起系统登录。无 token 时返回大世记会话，传已有会话 token 时须再次验证同一 Google 用户并注销账号。Google 凭证始终由宿主直接发往配置的服务端 |

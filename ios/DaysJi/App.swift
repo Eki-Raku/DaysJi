@@ -132,6 +132,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private let store = LocalStore()
     private let reminders = Reminders.shared
     private let googleAuth = GoogleAuth()
+    private let updates = AppUpdates()
     private lazy var voice = Voice(canRecord: { [weak self] in
         guard let self else { return false }
         return self.pageReady && !self.backgrounded && self.presentedViewController == nil &&
@@ -587,6 +588,20 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 reply(id, value: ["platform": "ios",
                                   "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                                   "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""])
+            case "updateCheck":
+                guard args.isEmpty else { throw DeviceError.invalid }
+                do {
+                    let result = try await updates.check()
+                    if generation == pageGeneration { reply(id, value: result) }
+                } catch {
+                    if generation == pageGeneration { reply(id, errorMessage: "暂时无法检查更新，请稍后重试") }
+                }
+            case "updateSkip":
+                guard args.count == 1, let version = args["version"] as? String, updates.skip(version) else {
+                    reply(id, errorMessage: "请重新检查更新")
+                    return
+                }
+                reply(id)
             case "openProject":
                 let paths = ["repository": "", "issues": "/issues", "releases": "/releases"]
                 guard let key = args["page"] as? String, let path = paths[key],

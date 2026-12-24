@@ -18,11 +18,6 @@
   margin: 0;
 }
 
-.about-root .release-note {
-  width: 100%;
-  margin: 0;
-}
-
 .about-group {
   display: flex;
   flex-direction: column;

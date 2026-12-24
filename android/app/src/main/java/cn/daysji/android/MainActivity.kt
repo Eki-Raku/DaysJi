@@ -347,7 +347,7 @@ class MainActivity : Activity() {
             when (val op = packet.string("op")) {
                 "appInfo" -> reply(id, Outcome(JSONObject().put("version", BuildConfig.VERSION_NAME)
                     .put("build", BuildConfig.VERSION_CODE.toString()).put("platform", "android"), null))
-                "updateCheck", "updateInstall", "updateSettings", "updateProgress" ->
+                "updateCheck", "updateSkip", "updateDownload", "updateInstall", "updateSettings", "updateProgress" ->
                     updater.handle(op, args) { value, error -> reply(id, Outcome(value, error)) }
                 "openProject" -> {
                     val path = when (args.string("page")) {

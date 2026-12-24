@@ -47,7 +47,9 @@ class GoogleLogin:
             "android": settings.google_web_client_id,
             "ios": settings.google_ios_client_id,
         }
-        self.android_presenter = settings.google_android_client_id
+        self.android_presenters = tuple(client for client in (
+            settings.google_android_client_id, settings.google_android_release_client_id,
+        ) if client)
 
     def _audience(self, platform: Platform) -> str:
         audience = self.audiences[platform]
@@ -144,7 +146,7 @@ class GoogleLogin:
             or claims.get("aud") != audience
             or type(token_expiry) is not int
             or claims.get("nonce") != nonce
-            or (platform == "android" and self.android_presenter and claims.get("azp") != self.android_presenter)
+            or (platform == "android" and self.android_presenters and claims.get("azp") not in self.android_presenters)
             or not isinstance(subject, str)
             or not 1 <= len(subject) <= 255
             or not subject.isascii()

@@ -2,6 +2,7 @@ package cn.daysji.android
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -13,38 +14,50 @@ import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.InterruptedIOException
-import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
 
 class AppUpdateFileProvider : FileProvider()
 
+private typealias UpdateReply = (JSONObject?, String?) -> Unit
+
 internal class AppUpdate(private val activity: Activity) {
     private val main = Handler(Looper.getMainLooper())
-    private val cache = File(activity.cacheDir, "updates")
-    private var job: Future<*>? = null
+    private val cache = AppUpdateCache(File(activity.cacheDir, "updates"))
+    private val preferences by lazy { activity.getSharedPreferences("app_update", Context.MODE_PRIVATE) }
+    private var checking: Check? = null
+    private var action: Future<*>? = null
     private var closed = false
     private var selected: AppUpdateRelease.Asset? = null
-    private var sharedApk: File? = null
+    private var installerOpen = false
     private var progress: Progress? = null
+
+    private class Check(val reply: UpdateReply) {
+        var job: Future<*>? = null
+    }
 
     private class Progress(val total: Long) {
         @Volatile var received = 0L
     }
 
     init {
-        val directory = cache
-        worker.execute { cleanExpired(directory) }
+        worker.execute { cache.cleanExpired() }
     }
 
-    fun handle(op: String, args: JSONObject, reply: (JSONObject?, String?) -> Unit) {
+    fun handle(op: String, args: JSONObject, reply: UpdateReply) {
         requireMainThread()
         if (closed) return reply(null, "应用更新已关闭")
-        if (args.length() != 0) return reply(null, "应用更新操作不接受参数")
+        val needsVersion = op == "updateSkip" || op == "updateDownload" || op == "updateInstall"
+        val version = if (needsVersion) args.opt("version") as? String else null
+        if (needsVersion && (args.length() != 1 || version.isNullOrEmpty())) {
+            return reply(null, "应用更新版本参数无效")
+        }
+        if (!needsVersion && args.length() != 0) return reply(null, "应用更新操作不接受参数")
         when (op) {
             "updateCheck" -> checkRelease(reply)
-            "updateInstall" -> install(reply)
+            "updateSkip" -> skip(version, reply)
+            "updateDownload" -> download(version, reply)
+            "updateInstall" -> install(version, reply)
             "updateSettings" -> {
                 val result = runCatching { openSettings() }
                 reply(null, result.exceptionOrNull()?.let(::displayError))
@@ -60,81 +73,104 @@ internal class AppUpdate(private val activity: Activity) {
     fun onActivityResult(requestCode: Int): Boolean {
         requireMainThread()
         if (requestCode != installRequest) return false
-        sharedApk?.let(::discard)
-        sharedApk = null
+        installerOpen = false
         return true
     }
 
     fun close() {
         requireMainThread()
         closed = true
-        job?.cancel(true)
-        job = null
+        checking?.job?.cancel(true)
+        checking = null
+        action?.cancel(true)
+        action = null
         selected = null
         progress = null
-        // Android may still need the shared URI after this Activity is destroyed.
-        sharedApk = null
     }
 
-    private fun checkRelease(reply: (JSONObject?, String?) -> Unit) {
-        if (job != null) return reply(null, busy)
+    private fun checkRelease(reply: UpdateReply) {
+        val previous = checking
+        val check = Check(reply)
+        checking = check
+        // A newer check supersedes any installer handoff waiting on the previous selection.
         selected = null
-        runOnWorker(reply, work = {
-            val release = AppUpdateNetwork.latest()
-            if (release == null) {
-                null to JSONObject().put("available", false).put("unpublished", true)
-            } else {
-                val asset = AppUpdateRelease.select(release, installed(0).versionName.orEmpty())
-                asset to (asset?.reply() ?: JSONObject().put("available", false))
-            }
-        }) { (asset, response) ->
-            selected = asset
-            response
+        previous?.job?.cancel(true)
+        previous?.reply?.invoke(null, selectionChanged)
+        check.job = runOnWorker(work = {
+            val release = AppUpdateNetwork.latest() ?: return@runOnWorker CheckResult(unpublished = true)
+            val asset = AppUpdateRelease.select(release, installed(0).versionName.orEmpty())
+            CheckResult(asset, ready = asset != null && findApk(asset) != null)
+        }) { result ->
+            if (checking !== check) return@runOnWorker
+            checking = null
+            sendResult(result.mapCatching { found ->
+                val asset = found.asset
+                val response = if (asset != null) {
+                    asset.reply(skipped = asset.version in skippedVersions(), ready = found.ready)
+                } else {
+                    JSONObject().put("available", false).apply {
+                        if (found.unpublished) put("unpublished", true)
+                    }
+                }
+                selected = asset
+                response
+            }, check.reply)
         }
     }
 
-    private fun install(reply: (JSONObject?, String?) -> Unit) {
-        if (job != null || sharedApk != null) return reply(null, busy)
-        val asset = selected ?: return reply(null, "请先检查可用的应用更新")
-        val permission = runCatching { activity.packageManager.canRequestPackageInstalls() }
-        permission.exceptionOrNull()?.let { return reply(null, displayError(it)) }
-        if (!permission.getOrThrow()) return reply(status("permission"), null)
+    private data class CheckResult(
+        val asset: AppUpdateRelease.Asset? = null,
+        val ready: Boolean = false,
+        val unpublished: Boolean = false,
+    )
 
+    private fun skip(version: String?, reply: UpdateReply) {
+        val asset = selected?.takeIf { it.version == version } ?: return reply(null, selectionChanged)
+        val result = runCatching {
+            if (!preferences.edit().putStringSet(skippedKey, skippedVersions() + asset.version).commit()
+            ) throw AppUpdateFailure("无法保存跳过的应用版本，请重试")
+            null
+        }
+        sendResult(result, reply)
+    }
+
+    private fun skippedVersions(): Set<String> = preferences.getStringSet(skippedKey, emptySet()).orEmpty()
+
+    private fun download(version: String?, reply: UpdateReply) {
+        val asset = selected?.takeIf { it.version == version } ?: return reply(null, selectionChanged)
+        if (action != null) return reply(null, busy)
         val download = Progress(asset.size)
         progress = download
-        runOnWorker(reply, rejected = ::discard, work = { prepareApk(asset, download) }) { apk ->
-            if (!activity.packageManager.canRequestPackageInstalls()) {
-                discard(apk)
-                status("permission")
-            } else {
-                launchInstaller(apk)
-                status("launched")
-            }
+        runAction(asset, reply, work = {
+            cache.prepare(asset, download = { output ->
+                AppUpdateNetwork.download(asset, output) { download.received = it }
+            }) { apk -> verifyApk(asset, apk) }
+        }) { status("ready") }
+    }
+
+    private fun install(version: String?, reply: UpdateReply) {
+        val asset = selected?.takeIf { it.version == version } ?: return reply(status("missing"), null)
+        if (action != null || installerOpen) return reply(null, busy)
+        runCatching { requireForeground() }.exceptionOrNull()?.let { return reply(null, displayError(it)) }
+        runAction(asset, reply, stale = status("missing"), work = {
+            // Renew the cache timestamp before handing a URI to another Activity.
+            findApk(asset)?.also { it.setLastModified(System.currentTimeMillis()) }
+        }) { apk ->
+            if (apk == null || !apk.isFile) return@runAction status("missing")
+            requireForeground()
+            if (!activity.packageManager.canRequestPackageInstalls()) return@runAction status("permission")
+            launchInstaller(apk)
+            status("launched")
         }
     }
 
-    private fun prepareApk(asset: AppUpdateRelease.Asset, download: Progress): File {
+    private fun findApk(asset: AppUpdateRelease.Asset): File? = cache.find(asset) { apk -> verifyApk(asset, apk) }
+
+    private fun verifyApk(asset: AppUpdateRelease.Asset, apk: File) {
         val current = installed(PackageManager.GET_SIGNING_CERTIFICATES).toApk()
         if (current.versionName == asset.version) throw AppUpdateFailure("当前应用已是此版本")
-        if (!cache.mkdirs() && !cache.isDirectory) throw AppUpdateFailure("无法创建应用更新缓存")
-        val id = UUID.randomUUID().toString()
-        val partial = File(cache, "$id.part")
-        val apk = File(cache, "$id.apk")
-        var ready = false
-        try {
-            partial.outputStream().buffered().use { output ->
-                AppUpdateNetwork.download(asset, output) { download.received = it }
-            }
-            if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
-            if (!partial.renameTo(apk)) throw AppUpdateFailure("无法保存已下载的安装包")
-            val candidate = archive(apk) ?: throw AppUpdateFailure("无法读取安装包信息")
-            AppUpdateRelease.verifyApk(asset, current, candidate.toApk())
-            ready = true
-            return apk
-        } finally {
-            partial.delete()
-            if (!ready) apk.delete()
-        }
+        val candidate = archive(apk) ?: throw AppUpdateFailure("无法读取安装包信息")
+        AppUpdateRelease.verifyApk(asset, current, candidate.toApk())
     }
 
     @Suppress("DEPRECATION")
@@ -170,7 +206,7 @@ internal class AppUpdate(private val activity: Activity) {
             .putExtra(Intent.EXTRA_RETURN_RESULT, true)
         intent.clipData = ClipData.newRawUri("DaysJi APK", uri)
         activity.startActivityForResult(systemIntent(intent, "未找到系统安装程序"), installRequest)
-        sharedApk = apk
+        installerOpen = true
     }
 
     @Suppress("DEPRECATION")
@@ -187,39 +223,36 @@ internal class AppUpdate(private val activity: Activity) {
         }
     }
 
-    private fun <T> runOnWorker(
-        reply: (JSONObject?, String?) -> Unit,
-        rejected: (T) -> Unit = {},
+    private fun <T> runAction(
+        asset: AppUpdateRelease.Asset,
+        reply: UpdateReply,
+        stale: JSONObject? = null,
         work: () -> T,
         complete: (T) -> JSONObject,
     ) {
-        job = worker.submit {
-            val result = runCatching(work)
-            main.post {
-                job = null
-                progress = null
-                if (closed || activity.isDestroyed || activity.isFinishing) {
-                    result.onSuccess(rejected)
-                    return@post
-                }
-                val response = result.mapCatching { value ->
-                    try {
-                        complete(value)
-                    } catch (failure: Exception) {
-                        rejected(value)
-                        throw failure
-                    }
-                }
-                reply(response.getOrNull(), response.exceptionOrNull()?.let(::displayError))
+        action = runOnWorker(work) { result ->
+            action = null
+            progress = null
+            if (selected !== asset) {
+                reply(stale, if (stale == null) selectionChanged else null)
+            } else {
+                sendResult(result.mapCatching(complete), reply)
             }
         }
     }
 
-    private fun requireMainThread() = check(Looper.myLooper() == Looper.getMainLooper())
-
-    private fun discard(file: File) {
-        worker.execute { file.delete() }
+    private fun <T> runOnWorker(work: () -> T, complete: (Result<T>) -> Unit): Future<*> = worker.submit {
+        val result = runCatching(work)
+        main.post {
+            if (!closed && !activity.isDestroyed && !activity.isFinishing) complete(result)
+        }
     }
+
+    private fun sendResult(result: Result<JSONObject?>, reply: UpdateReply) {
+        reply(result.getOrNull(), result.exceptionOrNull()?.let(::displayError))
+    }
+
+    private fun requireMainThread() = check(Looper.myLooper() == Looper.getMainLooper())
 
     private fun status(value: String) = JSONObject().put("status", value)
 
@@ -232,15 +265,8 @@ internal class AppUpdate(private val activity: Activity) {
     private companion object {
         const val installRequest = 7410
         const val busy = "正在处理应用更新，请稍候"
+        const val selectionChanged = "应用更新已变化，请重新确认可用版本"
+        const val skippedKey = "skipped_versions"
         val worker = Executors.newSingleThreadExecutor()
-        val cacheName = Regex("[0-9a-f-]{36}\\.(part|apk)")
-        val cacheLifetime = TimeUnit.HOURS.toMillis(24)
-
-        fun cleanExpired(directory: File) {
-            val cutoff = System.currentTimeMillis() - cacheLifetime
-            directory.listFiles()?.forEach { file ->
-                if (cacheName.matches(file.name) && file.isFile && file.lastModified() < cutoff) file.delete()
-            }
-        }
     }
 }

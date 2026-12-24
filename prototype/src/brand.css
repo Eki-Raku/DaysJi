@@ -98,17 +98,6 @@
   line-height: 1.6;
   color: var(--sub);
 }
-.release-note {
-  margin: 0 auto 12px;
-  padding: 16px;
-  border-radius: 16px;
-  background: var(--canvas);
-  text-align: left;
-}
-.release-note p {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
 .info-copy {
   font-size: 0.975rem;
   line-height: 1.8;

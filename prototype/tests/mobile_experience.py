@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.1', build: '2', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.2', build: '3', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -425,42 +425,60 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.1 (2)", exact=True)).to_be_visible()
-    if platform == "ios":
-        expect(active.locator(".version-check")).to_have_count(0)
-        assert calls(page, "appInfo") and not calls(page, "updateCheck", "updateInstall"), "iOS 更新入口异常"
-        return
-
+    expect(active.get_by_text("版本 0.1.2 (3)", exact=True)).to_be_visible()
+    release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
-          ok({"available": True, "version": "9.0.0", "notes": "模拟更新说明", "size": 2_097_152}))
-    queue(page, "updateInstall", ok({"status": "permission"}), {"hold": True})
-    queue(page, "updateSettings", ok())
-    queue(page, "updateProgress", ok({"received": 1, "total": 2}))
-
-    status = active.get_by_role("status")
+          ok(dict(release, skipped=True)))
     check = button(active, "检查更新")
+    status = active.locator(".version-check [role=status]")
     check.tap()
-    expect(status).to_have_text("暂无可用的公开版本")
+    expect(status).to_have_text("暂无可用公开版本")
     check.tap()
     expect(status).to_have_text("模拟检查失败")
     check.tap()
-    expect(active.get_by_text("发现新版本 9.0.0", exact=True)).to_be_visible()
-    expect(active.get_by_text("模拟更新说明", exact=True)).to_be_visible()
-    install = button(active, "下载并安装")
-    install.tap()
-    expect(status).to_have_text("请允许大世记安装应用，再返回这里继续。")
-    button(active, "打开安装权限设置").tap()
-    expect(status).to_have_text("开启权限后，请再次点按下载并安装。")
-    install.tap()
-    expect(button(active, "下载中 50%")).to_be_disabled()
+    dialog = page.get_by_role("dialog", name="发现新版本")
+    expect(dialog).to_contain_text("模拟更新说明")
+    expect(dialog).not_to_contain_text("安装细节")
+    if platform == "ios":
+        for name in ("下载", "安装"):
+            control = button(dialog, name)
+            expect(control).to_have_attribute("aria-disabled", "true")
+            control.tap(force=True)
+            expect(dialog.get_by_role("status")).to_have_text("iOS 端暂不支持该功能")
+        assert not calls(page, "updateDownload", "updateInstall", "updateSettings")
+        queue(page, "updateSkip", ok())
+        button(dialog, "跳过此版本").tap()
+        expect(dialog).to_have_count(0)
+        assert calls(page, "updateSkip")[-1]["args"] == {"version": "9.0.0"}
+        return
+
+    queue(page, "updateDownload", fail("模拟下载失败"), {"hold": True})
+    queue(page, "updateProgress", ok({"received": 1, "total": 2}))
+    button(dialog, "下载").tap()
+    expect(dialog.get_by_role("status")).to_have_text("模拟下载失败")
+    button(dialog, "下载").tap()
+    expect(button(dialog, "下载中 50%")).to_be_disabled()
     queue(page, "updateProgress", ok({"received": 2, "total": 2}))
-    expect(button(active, "校验安装包…")).to_be_disabled()
-    page.evaluate("window.experience.finish('updateInstall', {status: 'launched'})")
-    expect(status).to_have_text("已交给系统安装，请在系统提示中确认。")
-    expect(check).to_be_enabled()
-    assert [c["op"] for c in calls(page, "updateCheck", "updateInstall", "updateSettings")] == [
-        "updateCheck", "updateCheck", "updateCheck", "updateInstall", "updateSettings", "updateInstall",
-    ], "更新桥调用顺序错误"
+    expect(button(dialog, "校验安装包…")).to_be_disabled()
+    page.evaluate("window.experience.finish('updateDownload', {status: 'ready'})")
+    install = button(dialog, "安装")
+    expect(install).to_be_enabled()
+    assert not calls(page, "updateInstall", "updateSettings")
+    queue(page, "updateInstall", ok({"status": "permission"}), ok({"status": "launched"}), ok({"status": "missing"}))
+    queue(page, "updateSettings", ok())
+    install.tap()
+    button(dialog, "打开安装权限设置").tap()
+    queue(page, "updateCheck", ok(dict(release, ready=True, skipped=True)))
+    page.evaluate("window.daysjiEvent('background'); window.daysjiEvent('foreground')")
+    expect(install).to_be_enabled()
+    assert len(calls(page, "updateInstall")) == 1
+    install.tap()
+    expect(install).to_be_enabled()
+    install.tap()
+    expect(button(dialog, "下载")).to_be_enabled()
+    assert all(c["args"] == {"version": "9.0.0"} for c in calls(page, "updateDownload", "updateInstall"))
+    assert page.evaluate("window.daysjiBack()")
+    expect(dialog).to_have_count(0)
 
     def back():
         button(active, "返回").tap()
@@ -473,7 +491,7 @@ def about(page, platform):
     expect(active.get_by_text("相机、照片与麦克风", exact=True)).to_be_visible()
     active.get_by_text("问题反馈", exact=True).tap()
     expect(active.get_by_text("反馈前请去除个人信息", exact=True)).to_be_visible()
-    expect(active.get_by_text("查看项目和提交反馈需要有访问权限的 GitHub 账号。", exact=True)).to_be_visible()
+    expect(active.get_by_text("提交反馈需要登录 GitHub。", exact=True)).to_be_visible()
     queue(page, "openProject", fail("模拟无法打开"), ok(), ok())
     active.get_by_text("提交反馈", exact=True).tap()
     expect(active.get_by_role("alert")).to_contain_text("浏览器未能打开，请复制地址访问。")
@@ -486,6 +504,36 @@ def about(page, platform):
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},
     ], "外链桥仅允许传入项目页标识"
     assert page.evaluate("window.experience.browserOpens === 0"), "外链绕过了原生桥"
+
+
+def automatic_updates(page):
+    page.evaluate(BRIDGE, "android")
+    version = dict(available=True, version="2.0.0", notes="新的功能" * 200)
+    queue(page, "updateCheck", fail("断网"), ok(version), ok(dict(version, skipped=True)),
+          ok(dict(version, version="2.0.1")))
+    queue(page, "updateSkip", ok())
+    dialog = page.get_by_role("dialog", name="发现新版本")
+
+    def resume():
+        page.evaluate("window.daysjiEvent('background'); window.daysjiEvent('foreground')")
+
+    resume()
+    expect(dialog).to_have_count(0)
+    resume()
+    expect(dialog).to_contain_text("2.0.0")
+    page.set_viewport_size(dict(width=320, height=640))
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight")
+    button(dialog, "跳过此版本").tap()
+    expect(dialog).to_have_count(0)
+    resume()
+    expect(dialog).to_have_count(0)
+    resume()
+    expect(dialog).to_contain_text("2.0.1")
+    button(dialog, "稍后再说").tap()
+    expect(dialog).to_have_count(0)
+    assert len(calls(page, "updateCheck")) == 4
+    assert [item["args"] for item in calls(page, "updateSkip")] == [{"version": "2.0.0"}]
+    assert not calls(page, "updateDownload", "updateInstall")
 
 
 def artwork(browser):
@@ -552,6 +600,7 @@ def main():
                 ("邮箱验证码倒计时", email_countdown),
                 ("语音", voice),
                 ("键盘平移和收起", keyboard_viewport),
+                ("自动检查与跳过版本", automatic_updates),
                 ("Android 关于页", lambda page: about(page, "android")),
                 ("iOS 关于页", lambda page: about(page, "ios")),
             ):

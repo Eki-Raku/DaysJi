@@ -18,12 +18,14 @@ internal object AppUpdateRelease {
     private val digestPattern = Regex("sha256:[0-9a-f]{64}")
 
     data class Asset(val version: String, val notes: String, val size: Long, val url: URI, val sha256: String) {
-        fun reply(): JSONObject = JSONObject()
+        fun reply(skipped: Boolean, ready: Boolean): JSONObject = JSONObject()
             .put("available", true)
             .put("version", version)
             .put("notes", notes)
             .put("size", size)
             .put("url", url.toString())
+            .put("skipped", skipped)
+            .put("ready", ready)
     }
 
     data class Apk(val packageName: String, val versionName: String?, val versionCode: Long, val signers: Set<String>)

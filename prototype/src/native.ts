@@ -13,9 +13,11 @@ type Calls = {
   voiceCancel: [{ session: string }, null]
   updateCheck: [
     undefined,
-    { available: boolean; version?: string; notes?: string; size?: number; unpublished?: boolean },
+    { available: boolean; version?: string; notes?: string; size?: number; unpublished?: boolean; skipped?: boolean; ready?: boolean },
   ]
-  updateInstall: [undefined, { status: 'permission' | 'launched' }]
+  updateSkip: [{ version: string }, null]
+  updateDownload: [{ version: string }, { status: 'ready' }]
+  updateInstall: [{ version: string }, { status: 'permission' | 'launched' | 'missing' }]
   updateSettings: [undefined, null]
   updateProgress: [undefined, { received: number; total: number }]
   googleAuth: [{ device: string; token?: string }, import('./replica').Session | null]
@@ -55,6 +57,7 @@ declare global {
 
 const android = window.DaysJi
 const ios = window.webkit?.messageHandlers?.daysji
+export const isIOS = !!ios
 export const isNative = !!(android || ios)
 const pending = new Map<string, (response: Response) => void>()
 let counter = 0

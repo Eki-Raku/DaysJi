@@ -15,10 +15,14 @@ class AppUpdateTest {
     fun parsesStableReleaseAndComparesNumericComponents() {
         val asset = AppUpdateRelease.select(release("1.10.0"), "1.9.99")!!
         assertEquals("1.10.0", asset.version)
-        assertEquals(assetUrl("1.10.0"), asset.reply().getString("url"))
-        assertEquals(true, asset.reply().getBoolean("available"))
-        assertEquals(3L, asset.reply().getLong("size"))
-        assertEquals("更新说明", asset.reply().getString("notes"))
+        val response = asset.reply(skipped = true, ready = false)
+        assertEquals(assetUrl("1.10.0"), response.getString("url"))
+        assertEquals(true, response.getBoolean("available"))
+        assertEquals(3L, response.getLong("size"))
+        assertEquals("更新说明", response.getString("notes"))
+        assertEquals(true, response.getBoolean("skipped"))
+        assertEquals(false, response.getBoolean("ready"))
+        assertEquals(true, asset.reply(skipped = true, ready = true).getBoolean("ready"))
         assertNull(AppUpdateRelease.select(release("1.10.0"), "1.10.0"))
         assertNull(AppUpdateRelease.select(release("1.10.0"), "1.10.1"))
         assertEquals("99999999999999999999.0.0",

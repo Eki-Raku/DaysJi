@@ -80,7 +80,7 @@ unset DAYSJI_RESEND_API_KEY
 
 ## Google 测试登录
 
-[DaysJi 的 OAuth 客户端](https://console.cloud.google.com/auth/clients?project=daysji)供「大世记」测试使用。示例文件只包含公开 ID。服务端和两端均不需要 Web 客户端密钥。更换项目或签名时，应同步更新 Android 的 `GoogleAuth.WEB_CLIENT_ID`、iOS 的 `DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX` 和服务端环境变量。
+[DaysJi 的 OAuth 客户端](https://console.cloud.google.com/auth/clients?project=daysji)供「大世记」测试使用。示例文件只包含公开 ID。服务端和两端均不需要 Web 客户端密钥。仅轮换 Android 签名时，保留原客户端，将新证书的 SHA-1 和同一包名登记为另一个 Android 客户端。服务端分别以 `DAYSJI_GOOGLE_ANDROID_CLIENT_ID` 和 `DAYSJI_GOOGLE_ANDROID_RELEASE_CLIENT_ID` 精确匹配两个签名对应的 `azp`。Android 的 `aud` 仍是同一个 Web 客户端 ID。更换 Google 项目时，应同步更新 Android 的 `GoogleAuth.WEB_CLIENT_ID`、iOS 的 `DAYSJI_GOOGLE_IOS_CLIENT_ID_PREFIX` 和服务端环境变量。
 
 1. 手机通过 `auth/google/challenge` 提交 `platform`、`device`，取回 `clientId` 和有效期 5 分钟的一次性 `nonce`。Android 用 Credential Manager，iOS 用系统认证会话和 PKCE。只请求身份和邮箱。
 2. 原生宿主向 `auth/google` 提交相同的平台和设备名、挑战值及 `idToken`。服务端用 Google 验证库校验凭证，按 `sub` 认定账号。相同邮箱已有其他登录方式时停止合并。登录成功返回大世记会话及 `provider: google`。

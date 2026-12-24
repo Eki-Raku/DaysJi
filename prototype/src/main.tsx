@@ -26,6 +26,7 @@ import { Plans, PlanLayers } from './Plans'
 import { EntryLayers } from './Entries'
 import { PhotoDock } from './PhotoDock'
 import { Objects } from './Objects'
+import { Updates } from './Updates'
 import { Settings } from './Settings'
 import './style.css'
 import './extras.css'
@@ -194,6 +195,8 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   return (
     <Store.Provider value={store}>
       <div ref={root} className={'app' + (store.journal.dark ? ' dark' : '')}>
+        <Updates idle={!vault && !menuOpen && !layers.length && !leaving}
+          about={layers.at(-1)?.page === 'about' && !layers.at(-1)?.id}>
         <header className="top" inert={!!layers.length || menuOpen}>
           {tab === '今天' ? <TodayTitle /> : <h1>{tab}</h1>}
           <div className="flex icons">
@@ -322,6 +325,7 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
             )}
           </div>
         )}
+        </Updates>
         <aside className="veil" hidden ref={cover} />
       </div>
     </Store.Provider>

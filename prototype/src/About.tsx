@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BookText, FileCheck2, Github, History, MessageSquare, ShieldCheck } from 'lucide-react'
 import reactNotice from '../node_modules/react/LICENSE?raw'
 import domNotice from '../node_modules/react-dom/LICENSE?raw'
@@ -7,6 +7,7 @@ import { Brand } from './Brand'
 import { isNative, native } from './native'
 import { useApp } from './store'
 import { Row, Sheet } from './ui'
+import { CheckUpdates } from './Updates'
 import './about.css'
 
 const topics = {
@@ -43,106 +44,13 @@ function ProjectLink({ page, text }: { page: Page; text: string }) {
   )
 }
 
-const check = () => native('updateCheck')
-type Release = Awaited<ReturnType<typeof check>>
-function AndroidUpdate() {
-  const [release, setRelease] = useState<Release>()
-  const [busy, setBusy] = useState<'checking' | 'installing' | 'settings' | null>(null)
-  const [progress, setProgress] = useState(0)
-  const [permission, setPermission] = useState(false)
-  const [message, tell] = useState('')
-  const pending = useRef(false)
-  useEffect(() => {
-    if (busy !== 'installing') return
-    let live = true
-    const timer = setInterval(() => {
-      void native('updateProgress')
-        .then(({ received, total }) => {
-          if (live && total > 0) setProgress(Math.min(100, Math.floor((100 * received) / total)))
-        })
-        .catch(() => {})
-    }, 500)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [busy])
-
-  async function perform(action: NonNullable<typeof busy>) {
-    if (pending.current) return
-    pending.current = true
-    setBusy(action)
-    tell('')
-    setProgress(0)
-    try {
-      if (action === 'checking') {
-        setPermission(false)
-        setRelease(undefined)
-        const result = await check()
-        setRelease(result)
-        if (!result.available) tell(result.unpublished ? '暂无可用的公开版本' : '已是最新版本')
-      } else if (action === 'settings') {
-        await native('updateSettings')
-        tell('开启权限后，请再次点按下载并安装。')
-      } else {
-        const result = await native('updateInstall')
-        setPermission(result.status === 'permission')
-        if (result.status === 'permission') tell('请允许大世记安装应用，再返回这里继续。')
-        else {
-          setRelease(undefined)
-          tell('已交给系统安装，请在系统提示中确认。')
-        }
-      }
-    } catch (error) {
-      if (action !== 'settings') {
-        setRelease(undefined)
-        setPermission(false)
-      }
-      tell(error instanceof Error ? error.message : '操作未完成，请重试')
-    } finally {
-      setBusy(null)
-      pending.current = false
-    }
-  }
-  return (
-    <section className="version-check">
-      {release?.available && (
-        <div className="release-note">
-          <strong>发现新版本 {release.version}</strong>
-          {release.size && <small> · {(release.size / 1048576).toFixed(1)} MB</small>}
-          {release.notes && <p>{release.notes}</p>}
-        </div>
-      )}
-      <button
-        className="soft"
-        disabled={!!busy}
-        onClick={() => void perform(release?.available ? 'installing' : 'checking')}
-      >
-        {busy === 'checking'
-          ? '检查中…'
-          : busy === 'installing'
-            ? progress === 100
-              ? '校验安装包…'
-              : '下载中 ' + progress + '%'
-            : release?.available
-              ? '下载并安装'
-              : '检查更新'}
-      </button>
-      {message && <p role="status">{message}</p>}
-      {permission && (
-        <button className="link" disabled={!!busy} onClick={() => void perform('settings')}>
-          打开安装权限设置
-        </button>
-      )}
-    </section>
-  )
-}
-
 function Info({ section }: { section: InfoPage }) {
   const { push } = useApp()
   const body = {
     history: (
       <>
+        <h2>0.1.2</h2>
+        <p>打开应用即可查看新版本的变化，也可以跳过这一版。Android 支持先下载，稍后再安装。</p>
         <h2>0.1.1</h2>
         <p>
           点「＋」可手动录入或识别照片。记一条时支持按住说话。大事记新增插画与摘要，AI 设置集中在「AI 服务」。
@@ -176,7 +84,7 @@ function Info({ section }: { section: InfoPage }) {
           照片识别默认在本机完成。开启 AI 增强后，点发送才会将编辑后的整页照片发给所选服务。可先遮盖敏感内容，放大查看不会裁掉其他部分。
           已标为私密的条目和含有这些条目的整页不会发送。发送后无法撤回，留存时间取决于接收方。
         </p>
-        <p>系统通知需授予通知权限；检查更新或打开项目链接时会连接 GitHub。</p>
+        <p>系统通知需授予通知权限。打开应用、手动检查更新和打开项目链接时会连接 GitHub。检查更新只查询公开版本，不发送记录或账号资料。</p>
         <h2>管理你的资料</h2>
         <p>除非你主动删除，同步资料会保留到账号注销。注销后立即清除在线库中的账号资料。备份最多保留 30 天，从备份恢复时会排除已注销账号。</p>
         <p>你可随时编辑、导出或删除记录，在「账号与同步」管理账号。反馈时请勿附原文、密钥或个人信息。</p>
@@ -199,6 +107,11 @@ function Info({ section }: { section: InfoPage }) {
     ),
     licenses: (
       <>
+        <h2>大世记</h2>
+        <p>自有代码使用 GNU GPL 第 2 版，附平台依赖例外。第三方组件遵循各自许可。</p>
+        <div className="about-group about-copy-group">
+          <ProjectLink page="repository" text="查看源码与许可" />
+        </div>
         <h2>界面与图标</h2>
         <div className="about-details-group">
           {(
@@ -229,7 +142,7 @@ function Info({ section }: { section: InfoPage }) {
           <ProjectLink page="issues" text="提交反馈" />
           <ProjectLink page="repository" text="查看项目主页" />
         </div>
-        <small className="about-note-foot">查看项目和提交反馈需要有访问权限的 GitHub 账号。</small>
+        <small className="about-note-foot">提交反馈需要登录 GitHub。</small>
       </>
     ),
   }
@@ -271,7 +184,7 @@ export function About({ section }: { section?: InfoPage }) {
             {info?.build && ' (' + info.build + ')'}
           </small>
         </header>
-        {info?.platform === 'android' && <AndroidUpdate />}
+        {isNative && <CheckUpdates />}
         {groups.map((ids, i) => (
           <div className="about-group" key={i}>
             {ids.map((id) => {

@@ -73,6 +73,15 @@ internal object AppUpdateNetwork {
         output: OutputStream,
         asset: AppUpdateRelease.Asset,
         progress: (Long) -> Unit,
+    ) = verifyBytes(input, output, asset, progress)
+
+    fun verifyCached(input: InputStream, asset: AppUpdateRelease.Asset) = verifyBytes(input, null, asset) {}
+
+    private fun verifyBytes(
+        input: InputStream,
+        output: OutputStream?,
+        asset: AppUpdateRelease.Asset,
+        progress: (Long) -> Unit,
     ) {
         if (asset.size !in 1..AppUpdateRelease.maxApkBytes) throw AppUpdateFailure("安装包大小超出限制")
         val digest = MessageDigest.getInstance("SHA-256")
@@ -86,7 +95,7 @@ internal object AppUpdateNetwork {
 
     private fun copy(
         input: InputStream,
-        output: OutputStream,
+        output: OutputStream?,
         limit: Long,
         overLimit: String,
         durationNanos: Long,
@@ -101,7 +110,7 @@ internal object AppUpdateNetwork {
             val count = input.read(buffer)
             if (count < 0) return total
             if (count > limit - total) throw AppUpdateFailure(overLimit)
-            output.write(buffer, 0, count)
+            output?.write(buffer, 0, count)
             total += count
             onRead(buffer, count, total)
         }

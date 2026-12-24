@@ -127,8 +127,10 @@ class Host:
             else:
                 self.unexpected.append(args["op"])
                 return dict(ok=False, error=f"意外的云端操作：{args['op']}")
+        elif op == "updateCheck":
+            value = dict(available=False)
         elif op == "appInfo":
-            value = dict(version="0.1.1", build="2", platform=self.platform)
+            value = dict(version="0.1.2", build="3", platform=self.platform)
         elif op == "appearance":
             value = dict(dark=False)
         elif op == "notificationTarget":

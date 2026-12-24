@@ -103,6 +103,28 @@ class GoogleAPI(unittest.TestCase):
         self.assertEqual(profile["userId"], first["userId"])
         self.assertFalse(profile["vaultAuthorized"])
 
+    def test_android_release_and_previous_presenters_are_exact(self):
+        release = "release.apps.googleusercontent.com"
+        env = {
+            "DAYSJI_DB_PATH": str(self.database), "DAYSJI_GOOGLE_WEB_CLIENT_ID": WEB,
+            "DAYSJI_GOOGLE_ANDROID_CLIENT_ID": ANDROID, "DAYSJI_GOOGLE_ANDROID_RELEASE_CLIENT_ID": release,
+        }
+        with patch.dict("os.environ", env, clear=True):
+            client = self.open_client(Settings.from_env())
+        user = None
+        for presenter in (ANDROID, release, release + ".fake", None, "", IOS, [release]):
+            with self.subTest(presenter=presenter):
+                body = self.credential(client=client, azp=presenter)
+                result = self.post("auth/google", body, client=client)
+                if presenter in (ANDROID, release):
+                    self.assertEqual(result.status_code, 200)
+                    identity = result.json()["userId"]
+                    if user is not None:
+                        self.assertEqual(user, identity)
+                    user = identity
+                else:
+                    self.assertEqual(result.status_code, 401)
+
     def test_each_platform_configuration_is_independent(self):
         env = {
             "DAYSJI_DB_PATH": str(self.database), "DAYSJI_GOOGLE_WEB_CLIENT_ID": f" {WEB} ",
