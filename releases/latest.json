@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.1.4",
+  "tag_name": "v0.1.5",
   "draft": false,
   "prerelease": false,
-  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.4",
-  "body": "## 这次更新\n\n- Android 新增离线中文语音包。进入「＋ → 手动录入」按住麦克风，如果系统无法离线识别中文，可以选择下载约 77 MB 的语音包。录音只在本机处理。\n- 下载时可以收起面板继续编辑。下载完成后重新按住说话，边说边看文字，松手写入，上滑取消。语音包不随安装包下载。\n- Android 和 iOS 检查更新遇到 GitHub 请求限额时，会自动改读项目的发布清单。Android 仍会核对安装包大小、摘要、版本和签名。\n\n## 安装\n\nAndroid 11 及以上可直接覆盖安装，请勿卸载旧版。如果旧版提示「GitHub 发布信息暂不可用」，可以稍后重试，或从本页下载 APK。\n\niOS 继续使用系统听写和独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。语音引擎许可与声明随 APK 提供。\n",
+  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.5",
+  "body": "## 这次更新\n\n- 打开大世记或从后台返回时，Android 和 iOS 会优先读取发布清单，减少频繁检查更新遇到的请求限制。清单无法读取或校验失败时，会自动改查 GitHub Releases。\n- 新版本刚发布时，可以到「设置 → 关于大世记」点「检查更新」，直接查询 GitHub。遇到请求限制时，应用会改读清单。\n- 正式发布后由 GitHub Actions 自动核验安装包并更新清单。Android 安装前仍会检查文件大小、SHA-256、包名、版本和签名。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
   "assets": [
     {
-      "name": "DaysJi-0.1.4-Android.apk",
+      "name": "DaysJi-0.1.5-Android.apk",
       "state": "uploaded",
       "size": 74242873,
-      "digest": "sha256:e18540127279b94695a0187ee152c8a8fc719b23bf3a4fdafc875d6026ed11c8",
-      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.4/DaysJi-0.1.4-Android.apk"
+      "digest": "sha256:dc07f79b6fa5887420a9c4e1e8557716d92ab30256430c6b806a78d387dd7454",
+      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.5/DaysJi-0.1.5-Android.apk"
     }
   ]
 }
