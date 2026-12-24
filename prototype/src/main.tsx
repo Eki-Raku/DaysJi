@@ -68,6 +68,8 @@ function Overlay({ layer: l }: { layer: Layer }) {
           <Timeline search />
         </Sheet>
       )
+    case 'entryDelete':
+    case 'entryVisibility':
     case 'entry':
     case 'write':
     case 'ocr':

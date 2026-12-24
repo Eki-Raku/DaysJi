@@ -176,7 +176,6 @@ p {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.brand,
 .vault-center {
   display: flex;
   align-items: center;

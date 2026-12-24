@@ -7,6 +7,7 @@ import { Brand } from './Brand'
 import { isNative, native } from './native'
 import { useApp } from './store'
 import { Row, Sheet } from './ui'
+import { useNotice } from './useNotice'
 import { CheckUpdates } from './Updates'
 import './about.css'
 
@@ -22,22 +23,22 @@ const project = 'https://github.com/Eki-Raku/DaysJi'
 type Page = 'issues' | 'releases' | 'repository'
 
 function ProjectLink({ page, text }: { page: Page; text: string }) {
-  const [error, setError] = useState(false)
+  const [error, setError] = useNotice(5000)
   const url = project + (page === 'repository' ? '' : '/' + page)
   return (
     <>
       <Row
         icon={<Github />}
         onClick={() => {
-          if (isNative) void native('openProject', { page }).catch(() => setError(true))
+          if (isNative) void native('openProject', { page }).catch(() => setError('浏览器未能打开，请复制地址访问。'))
           else window.open(url, '_blank', 'noopener,noreferrer')
         }}
       >
         {text}
       </Row>
       {error && (
-        <p className="about-alert" role="alert">
-          浏览器未能打开，请复制地址访问。{url}
+        <p className="operation-notice about-alert" role="alert">
+          {error}{url}
         </p>
       )}
     </>
@@ -49,16 +50,12 @@ function Info({ section }: { section: InfoPage }) {
   const body = {
     history: (
       <>
-        <h2>0.1.2</h2>
-        <p>打开应用即可查看新版本的变化，也可以跳过这一版。Android 支持先下载，稍后再安装。</p>
-        <h2>0.1.1</h2>
-        <p>
-          点「＋」可手动录入或识别照片。记一条时支持按住说话。大事记新增插画与摘要，AI 设置集中在「AI 服务」。
-        </p>
-        <h2>0.1.0</h2>
-        <p>支持本机记录、搜索、回顾与周期提醒。</p>
+        <h2>{__APP_VERSION__}</h2>
+        <p>按住说话时，底部柔光渐渐升起。上滑取消、滑回继续，颜色跟着手势变化。</p>
+        <p>离开编辑器的确认面板现在会从底部展开，语音提示会自动收起。</p>
+        <p>检查更新后，结果留在按钮上。Android 下载时可关闭弹窗，稍后回到「关于大世记」查看进度或安装。</p>
         <div className="about-group about-copy-group">
-          <ProjectLink page="releases" text="查看发布版本" />
+          <ProjectLink page="releases" text="在 GitHub 查看所有版本" />
         </div>
       </>
     ),

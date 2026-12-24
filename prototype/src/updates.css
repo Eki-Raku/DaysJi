@@ -62,17 +62,6 @@ dialog.update-card::backdrop {
   user-select: text;
   -webkit-user-select: text;
 }
-.update-card p {
-  color: var(--sub);
-  font-size: 0.9rem;
-  line-height: 1.55;
-  margin-bottom: 12px;
-}
-.update-card progress {
-  width: 100%;
-  accent-color: var(--blue);
-  margin-bottom: 12px;
-}
 .update-card .link {
   color: var(--sub);
   margin-top: 4px;
@@ -106,5 +95,78 @@ dialog.update-card::backdrop {
 @media (prefers-reduced-motion: reduce) {
   dialog.update-card[open] {
     animation: none;
+  }
+}
+
+.version-check {
+  position: relative;
+}
+.version-check .update-action {
+  width: min(100%, 15rem);
+}
+.update-action {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.update-card .update-action:disabled,
+.version-check .update-action:disabled {
+  opacity: 1;
+}
+.update-action[data-filling] {
+  color: var(--ink);
+  background: var(--line);
+}
+.update-water {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: #b9e3bd;
+  border-radius: 0 9px 12px 0;
+  pointer-events: none;
+}
+.dark .update-water {
+  background: #37684f;
+}
+.version-check .update-hint {
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: 100%;
+  z-index: 1;
+}
+.update-card .update-hint {
+  max-width: calc(100% - 36px);
+  z-index: 1;
+}
+.update-hint {
+  overflow-wrap: anywhere;
+  text-align: center;
+  box-shadow: var(--shade);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .update-water {
+    transition: transform 260ms linear;
+    animation: update-ripple 1700ms ease-in-out infinite alternate;
+  }
+  .update-action {
+    transition:
+      background-color 220ms ease,
+      color 200ms ease;
+  }
+  .update-hint {
+    animation: capsule-in 180ms var(--move) both;
+  }
+  @keyframes update-ripple {
+    0% {
+      border-radius: 0 8px 19px 0 / 0 32px 16px 0;
+    }
+    50% {
+      border-radius: 0 20px 6px 0 / 0 17px 31px 0;
+    }
+    100% {
+      border-radius: 0 7px 15px 0 / 0 24px 24px 0;
+    }
   }
 }

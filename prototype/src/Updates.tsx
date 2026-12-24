@@ -8,85 +8,159 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { ArrowDownToLine, X } from 'lucide-react'
+import { ArrowDownToLine, Check, X } from 'lucide-react'
 import { isIOS, isNative, native } from './native'
+import { useNotice } from './useNotice'
 import './updates.css'
 
 type Release = Awaited<ReturnType<typeof native<'updateCheck'>>> & { version: string }
 type Job = 'check' | 'download' | 'install' | 'settings' | 'skip'
-type Controls = { check: () => void; busy?: Job; message: string }
+type Transfer = {
+  busy?: Job
+  progress: number
+  permission: boolean
+  ready: boolean
+  act: (job: Exclude<Job, 'check'>) => void
+}
+type Controls = Transfer & { check: () => void; latest: boolean; message: string }
 const UpdateContext = createContext<Controls | null>(null)
+
+function TransferButton({ busy, progress, permission, ready, act }: Transfer) {
+  const downloading = busy === 'download'
+  const checking = busy === 'install' || (downloading && progress === 100)
+  const label = checking
+    ? '校验安装包…'
+    : downloading
+      ? '下载中 ' + progress + '%'
+      : permission
+        ? '打开安装权限设置'
+        : ready
+          ? '安装'
+          : '下载'
+  return (
+    <button
+      className="primary update-action"
+      disabled={!!busy}
+      data-filling={downloading || undefined}
+      onClick={() => act(permission ? 'settings' : ready ? 'install' : 'download')}
+    >
+      {downloading && (
+        <span
+          className="update-water"
+          aria-hidden
+          style={{ transform: 'translateX(' + (progress - 100) + '%)' }}
+        />
+      )}
+      {!busy && !ready && <ArrowDownToLine size={18} aria-hidden />}
+      <span>{label}</span>
+    </button>
+  )
+}
 
 export function CheckUpdates() {
   const controls = useContext(UpdateContext)
   if (!controls) return null
-  const { busy, check, message } = controls
+  const { busy, check, latest, ready, message } = controls
   return (
-    <section className="version-check">
-      <button className="soft" onClick={check} disabled={!!busy}>
-        {busy === 'check' ? '检查中…' : busy === 'download' ? '下载中…' : '检查更新'}
-      </button>
-      {message && <p role="status">{message}</p>}
+    <section className="version-check" aria-live="polite" aria-atomic>
+      {!isIOS && (ready || busy === 'download') ? (
+        <TransferButton {...controls} />
+      ) : (
+        <button className="soft update-action" onClick={check} disabled={!!busy || latest}>
+          {latest && <Check size={17} aria-hidden />}
+          {latest ? '已是最新版本' : busy === 'check' ? '检查中…' : '检查更新'}
+        </button>
+      )}
+      {message && (
+        <span className="update-hint" role="status">
+          {message}
+        </span>
+      )}
     </section>
   )
 }
 
-// One coordinator survives sheet changes and the round trip through Android settings.
+// The download belongs to the app, not to the dialog or a particular About sheet.
 export function Updates({ idle, about, children }: { idle: boolean; about: boolean; children: ReactNode }) {
   const pending = useRef<Job | undefined>(undefined)
   const [busy, setBusy] = useState<Job>()
-  const [message, tell] = useState('')
+  const [message, tell] = useNotice()
   const [release, setRelease] = useState<Release>()
   const [permission, setPermission] = useState(false)
   const [progress, setProgress] = useState(0)
-  const [manual, setManual] = useState(false)
+  const [dialog, setDialog] = useState<'auto' | 'manual'>()
+  const [latest, setLatest] = useState(false)
   const [foreground, setForeground] = useState(true)
+  const visit = useRef(0)
+  const minimized = useRef<string | undefined>(undefined)
 
-  const run = useCallback(async (job: Job, task: () => Promise<void>, silent = false) => {
-    if (pending.current) return
-    pending.current = job
-    setBusy(job)
-    if (!silent) tell('')
-    try {
-      await task()
-    } catch (e) {
-      if (job === 'check') {
-        // Native invalidates the previous asset as soon as a new check starts.
-        setRelease(undefined)
-        setManual(false)
-      }
-      if (!silent) tell(e instanceof Error ? e.message : '操作未完成，请重试')
-    } finally {
-      pending.current = undefined
-      setBusy(undefined)
+  useLayoutEffect(() => {
+    if (!about) {
+      visit.current++
+      setLatest(false)
+      tell('')
     }
-  }, [])
+  }, [about, tell])
+
+  const run = useCallback(
+    async (job: Job, task: () => Promise<void>, silent = false) => {
+      if (pending.current) return
+      pending.current = job
+      setBusy(job)
+      if (!silent) tell('')
+      try {
+        await task()
+      } catch (e) {
+        if (job === 'check') {
+          // A new native check invalidates the previous asset.
+          setRelease(undefined)
+          setDialog(undefined)
+          setPermission(false)
+        }
+        if (!silent) tell(e instanceof Error ? e.message : '操作未完成，请重试')
+      } finally {
+        pending.current = undefined
+        setBusy(undefined)
+      }
+    },
+    [tell],
+  )
 
   const check = useCallback(
     (automatic: boolean) =>
       run(
         'check',
         async () => {
+          const current = visit.current
           const result = await native('updateCheck')
+          setPermission(false)
           if (result.available && result.version) {
-            const next = { ...result, version: result.version }
-            // A manual request may reopen a skipped version. Keep it open across the
-            // permission screen even if the user already skipped this version earlier.
-            setRelease((prev) =>
-              automatic && result.skipped && prev?.version !== next.version ? undefined : next,
-            )
-            if (!automatic) setManual(true)
-            setPermission(false)
+            const version = result.version
+            setLatest(false)
             tell('')
+            setRelease({ ...result, version })
+            if (!automatic && current === visit.current) {
+              minimized.current = undefined
+              setDialog('manual')
+            } else {
+              // Returning from the permission screen keeps the user's manual choice.
+              setDialog(
+                (prev) => prev ?? (result.skipped || minimized.current === version ? undefined : 'auto'),
+              )
+            }
           } else {
             setRelease(undefined)
-            setManual(false)
-            tell(automatic ? '' : result.unpublished ? '暂无可用公开版本' : '已是最新版本')
+            setDialog(undefined)
+            minimized.current = undefined
+            if (!automatic && current === visit.current) {
+              if (result.unpublished) tell('暂无可用公开版本')
+              else setLatest(true)
+            }
           }
         },
         automatic,
       ),
-    [run],
+    [run, tell],
   )
 
   useEffect(() => {
@@ -111,34 +185,40 @@ export function Updates({ idle, about, children }: { idle: boolean; about: boole
     const timer = window.setInterval(() => {
       void native('updateProgress')
         .then(({ received, total }) => {
-          if (!stopped && total > 0) setProgress(Math.min(100, Math.floor((100 * received) / total)))
+          if (!stopped && total > 0)
+            setProgress((p) => Math.max(p, Math.min(100, Math.floor((100 * received) / total))))
         })
         .catch(() => {})
-    }, 300)
+    }, 240)
     return () => {
       stopped = true
       clearInterval(timer)
     }
   }, [busy])
 
+  const version = release?.version
+  const selected = useRef(release)
+  selected.current = release
   const close = useCallback(() => {
-    setRelease(undefined)
-    setManual(false)
-    setPermission(false)
+    if (pending.current === 'download' || selected.current?.ready)
+      minimized.current = selected.current?.version
+    setDialog(undefined)
     tell('')
-  }, [])
+  }, [tell])
 
   function act(job: Exclude<Job, 'check'>) {
-    if (!release) return
-    const version = release.version
+    if (!version) return
     void run(job, async () => {
       if (job === 'skip') {
         await native('updateSkip', { version })
-        close()
+        setRelease(undefined)
+        minimized.current = undefined
+        setDialog(undefined)
       } else if (job === 'download') {
         setProgress(0)
         const result = await native('updateDownload', { version })
         if (result.status === 'ready') {
+          setProgress(100)
           setRelease((current) => current && { ...current, ready: true })
         }
       } else if (job === 'settings') {
@@ -155,14 +235,15 @@ export function Updates({ idle, about, children }: { idle: boolean; about: boole
     })
   }
 
+  const showing = !!dialog && foreground && (idle || (dialog === 'manual' && about))
+  const transfer = { busy, progress, permission, ready: !!release?.ready, act }
   return (
-    <UpdateContext.Provider value={{ check: () => void check(false), busy, message: release ? '' : message }}>
+    <UpdateContext.Provider
+      value={{ ...transfer, check: () => void check(false), latest, message: showing ? '' : message }}
+    >
       {children}
-      {release && foreground && (idle || (manual && about)) && (
-        <ReleaseDialog
-          key={release.version}
-          {...{ release, busy, close, message, permission, progress, act }}
-        />
+      {release && showing && (
+        <ReleaseDialog key={release.version} {...{ release, close, message, ...transfer }} />
       )}
     </UpdateContext.Provider>
   )
@@ -170,21 +251,15 @@ export function Updates({ idle, about, children }: { idle: boolean; about: boole
 
 function ReleaseDialog({
   release,
-  busy,
   close,
   message,
-  permission,
-  progress,
-  act,
-}: {
+  ...transfer
+}: Transfer & {
   release: Release
-  busy?: Job
   close: () => void
   message: string
-  permission: boolean
-  progress: number
-  act: (job: Exclude<Job, 'check'>) => void
 }) {
+  const { busy, act } = transfer
   const dialog = useRef<HTMLDialogElement>(null)
   // Only the changelog belongs in the modal. Older releases may use plain text.
   const notes = release.notes?.replace(/\r\n/g, '\n').trim() || ''
@@ -214,19 +289,6 @@ function ReleaseDialog({
     const timer = setTimeout(() => showHint(0), 2200)
     return () => clearTimeout(timer)
   }, [hint])
-  const label =
-    busy === 'download'
-      ? progress === 100
-        ? '校验安装包…'
-        : '下载中 ' + progress + '%'
-      : busy === 'install'
-        ? '校验安装包…'
-        : permission
-          ? '打开安装权限设置'
-          : release.ready
-            ? '安装'
-            : '下载'
-
   return (
     <dialog
       className="update-card"
@@ -247,16 +309,17 @@ function ReleaseDialog({
             {!isIOS && !!release.size && ' · ' + (release.size / 1048576).toFixed(1) + ' MB'}
           </small>
         </div>
-        <button className="icon" aria-label="稍后再说" onClick={close}>
+        <button className="icon" aria-label={busy === 'download' ? '后台下载' : '稍后再说'} onClick={close}>
           <X />
         </button>
       </div>
       <div className="update-copy" tabIndex={0}>
         {changes.replace(/^#{1,6} +/gm, '').replace(/^[-*] +/gm, '• ') || '此版本未提供更新说明。'}
       </div>
-      {busy === 'download' && <progress aria-label="下载进度" value={progress} max="100" />}
-      {(permission || message) && (
-        <p role="status">{message || '请允许大世记安装应用，返回后点「安装」。'}</p>
+      {message && (
+        <div className="update-hint" role="status">
+          {message}
+        </div>
       )}
       {isIOS ? (
         <div className="update-ios">
@@ -267,18 +330,17 @@ function ReleaseDialog({
           ))}
         </div>
       ) : (
-        <button
-          className="primary"
-          disabled={!!busy}
-          onClick={() => act(permission ? 'settings' : release.ready ? 'install' : 'download')}
-        >
-          {!busy && !release.ready && <ArrowDownToLine size={18} aria-hidden />}
-          {label}
+        <TransferButton {...transfer} />
+      )}
+      {busy === 'download' ? (
+        <button className="link" onClick={close}>
+          在后台下载
+        </button>
+      ) : (
+        <button className="link" disabled={!!busy} onClick={() => act('skip')}>
+          跳过此版本
         </button>
       )}
-      <button className="link" disabled={!!busy} onClick={() => act('skip')}>
-        跳过此版本
-      </button>
       {!!hint && (
         <div role="status" className="update-hint">
           iOS 端暂不支持该功能

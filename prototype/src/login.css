@@ -121,6 +121,9 @@
   border-color: var(--blue);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .login-merge { animation: capsule-in 260ms var(--move) both; }
+}
 .login-merge {
   gap: 14px;
 }

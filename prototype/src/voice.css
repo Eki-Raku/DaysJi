@@ -75,8 +75,12 @@
 }
 .recording {
   --wash: 206, 233, 218;
+  --wash-glow: 174, 222, 198;
+  --wash-discard: 252, 221, 211;
+  --wash-discard-glow: 244, 194, 179;
   --signal: #165843;
   isolation: isolate;
+  overflow: hidden;
   position: absolute;
   inset: 0;
   z-index: 10;
@@ -93,34 +97,86 @@
   -webkit-touch-callout: none;
 }
 /* The centre of each contour dips below its edges, leaving the note clear. */
-.recording::before {
-  content: '';
+.recording-wash {
   position: absolute;
   inset: auto 0 0;
   height: calc(var(--recording-height) + 68px + env(safe-area-inset-bottom));
-  z-index: -1;
-  -webkit-mask-image: linear-gradient(transparent, black 24%);
-  mask-image: linear-gradient(transparent, black 24%);
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(transparent, black 26%);
+  mask-image: linear-gradient(transparent, black 26%);
+}
+.recording-wash::before,
+.recording-wash::after {
+  content: '';
+  position: absolute;
+  inset: -4% -8% -8%;
+  pointer-events: none;
+}
+.recording-wash-base {
+  z-index: -2;
+  opacity: 1;
+}
+.recording-wash-base::before {
   background: radial-gradient(
     ellipse 79% 69% at 50% -19%,
-    rgba(var(--wash), 0) 45%,
-    rgba(var(--wash), 0.16) 61%,
-    rgba(var(--wash), 0.55) 79%,
-    rgba(var(--wash), 0.92) 106%,
-    rgb(var(--wash)) 142%
+    rgba(var(--wash), 0) 44%,
+    rgba(var(--wash), 0.14) 60%,
+    rgba(var(--wash), 0.5) 79%,
+    rgba(var(--wash), 0.88) 105%,
+    rgb(var(--wash)) 140%
+  );
+}
+.recording-wash-base::after {
+  background: radial-gradient(
+    ellipse 74% 64% at 56% -12%,
+    rgba(var(--wash-glow), 0) 48%,
+    rgba(var(--wash-glow), 0.11) 68%,
+    rgba(var(--wash-glow), 0.24) 92%,
+    rgba(var(--wash-glow), 0.14) 128%
+  );
+}
+.recording-wash-discard {
+  z-index: -1;
+  opacity: 0;
+}
+.recording-wash-discard::before {
+  background: radial-gradient(
+    ellipse 79% 69% at 50% -19%,
+    rgba(var(--wash-discard), 0) 44%,
+    rgba(var(--wash-discard), 0.16) 60%,
+    rgba(var(--wash-discard), 0.54) 79%,
+    rgba(var(--wash-discard), 0.9) 105%,
+    rgb(var(--wash-discard)) 140%
+  );
+}
+.recording-wash-discard::after {
+  background: radial-gradient(
+    ellipse 74% 64% at 44% -12%,
+    rgba(var(--wash-discard-glow), 0) 48%,
+    rgba(var(--wash-discard-glow), 0.11) 68%,
+    rgba(var(--wash-discard-glow), 0.22) 92%,
+    rgba(var(--wash-discard-glow), 0.12) 128%
   );
 }
 .dark .recording {
   --wash: 39, 73, 63;
+  --wash-glow: 70, 128, 108;
+  --wash-discard: 83, 46, 42;
+  --wash-discard-glow: 120, 66, 59;
   --signal: #c7e9a6;
 }
 .recording[data-discard] {
-  --wash: 252, 221, 211;
   --signal: #a23729;
 }
 .dark .recording[data-discard] {
-  --wash: 83, 46, 42;
   --signal: #ffbaa9;
+}
+.recording[data-discard] .recording-wash-base {
+  opacity: 0;
+}
+.recording[data-discard] .recording-wash-discard {
+  opacity: 1;
 }
 .recording[data-exiting] {
   pointer-events: none;
@@ -232,6 +288,9 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .voice-control [role='status']:not(:empty) {
+    animation: capsule-in 180ms var(--move) both;
+  }
   .composer-footer {
     transition: opacity 140ms 50ms ease;
   }
@@ -241,33 +300,115 @@
   .voice-button {
     animation: voice-lift 300ms 60ms var(--move) both;
   }
-  .recording:not([data-exiting])::before {
-    animation: voice-wash 360ms var(--move) both;
+  .recording-wash-base {
+    transform-origin: 50% 100%;
+    transition: opacity 280ms ease-out;
+  }
+  .recording:not([data-exiting]) .recording-wash-base {
+    animation: voice-wash-rise 530ms cubic-bezier(0.34, 0.06, 0.23, 1) backwards;
+  }
+  .recording[data-discard] .recording-wash-base {
+    transition: opacity 260ms 60ms ease-out;
+  }
+  .recording-wash-discard {
+    transform-origin: 50% 100%;
+    transform: translate3d(0, 100%, 0);
+    transition:
+      transform 320ms var(--move),
+      opacity 260ms 40ms ease-out;
+  }
+  .recording[data-discard] .recording-wash-discard {
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform 380ms cubic-bezier(0.31, 0.07, 0.26, 1),
+      opacity 240ms ease-out;
+  }
+  .recording:not([data-exiting]) .recording-wash::before {
+    animation: voice-flow-a 5.6s ease-in-out infinite alternate;
+  }
+  .recording:not([data-exiting]) .recording-wash::after {
+    animation: voice-flow-b 7.2s ease-in-out infinite alternate;
+  }
+  .recording:not([data-exiting]) .recording-wash-discard::before {
+    animation-delay: -2.1s;
+  }
+  .recording:not([data-exiting]) .recording-wash-discard::after {
+    animation-delay: -3.4s;
   }
   .recording:not([data-exiting]) .recording-meter {
-    animation: voice-lift 300ms 60ms var(--move) both;
+    animation: voice-meter-in 330ms 110ms var(--move) backwards;
   }
-  .recording:not([data-exiting]) .recording-gesture {
-    animation: voice-lift 280ms 50ms var(--move) both;
+  .recording:not([data-exiting]) .recording-cancel {
+    animation: voice-cancel-in 280ms 40ms var(--move) backwards;
+  }
+  .recording:not([data-exiting]) .recording-mic {
+    animation: voice-mic-in 220ms var(--move) backwards;
+  }
+  .recording:not([data-exiting]) .recording-gesture > span {
+    animation: voice-label-in 220ms 30ms var(--move) backwards;
+  }
+  .recording-wave i {
+    transition:
+      height 90ms linear,
+      background-color 240ms ease-out;
+  }
+  .recording-cancel {
+    transition:
+      background-color 220ms ease-out,
+      color 220ms ease-out,
+      transform 220ms var(--move);
+  }
+  .recording[data-discard] .recording-cancel {
+    transform: scale(1.06);
+  }
+  .recording-mic {
+    transition:
+      background-color 240ms ease-out,
+      box-shadow 240ms ease-out,
+      transform 220ms var(--move);
+  }
+  .recording[data-discard] .recording-mic {
+    transform: scale(0.95);
   }
   .recording[data-exiting] {
     animation: voice-out 175ms ease-out both;
   }
-  .recording-wave i {
-    transition: height 90ms linear;
+  .recording[data-exiting] .recording-wash-base,
+  .recording[data-exiting] .recording-wash-discard,
+  .recording[data-exiting] .recording-cancel,
+  .recording[data-exiting] .recording-mic,
+  .recording[data-exiting] .recording-wave i {
+    transition: none;
   }
-  .recording-cancel {
-    transition:
-      background-color 120ms ease-out,
-      transform 150ms var(--move);
-  }
-  .recording[data-discard] .recording-cancel {
-    transform: scale(1.08);
-  }
-  @keyframes voice-wash {
+  @keyframes voice-wash-rise {
     from {
       opacity: 0;
-      transform: translateY(22%);
+      transform: translate3d(0, 100%, 0) scaleY(0.8);
+    }
+  }
+  @keyframes voice-flow-a {
+    0% {
+      transform: translate3d(-2.2%, 1.8%, 0) scale(1, 0.985);
+    }
+    50% {
+      transform: translate3d(0.6%, -1.4%, 0) scale(1.02, 1.02);
+    }
+    100% {
+      transform: translate3d(2.4%, 1.2%, 0) scale(1.01, 0.99);
+    }
+  }
+  @keyframes voice-flow-b {
+    0% {
+      opacity: 0.65;
+      transform: translate3d(3%, 2.4%, 0) scale(1.02, 0.97);
+    }
+    50% {
+      opacity: 1;
+      transform: translate3d(-1.2%, -2%, 0) scale(0.99, 1.03);
+    }
+    100% {
+      opacity: 0.72;
+      transform: translate3d(-3.2%, 1.4%, 0) scale(1.03, 0.985);
     }
   }
   @keyframes voice-lift {
@@ -276,10 +417,34 @@
       transform: translateY(26px) scale(0.94);
     }
   }
+  @keyframes voice-meter-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 18px, 0) scale(0.97);
+    }
+  }
+  @keyframes voice-cancel-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 14px, 0) scale(0.96);
+    }
+  }
+  @keyframes voice-mic-in {
+    from {
+      opacity: 0.45;
+      transform: scale(0.92);
+    }
+  }
+  @keyframes voice-label-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0);
+    }
+  }
   @keyframes voice-out {
     to {
       opacity: 0;
-      transform: translateY(20px);
+      transform: translate3d(0, 16px, 0);
     }
   }
 }

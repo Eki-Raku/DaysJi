@@ -11,6 +11,9 @@ def check(browser, theme, width):
         for screen in ("今天", "设置", "关于大世记"):
             if screen == "设置":
                 button(page, screen).tap()
+                expect(page.locator(ACTIVE).locator(".settings-root")).to_be_visible()
+                expect(button(page.locator(ACTIVE), "大世记")).to_have_count(0)
+                continue
             elif screen == "关于大世记":
                 page.locator(ACTIVE).get_by_text(screen, exact=True).tap()
             root = page.locator("header.top" if screen == "今天" else ACTIVE)
@@ -53,7 +56,7 @@ def check(browser, theme, width):
             expect(mark).to_be_visible()
             page.emulate_media(reduced_motion="no-preference")
         assert not page.page_errors(), page.page_errors()
-        print(browser.browser_type.name, width, theme, "三处点按、复位、重播、键盘、减弱动态通过")
+        print(browser.browser_type.name, width, theme, "设置无标识，首页与关于点按、复位、重播、键盘、减弱动态通过")
     finally:
         page.context.close()
 

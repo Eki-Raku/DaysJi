@@ -735,3 +735,23 @@
     transition: none !important;
   }
 }
+
+/* The note stays still while the sheet rises into the user's reach. */
+@media (prefers-reduced-motion: no-preference) {
+  .composer-overlay {
+    animation: composer-dim 185ms ease-out both;
+  }
+  .composer-overlay > .composer-dialog {
+    animation: composer-rise 280ms var(--move) both;
+  }
+  .composer-overlay[data-closing] {
+    animation: composer-undim 170ms ease-in both;
+  }
+  .composer-overlay[data-closing] > .composer-dialog {
+    animation: composer-lower 165ms cubic-bezier(.4, 0, 1, 1) both;
+  }
+  @keyframes composer-undim { to { opacity: 0; } }
+  @keyframes composer-dim { from { opacity: 0; } }
+  @keyframes composer-rise { from { transform: translateY(55%); } }
+  @keyframes composer-lower { to { opacity: 0; transform: translateY(34%); } }
+}

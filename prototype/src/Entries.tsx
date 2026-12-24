@@ -453,6 +453,30 @@ function Write({ l }: { l: Layer }) {
   const [saveError, setSaveError] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [leaveMode, setLeaveMode] = useState<Exclude<LeaveAction, 'close'> | null>(null)
+  const [closingLeave, setClosingLeave] = useState(false)
+  function resumeEditing() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setLeaveMode(null)
+    else setClosingLeave(true)
+  }
+  useLayoutEffect(() => {
+    if (!closingLeave) return
+    const panel = leaveDialogRef.current
+    const end = () => {
+      setLeaveMode(null)
+      setClosingLeave(false)
+    }
+    if (!panel || !panel.getAnimations().length) {
+      end()
+      return
+    }
+    // Never wait on the editor's button transitions or a suspended WebView.
+    panel.addEventListener('animationend', end, {once: true})
+    const timeout = setTimeout(end, 210)
+    return () => {
+      clearTimeout(timeout)
+      panel.removeEventListener('animationend', end)
+    }
+  }, [closingLeave])
   const [editPlanConfirm, setEditPlanConfirm] = useState(false)
 
   const composerRef = useRef<HTMLDivElement>(null)
@@ -702,7 +726,7 @@ function Write({ l }: { l: Layer }) {
       return
     }
     if (leaveMode) {
-      setLeaveMode(null)
+      resumeEditing()
       return
     }
     const action = getLeaveAction({ mode, dirty, hasText })
@@ -982,8 +1006,10 @@ function Write({ l }: { l: Layer }) {
         {leaveMode && (
           <div
             className="composer-overlay"
+            data-closing={closingLeave || undefined}
+            inert={closingLeave}
             onClick={(ev) => {
-              if (ev.target === ev.currentTarget && !saving) setLeaveMode(null)
+              if (ev.target === ev.currentTarget && !saving) resumeEditing()
             }}
           >
             <div
@@ -1001,7 +1027,7 @@ function Write({ l }: { l: Layer }) {
                       : '留作草稿？'
               }
               tabIndex={-1}
-              onKeyDown={(ev) => trapDialogKeyDown(ev, leaveDialogRef.current, () => setLeaveMode(null))}
+              onKeyDown={(ev) => trapDialogKeyDown(ev, leaveDialogRef.current, resumeEditing)}
             >
               <div className="composer-dialog-head">
                 <h3>
@@ -1018,7 +1044,7 @@ function Write({ l }: { l: Layer }) {
                   className="icon"
                   aria-label="继续编辑"
                   disabled={saving}
-                  onClick={() => setLeaveMode(null)}
+                  onClick={resumeEditing}
                 >
                   <X size={20} />
                 </button>
@@ -1066,7 +1092,7 @@ function Write({ l }: { l: Layer }) {
                     className="soft"
                     data-dialog-focus
                     disabled={saving}
-                    onClick={() => setLeaveMode(null)}
+                    onClick={resumeEditing}
                   >
                     继续编辑
                   </button>
@@ -1199,15 +1225,13 @@ export function suggestion(e: Entry) {
   return { unit, n, due: add(e.date, n, unit) }
 }
 
-function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
+function Detail({ e, memory, page }: { e: ComposerEntry; memory: boolean; page: Layer['page'] }) {
   const app = useApp()
   const { chains, plans, push, notify, clear, update, vault, pref, entries, date } = app
   const { save: saveEntry, authenticate } = app
 
   const motif = resolveDetailMotif(e, memory)
   const [ignored, ignore] = useState(false)
-  const [deleting, showDelete] = useState(false)
-  const [movingVisibility, setMovingVisibility] = useState(false)
   const [planMove, setPlanMove] = useState<PlanMoveMode>('move')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -1334,7 +1358,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
     }
   }
 
-  if (deleting) {
+  if (page === 'entryDelete') {
     return (
       <Sheet
         key="delete"
@@ -1342,7 +1366,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
         onClose={() => {
           if (busyRef.current) return
           setActionError('')
-          showDelete(false)
+          app.pop()
         }}
       >
         <div className="stack">
@@ -1384,7 +1408,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
             disabled={busy}
             onClick={() => {
               setActionError('')
-              showDelete(false)
+              app.pop()
             }}
           >
             返回详情
@@ -1394,7 +1418,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
     )
   }
 
-  if (movingVisibility) {
+  if (page === 'entryVisibility') {
     const toPrivate = !vault
     return (
       <Sheet
@@ -1403,7 +1427,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
         onClose={() => {
           if (busyRef.current) return
           setActionError('')
-          setMovingVisibility(false)
+          app.pop()
         }}
       >
         <div className="stack">
@@ -1530,7 +1554,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
               disabled={busy}
               onClick={() => {
                 setActionError('')
-                setMovingVisibility(false)
+                app.pop()
               }}
             >
               取消
@@ -1700,9 +1724,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
             <Row
               icon={<LockKeyhole />}
               onClick={() => {
-                setPlanMove('move')
-                setActionError('')
-                setMovingVisibility(true)
+                push({ page: 'entryVisibility', id: e.id })
               }}
             >
               {vault ? '转为普通' : '移入私密区'}
@@ -1712,7 +1734,7 @@ function Detail({ e, memory }: { e: ComposerEntry; memory: boolean }) {
               icon={<Trash2 />}
               onClick={() => {
                 setActionError('')
-                showDelete(true)
+                push({ page: 'entryDelete', id: e.id })
               }}
             >
               删除记录
@@ -1742,7 +1764,7 @@ export function EntryLayers({ layer: l }: { layer: Layer }) {
   if (l.page === 'write') return <Write l={l} />
   const e = entries.find((a) => a.id === l.id)
   return e ? (
-    <Detail e={e as ComposerEntry} memory={!!l.origin?.matches('.peach')} />
+    <Detail page={l.page} e={e as ComposerEntry} memory={!!l.origin?.matches('.peach')} />
   ) : (
     <Sheet title="记录详情">内容已更新</Sheet>
   )

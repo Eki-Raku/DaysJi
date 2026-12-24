@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ImageOff, ListChecks, ScanText } from 'lucide-react'
 import { useApp } from './store'
 import './photo-dock.css'
@@ -15,6 +15,13 @@ export function PhotoDock({ menuOpen }: { menuOpen: boolean }) {
   const [dragging, move] = useState<Position>()
   const drag = useRef<Drag | null>(null)
   const moved = useRef(false)
+  const [folded, fold] = useState(false)
+  useEffect(() => {
+    fold(false)
+    if (!task) return
+    const timer = setTimeout(() => fold(true), 2100)
+    return () => clearTimeout(timer)
+  }, [task])
   const hidden = vault || !!layers.length || !!leaving || menuOpen
   const label = !task ? '' : task.status === 'ready' ? `${task.rows.length} 条待校对`
     : task.status === 'failed' ? '识别失败' : '正在识别照片'
@@ -52,7 +59,7 @@ export function PhotoDock({ menuOpen }: { menuOpen: boolean }) {
       {task && (
         <button type="button" className="photo-tab"
           data-state={task.status} data-side={dock.x ? 'right' : 'left'}
-          data-moving={!!dragging || undefined} aria-label={label}
+          data-folded={folded || undefined} data-moving={!!dragging || undefined} aria-label={label}
           style={{ left: `${x * 100}%`, top: `${y * 100}%`, transform: `translate(${-x * 100}%, ${-y * 100}%)` }}
           onPointerDown={begin} onPointerMove={(e) => track(e)} onPointerUp={(e) => track(e, true)}
           onLostPointerCapture={() => { drag.current = null; move(undefined) }}

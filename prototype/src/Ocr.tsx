@@ -1,3 +1,4 @@
+import { useNotice } from './useNotice'
 import {
   useLayoutEffect,
   useCallback,
@@ -346,7 +347,7 @@ function Ocr({
   const [confirmRescan, setConfirmRescan] = useState<ScanSource | null>(null)
   const [savingId, setSavingId] = useState<string | null>(null)
   const [itemError, setItemError] = useState<{ id: string; message: string } | null>(null)
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useNotice()
 
   // 受保护续校草稿状态（不在普通区自动读取或显示存在性）
   const [draftActionBusy, setDraftActionBusy] = useState<'reading' | 'saving' | 'clearing' | null>(null)
@@ -2296,7 +2297,7 @@ function Ocr({
                   )}
 
                   {feedback && (
-                    <p className="ocr-feedback" role="status">
+                    <p className="operation-notice" role="status">
                       {feedback}
                     </p>
                   )}
@@ -2410,7 +2411,7 @@ function Ocr({
                             </div>
                           )}
                           {(error || feedback) && !duplicate && (
-                            <p className="review-feedback" role={error ? 'alert' : 'status'}>
+                            <p className={error ? 'review-feedback' : 'operation-notice'} role={error ? 'alert' : 'status'}>
                               {error || feedback}
                             </p>
                           )}

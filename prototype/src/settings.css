@@ -6,10 +6,6 @@
   gap: 16px;
 }
 
-.settings-root .brand {
-  padding: 6px 4px 2px;
-}
-
 .settings-group {
   display: flex;
   flex-direction: column;

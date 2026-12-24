@@ -286,10 +286,20 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgba(11, 23, 20, 0.38);
   padding-bottom: var(--kb-inset, 0px);
 }
-.app.dark .ocr-exit-overlay {
+/* One backdrop survives drawer switches. Never keep photo data for an exit animation. */
+.review-page::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  pointer-events: none;
+  background: rgba(11, 23, 20, 0.38);
+  opacity: 0;
+}
+.review-page:has(.ocr-exit-overlay)::after { opacity: 1; }
+.app.dark .review-page::after {
   background: rgba(0, 0, 0, 0.58);
 }
 .ocr-exit-dialog {
@@ -446,9 +456,13 @@
   .review-decision {
     animation: review-in 240ms var(--move) both;
   }
-  .ocr-exit-overlay {
-    animation: review-veil 180ms ease-out both;
+  .review-page::after {
+    transition: opacity 180ms ease-out;
   }
+  .ocr-fullscreen {
+    animation: review-veil 210ms ease-out both;
+  }
+  .ocr-region-card,
   .ocr-exit-dialog,
   .review-main {
     animation: review-in 280ms var(--move) both;

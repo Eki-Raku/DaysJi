@@ -1,8 +1,9 @@
 import { useState, useRef } from 'react'
+import { useNotice } from './useNotice'
 export function useOperation() {
   const lock = useRef(false)
   const [busy, setBusy] = useState(false)
-  const [message, set] = useState('')
+  const [message, set] = useNotice()
   async function run(fn: () => Promise<void | string>) {
     if (lock.current) return
     lock.current = true
@@ -23,9 +24,9 @@ export function useOperation() {
     clearMessage: () => set(''),
     status:
       busy || message ? (
-        <p className="note" role="status">
+        <span className="operation-notice" role="status">
           {busy ? '正在处理…' : message}
-        </p>
+        </span>
       ) : null,
   }
 }

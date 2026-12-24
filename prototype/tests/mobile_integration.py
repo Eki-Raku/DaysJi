@@ -39,6 +39,8 @@ def run(browser, client, store, width, login):
             value = {"ordinary": store.get("ordinary")}
         elif op == "unlock":
             value = {"vault": store.get("vault")}
+        elif op == "updateCheck":
+            value = {"available": False}
         elif op == "appearance":
             value = {"dark": False}
         elif op == "notificationTarget":

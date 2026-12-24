@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.2', build: '3', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.3', build: '4', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -190,6 +190,10 @@ def voice(page):
     phase("discard")
     page.mouse.up()
     expect(control.get_by_role("status")).to_have_text("已取消")
+    page.clock.fast_forward(3_000)
+    expect(control.get_by_role("status")).to_have_text("已取消")
+    page.clock.fast_forward(1_200)
+    expect(control.get_by_role("status")).to_have_count(0)
     expect(field).to_have_value("前语音二后")
 
     press()
@@ -292,6 +296,65 @@ def voice(page):
     page.mouse.up()
     phase("idle")
     assert field.input_value().endswith("仍可读到末行。")
+
+
+def recording_motion(page):
+    page.evaluate(BRIDGE, "android")
+    queue(page, "voiceStart", ok(), ok())
+    queue(page, "voiceCancel", ok(), ok())
+    active = page.locator(ACTIVE)
+    button(page, "记一条").tap()
+    button(page, "手动录入").tap()
+    field = active.locator(".composer-textarea")
+    field.fill("保留原文")
+    field.blur()
+    mic = button(active, "按住说话")
+    mic.wait_for()
+    page.wait_for_timeout(500)
+    box = mic.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    mic.evaluate("el => el.onpointerdown = e => window.micPointer = e.pointerId")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    base = page.locator(".recording-wash-base")
+    red = page.locator(".recording-wash-discard")
+    expect(base).to_be_visible()
+    assert base.evaluate("""el => {
+      const anim = el.getAnimations().find(a => a.animationName === 'voice-wash-rise')
+      if (!anim) return false
+      anim.pause()
+      anim.currentTime = 140
+      const rise = new DOMMatrix(getComputedStyle(el).transform).m42
+      anim.finish()
+      return rise > 0 && rise < el.offsetHeight
+    }""")
+    page.mouse.move(x, y - 90)
+    expect(active.locator(".voice-control")).to_have_attribute("data-phase", "discard")
+    assert red.evaluate("""el => {
+      const cover = el.getAnimations().find(a => a.transitionProperty === 'transform')
+      if (!cover) return false
+      cover.pause()
+      cover.currentTime = 160
+      const rise = new DOMMatrix(getComputedStyle(el).transform).m42
+      cover.finish()
+      return rise > 0 && rise < el.offsetHeight
+    }""")
+    page.mouse.move(x, y)
+    expect(red).to_have_css("opacity", "0")
+    mic.evaluate("el => el.dispatchEvent(new PointerEvent('pointercancel', {pointerId:window.micPointer,bubbles:true}))")
+    page.mouse.up()
+    status = active.locator(".voice-control [role=status]")
+    expect(status).to_have_text("语音输入已中断")
+    expect(status).to_be_hidden(timeout=5000)
+    button(active, "关闭").tap()
+    panel = active.locator(".composer-dialog")
+    expect(panel).to_have_css("animation-name", "composer-rise")
+    panel.get_by_text("继续编辑", exact=True).tap()
+    expect(panel).to_have_count(0)
+    expect(field).to_have_value("保留原文")
+    page.emulate_media(reduced_motion="reduce")
+    button(active, "关闭").tap()
+    expect(panel).to_have_css("animation-name", "none")
 
 
 def capture_and_login(page):
@@ -425,7 +488,7 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.2 (3)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.3 (4)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
@@ -499,11 +562,71 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    active.get_by_text("查看发布版本", exact=True).tap()
+    expect(active.locator("h2").filter(has_text="0.1.3")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.2")
+    active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},
     ], "外链桥仅允许传入项目页标识"
     assert page.evaluate("window.experience.browserOpens === 0"), "外链绕过了原生桥"
+
+
+def update_minimized(page):
+    page.evaluate(BRIDGE, "android")
+    active = page.locator(ACTIVE)
+    button(page, "设置").tap()
+    about = active.get_by_text("关于大世记", exact=True)
+    about.tap()
+    check = button(active, "检查更新")
+    check.wait_for()
+    page.wait_for_timeout(520)
+    row = active.get_by_text("更新记录", exact=True)
+    origin = (check.bounding_box(), row.bounding_box())
+    queue(page, "updateCheck", ok({"available": False}))
+    check.tap()
+    latest = button(active, "已是最新版本")
+    expect(latest).to_be_disabled()
+    page.wait_for_timeout(380)
+    assert (latest.bounding_box(), row.bounding_box()) == origin, "检查结果改变了关于页布局"
+    button(active, "返回").tap()
+    about.tap()
+    expect(check).to_be_enabled()
+    release = dict(available=True, version="9.0.0", notes="更新体验", size=2_097_152)
+    queue(page, "updateCheck", ok(release))
+    queue(page, "updateDownload", {"hold": True})
+    queue(page, "updateProgress", ok({"received": 1, "total": 4}))
+    check.tap()
+    dialog = page.get_by_role("dialog", name="发现新版本")
+    download = button(dialog, "下载")
+    download.wait_for()
+    page.wait_for_timeout(320)
+    start = download.bounding_box()
+    download.tap()
+    partial = button(dialog, "下载中 25%")
+    expect(partial).to_be_disabled()
+    assert partial.bounding_box() == start
+    button(dialog, "在后台下载").tap()
+    expect(dialog).to_have_count(0)
+    queue(page, "updateProgress", ok({"received": 3, "total": 4}))
+    inline = button(active, "下载中 75%")
+    expect(inline).to_be_disabled()
+    assert (inline.bounding_box(), row.bounding_box()) == origin
+    button(active, "返回").tap()
+    about.tap()
+    expect(inline).to_be_disabled()
+    page.evaluate("window.experience.finish('updateDownload', {status:'ready'})")
+    install = button(active, "安装")
+    expect(install).to_be_enabled()
+    queue(page, "updateInstall", ok({"status": "permission"}), ok({"status": "launched"}))
+    queue(page, "updateSettings", ok())
+    install.tap()
+    button(active, "打开安装权限设置").tap()
+    queue(page, "updateCheck", ok(dict(release, ready=True)))
+    page.evaluate("window.daysjiEvent('background'); window.daysjiEvent('foreground')")
+    expect(install).to_be_enabled()
+    install.tap()
+    assert len(calls(page, "updateDownload")) == 1 and len(calls(page, "updateInstall")) == 2
+    expect(dialog).to_have_count(0)
 
 
 def automatic_updates(page):
@@ -599,8 +722,10 @@ def main():
                 ("录入与登录入口", capture_and_login),
                 ("邮箱验证码倒计时", email_countdown),
                 ("语音", voice),
+                ("语音过渡、打断和退出编辑", recording_motion),
                 ("键盘平移和收起", keyboard_viewport),
                 ("自动检查与跳过版本", automatic_updates),
+                ("检查不跳动与后台下载", update_minimized),
                 ("Android 关于页", lambda page: about(page, "android")),
                 ("iOS 关于页", lambda page: about(page, "ios")),
             ):

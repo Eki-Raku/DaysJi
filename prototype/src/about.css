@@ -70,10 +70,11 @@
 }
 
 .about-alert {
-  color: var(--danger);
-  font-size: 0.875rem;
-  margin: 8px 4px 0;
-  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.sheet .operation-notice.about-alert {
+  pointer-events: auto;
 }
 
 .about-copy-group {

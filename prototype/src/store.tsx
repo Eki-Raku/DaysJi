@@ -20,6 +20,8 @@ export type Layer = {
   page:
     | 'write'
     | 'entry'
+    | 'entryDelete'
+    | 'entryVisibility'
     | 'date'
     | 'chain'
     | 'plan'

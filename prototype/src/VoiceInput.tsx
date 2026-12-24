@@ -1,3 +1,4 @@
+import { useNotice } from './useNotice'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, Mic, X } from 'lucide-react'
@@ -71,6 +72,8 @@ function Recording({
       data-discard={discard || undefined}
       onContextMenu={(ev) => ev.preventDefault()}
     >
+      <div className="recording-wash recording-wash-base" aria-hidden />
+      <div className="recording-wash recording-wash-discard" aria-hidden />
       <div className="recording-meter">
         <time role="timer" aria-label={started === undefined ? '正在准备' : '正在录音'}>
           {pad(Math.floor(seconds / 60))}:{pad(seconds % 60)}
@@ -98,7 +101,7 @@ function Recording({
 
 export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: Props) {
   const [phase, change] = useState<'idle' | 'waiting' | 'recording' | 'discard' | 'ending'>('idle')
-  const [message, tell] = useState('')
+  const [message, tell] = useNotice()
   const take = useRef<Take | null>(null)
   const lastCaret = useRef<{ value: string; pos: number } | null>(null)
   const button = useRef<HTMLButtonElement | null>(null)
@@ -123,9 +126,16 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       if (animate && !reduce.matches && !document.hidden && source.parentElement) {
         clearExit()
         const node = source.cloneNode(true) as HTMLElement
-        const bars = node.querySelectorAll<HTMLElement>('.recording-wave i')
-        source.querySelectorAll('.recording-wave i').forEach((bar, i) => {
-          bars[i].style.height = getComputedStyle(bar).height
+        // Release can interrupt either tide. A fresh clone would otherwise flash
+        // the fully settled colour and meter for one frame before fading out.
+        const parts = '.recording-wash, .recording-gesture > *, .recording-meter, .recording-wave i'
+        const copies = node.querySelectorAll<HTMLElement>(parts)
+        source.querySelectorAll<HTMLElement>(parts).forEach((part, i) => {
+          const css = getComputedStyle(part)
+          for (const prop of ['opacity', 'transform', 'background-color', 'color', 'box-shadow']) {
+            copies[i].style.setProperty(prop, css.getPropertyValue(prop))
+          }
+          if (part.tagName === 'I') copies[i].style.height = css.height
         })
         node.dataset.exiting = ''
         node.setAttribute('aria-hidden', 'true')

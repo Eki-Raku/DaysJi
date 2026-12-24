@@ -1,5 +1,4 @@
 import { About, type InfoPage } from './About'
-import { Brand } from './Brand'
 import { isNative, native } from './native'
 import { useOperation } from './operation'
 import { partition } from './journal'
@@ -24,9 +23,6 @@ export function Settings({ layer: l }: { layer: Layer }) {
             value={pref.theme}
             onChange={(v) => void field('theme', v as typeof pref.theme)}
           />
-          {pref.theme === '系统' && (
-            <p className="hint">跟随系统，当前为{journal.dark ? '深色' : '浅色'}。</p>
-          )}
         </div>
       </Sheet>
     )
@@ -161,9 +157,6 @@ export function Settings({ layer: l }: { layer: Layer }) {
   return (
     <Sheet title="设置">
       <div className="settings-root">
-        <div className="brand">
-          <Brand />
-        </div>
         <div className="settings-group">
           {isNative && (
             <Row

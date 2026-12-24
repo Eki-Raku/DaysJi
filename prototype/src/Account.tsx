@@ -361,14 +361,13 @@ function hasPendingSync(s: Journal) {
       canonical(s.secret.previous) !== canonical(withPrivateBook(s)))))
 }
 
-function SignedIn() {
-  const { journal, network, ask, clear, setToast, push } = useApp()
+function SignedIn({ confirmExit }: { confirmExit: boolean }) {
+  const { journal, network, ask, clear, setToast, push, pop } = useApp()
   const user = journal.session!
   const devices = network.devices
-  useEffect(() => network.refreshDevices(), [user])
+  useEffect(() => { if (!confirmExit) return network.refreshDevices() }, [user, confirmExit])
   const { busy, run, status } = useOperation()
   const [code, enter] = useState('')
-  const [confirmExit, confirm] = useState(false)
   const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const zones = new Map([
     ['Asia/Shanghai','北京'],['Asia/Hong_Kong','香港'],['Asia/Taipei','台北'],['Asia/Tokyo','东京'],
@@ -417,7 +416,7 @@ function SignedIn() {
   }
   const waitingToSync = network.running || hasPendingSync(journal.get())
   if (confirmExit) return (
-    <Sheet title="退出当前账号？" onClose={() => { if (!busy) confirm(false) }}>
+    <Sheet title="退出当前账号？" onClose={() => { if (!busy) pop() }}>
       <div className="account stack">
         <p>{waitingToSync ? '还有待同步资料。可先继续同步，也可将资料留在本机。' : '退出后将回到本机记录。'}</p>
         <p className="hint">留在本机的账号资料，需重新登录同一账号后才能查看。</p>
@@ -432,7 +431,7 @@ function SignedIn() {
         <button className="soft full" disabled={busy} onClick={() => run(() => quit(false))}>
           {waitingToSync ? '保留在本机后退出' : '退出登录'}
         </button>
-        <button className="soft full" disabled={busy} onClick={() => confirm(false)}>取消</button>
+        <button className="soft full" disabled={busy} onClick={() => pop()}>取消</button>
         {status}
       </div>
     </Sheet>
@@ -582,7 +581,7 @@ function SignedIn() {
         <button
           className="soft full"
           disabled={busy}
-          onClick={() => confirm(true)}
+          onClick={() => push({ page: 'account', id: 'exit' })}
         >
           退出登录
         </button>
@@ -666,7 +665,7 @@ export function Account() {
   const { journal, layers, leaving } = useApp()
   const depth = useContext(SheetDepth)
   const layer = layers[depth] ?? (depth === layers.length ? leaving : undefined)
-  if (journal.session) return <SignedIn />
+  if (journal.session) return <SignedIn confirmExit={layer?.id === 'exit'} />
   return <Login mode={layer?.id === 'email' ? 'email' : 'choose'} />
 }
 export function Recovery() {
@@ -888,14 +887,18 @@ export function Recovery() {
                     if (saved.conflicts.length) throw Error('设备状态已更新，请重试')
                     if (!journal.isUnlocked() || journal.get().session !== user) return
                     reveal(oneTime)
-                    return '在目标手机输入下方授权码，10 分钟内有效'
                   })
                 }
               >
                 确认授权并生成临时码
               </button>
             )}
-            {generated && <code>{generated}</code>}
+            {generated && (
+              <>
+                <span className="hint">在目标手机输入下方授权码，10 分钟内有效</span>
+                <code>{generated}</code>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -1028,10 +1031,9 @@ export function History({ entry }: { entry: Entry }) {
           })
         }}
       >
-        {versions ? '收起历史版本' : '查看历史版本'}
+        {busy ? '正在查询…' : versions?.length === 0 ? '暂时没有已同步的旧版本' : versions ? '收起历史版本' : '查看历史版本'}
       </button>
-      {status}
-      {versions?.length === 0 && <small>暂时没有已同步的旧版本</small>}
+      {!busy && status}
       {versions?.map((row) => (
         <article className="note" key={row.version}>
           <small>

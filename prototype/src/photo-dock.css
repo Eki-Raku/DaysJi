@@ -90,6 +90,7 @@
 .photo-tab[data-side='left'] .photo-tab-hint {
   margin-inline: 0 7px;
 }
+.photo-tab[data-folded] .photo-tab-hint,
 .photo-tab[data-moving] .photo-tab-hint {
   animation: none;
   max-width: 0;
