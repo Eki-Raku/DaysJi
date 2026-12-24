@@ -35,27 +35,6 @@ function GoogleMark() {
   )
 }
 
-function useProfile() {
-  const { journal } = useApp()
-  const [profile, set] = useState<Profile>()
-  const [failure, fail] = useState('')
-  useEffect(() => {
-    let valid = true
-    if (journal.session)
-      void request<Profile>('me', {}, journal.session)
-        .then((p) => {
-          if (valid) set(p)
-        })
-        .catch((e) => {
-          if (valid) fail(e.message)
-        })
-    return () => {
-      valid = false
-    }
-  }, [journal.session])
-  return { profile, failure, set }
-}
-
 function Login({ mode }: { mode: 'choose' | 'email' }) {
   const { journal, clear, notify, push } = useApp()
   const [email, mail] = useState('')
@@ -384,7 +363,8 @@ function hasPendingSync(s: Journal) {
 function SignedIn() {
   const { journal, network, ask, clear, notify, push } = useApp()
   const user = journal.session!
-  const { profile, failure, set } = useProfile()
+  const devices = network.devices
+  useEffect(() => network.refreshDevices(), [user])
   const { busy, run, status } = useOperation()
   const [code, enter] = useState('')
   const [confirmExit, confirm] = useState(false)
@@ -464,7 +444,6 @@ function SignedIn() {
           {network.running
             ? network.progress || '正在同步…'
             : network.error ||
-              failure ||
               (meta.conflicts.length || meta.removed.length ? '有冲突' :
                 Object.keys(meta.transfers || {}).length ? '迁入私密区待确认，请解锁私密区后重试' :
                 meta.legacyMissing ? '本机缺少部分旧记录，请在原设备核对后再同步' : meta.dirty || meta.needsReview ? '待同步' : meta.synced ? '已同步' : '待同步')}
@@ -535,11 +514,19 @@ function SignedIn() {
           私密同步与恢复
         </Row>
         <h3>登录设备</h3>
-        {profile?.devices.map((d) => (
+        {devices?.failed ? (
+          <div className="between">
+            <span className="hint" role="status">未能更新设备列表</span>
+            <button className="link" disabled={busy || network.running} onClick={network.refreshDevices}>
+              重新加载
+            </button>
+          </div>
+        ) : !devices && <span className="hint" role="status">正在加载…</span>}
+        {devices?.items?.map((d) => (
           <div className="between" key={d.id}>
             <Smartphone size={18} />
             <span>
-              {d.name}{profile.devices.some((other)=>other.id!==d.id && other.name===d.name) && ' · '+d.id.slice(-5)}
+              {d.name}{devices.items?.some((other)=>other.id!==d.id && other.name===d.name) && ' · '+d.id.slice(-5)}
             </span>
             {d.id === user.deviceId ? (
               <small>当前设备</small>
@@ -552,11 +539,7 @@ function SignedIn() {
                     '撤销这台设备？',
                     '撤销后无法再同步，但不能删除设备上已有记录。',
                     '撤销',
-                    () =>
-                      void run(async () => {
-                        await request('devices/revoke', { id: d.id }, user)
-                        set({ ...profile, devices: profile.devices.filter((x) => x !== d) })
-                      }),
+                    () => void run(() => network.revokeDevice(user, d.id)),
                   )
                 }
               >

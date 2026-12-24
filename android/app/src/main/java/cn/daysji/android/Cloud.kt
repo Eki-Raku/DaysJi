@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
@@ -84,9 +85,10 @@ internal object Cloud {
 
     private class ReminderSessionExpired : Exception()
 
-    private fun request(
+    internal fun request(
         op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false, reminder: Boolean = false,
-        config: String = BuildConfig.DAYSJI_API_URL
+        config: String = BuildConfig.DAYSJI_API_URL,
+        openConnection: (URL) -> HttpURLConnection = { it.openConnection(Proxy.NO_PROXY) as HttpURLConnection }
     ): JSONObject {
         val url = endpoint(config, op, BuildConfig.DEBUG, nativeOnly)
         if (op == "ai/photo") {
@@ -94,8 +96,9 @@ internal object Cloud {
             Inference.photoContent(body)
         } else if (containsPageImage(body)) throw BridgeFailure("此操作不支持发送图片")
         if (token?.any { it.isISOControl() } == true) throw BridgeFailure("云端认证参数无效")
+        val hasToken = !token.isNullOrBlank()
         val payload = body.toString().toByteArray(Charsets.UTF_8)
-        val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val connection = openConnection(url)
         val timeout = when {
             reminder -> REMINDER_TIMEOUT_MS
             op == "ai/photo" && body.opt("kind") == "image" -> Inference.PHOTO_TIMEOUT_MS
@@ -112,11 +115,15 @@ internal object Cloud {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
-            if (!token.isNullOrBlank()) connection.setRequestProperty("Authorization", "Bearer $token")
+            if (hasToken) connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { it.write(payload) }
             val status = connection.responseCode
-            if (reminder && status == 401) throw ReminderSessionExpired()
+            if (status == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                if (reminder) throw ReminderSessionExpired()
+                val emailLoginWithoutToken = !hasToken && (op == "auth/code" || op == "auth/login")
+                if (!nativeOnly && !emailLoginWithoutToken) throw BridgeFailure("登录已失效，请重新登录")
+            }
             if (connection.contentLengthLong > RESPONSE_LIMIT) throw BridgeFailure("云端响应过大")
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { readResponse(it, expiresAt) }
@@ -133,8 +140,12 @@ internal object Cloud {
                 throw BridgeFailure(message ?: "云端请求未成功（$status）")
             }
             return json ?: throw BridgeFailure("云端响应格式无效")
-        } catch (_: SocketTimeoutException) {
-            throw BridgeFailure("云端请求超时，请重试")
+        } catch (error: IOException) {
+            // Disconnecting at the overall deadline can surface as an ordinary I/O error.
+            if (error is SocketTimeoutException || System.nanoTime() - expiresAt >= 0) {
+                throw BridgeFailure("云端请求超时，请重试")
+            }
+            throw BridgeFailure("无法连接云端服务，请重试")
         } finally {
             deadline.cancel(false)
             connection.disconnect()

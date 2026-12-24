@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Journal, useJournal } from './journal'
 import type { Entry } from './types'
-import { signOut, syncBook } from './sync'
+import { isSessionError, request, requestProfile, signOut, syncBook } from './sync'
 import { native, isNative } from './native'
 import { prompt, suggestion } from './provider'
-import { canonical, type Digest, type Session } from './replica'
+import { canonical, type Digest, type Profile, type Session } from './replica'
 
 const manualFields = (state: Journal, id: string) => state.providers?.manualFields?.[id]
-const invalidSession = new Set(['登录已失效，请重新登录', '请重新登录', '请先登录', '云端请求未成功（401）'])
-
 type SyncReceipt = { snapshot: Journal; verified: boolean }
+type DeviceList = { session: Session; items?: Profile['devices']; failed?: boolean }
 
 export async function organizePersonal(
   snapshot: Journal,
@@ -63,6 +62,7 @@ export async function organizePersonal(
 
 export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const active = useRef<Promise<SyncReceipt | undefined>>(undefined)
+  const scheduled = useRef<number>(undefined)
   const again = useRef(false)
   const rejected = useRef<Session>(undefined)
   const [expired, setExpired] = useState<Session>()
@@ -70,6 +70,54 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
   const [rev, setRev] = useState(0)
+  const [devices, setDevices] = useState<DeviceList>()
+  const lookup = useRef<{ session: Session; promise: Promise<Profile> }>(undefined)
+  const expire = (session: Session) => {
+    if (journal.get().session !== session || rejected.current === session) return
+    rejected.current = session
+    setExpired(session)
+  }
+
+  // Only share a request in flight. Each new sync must recheck the session with the server.
+  const loadProfile = (session: Session): Promise<Profile> => {
+    if (lookup.current?.session === session) return lookup.current.promise
+    const current = () => lookup.current?.promise === promise &&
+      journal.get().session === session && rejected.current !== session
+    const promise: Promise<Profile> = requestProfile(session).then((profile) => {
+      if (current()) setDevices({ session, items: profile.devices })
+      return profile
+    }, (err) => {
+      if (current()) {
+        if (isSessionError(err)) expire(session)
+        else setDevices((old) => ({ session, items: old?.session === session ? old.items : undefined, failed: true }))
+      }
+      throw err
+    }).finally(() => {
+      if (lookup.current?.promise === promise) lookup.current = undefined
+    })
+    lookup.current = { session, promise }
+    return promise
+  }
+  const refreshDevices = () => {
+    const session = journal.get().session
+    if (!session || rejected.current === session || active.current) return
+    void loadProfile(session).catch(() => {}) // List failures have their own retry, independent of sync.
+  }
+  const revokeDevice = async (session: Session, id: string) => {
+    if (journal.get().session !== session || rejected.current === session) return
+    try {
+      await request('devices/revoke', { id }, session)
+    } catch (err) {
+      if (isSessionError(err)) expire(session)
+      throw err
+    }
+    if (journal.get().session !== session) return
+    // A response issued before revocation must never restore the revoked row.
+    if (lookup.current?.session === session) lookup.current = undefined
+    setDevices((old) => old?.session === session
+      ? { ...old, items: old.items?.filter((device) => device.id !== id) }
+      : old)
+  }
   const performSync = async () => {
     const before = journal.get()
     const session = before.session
@@ -83,7 +131,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         // Early returns for privacy and vault reconciliation may save a partial snapshot.
         reconciled = true
         if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
-      })
+      }, loadProfile)
       if (valid()) {
         let applied = false
         const saved = await journal.change((s) => {
@@ -102,10 +150,9 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         }
       }
     } catch (err) {
-      if (journal.get().session === session && err instanceof Error && invalidSession.has(err.message)) {
+      if (isSessionError(err)) {
         // A local edit may have replaced the snapshot while the rejected session stayed the same.
-        rejected.current = session
-        setExpired(session)
+        expire(session)
       } else if (valid()) {
         setError(err instanceof Error ? err.message : '同步失败，请重试')
       }
@@ -123,6 +170,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       again.current = true
       return active.current
     }
+    clearTimeout(scheduled.current)
     active.current = performSync().finally(() => { active.current = undefined })
     return active.current
   }
@@ -157,6 +205,8 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   }, [expired, journal.session])
   useEffect(() => {
     setError('')
+    setDevices((old) => old?.session === journal.session ? old : undefined)
+    if (lookup.current?.session !== journal.session) lookup.current = undefined
     if (!journal.session) return
     const kick = () => setRev((n) => n + 1)
     const interval = setInterval(kick, 60000)
@@ -168,18 +218,18 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       window.removeEventListener('daysji-resume', kick)
     }
   }, [journal.session])
-  useEffect(() => {
+  const scheduleSync = () => {
     if (!journal.session || !isNative) return
-    const id = setTimeout(() => void sync(), 600)
+    clearTimeout(scheduled.current)
+    const id = window.setTimeout(() => void sync(), 600)
+    scheduled.current = id
     return () => clearTimeout(id)
-  }, [
-    journal.session,
-    rev,
-    journal.meta?.dirty,
-    journal.meta?.modified,
-    journal.meta?.optOut,
-    !!journal.secret,
-  ])
+  }
+  useEffect(scheduleSync, [journal.session, rev, !!journal.secret])
+  // Clearing dirty/optOut after a successful upload must not trigger a second sync.
+  useEffect(() => {
+    if (journal.meta?.dirty || journal.meta?.optOut) return scheduleSync()
+  }, [journal.session, journal.meta?.dirty, journal.meta?.modified, journal.meta?.optOut])
   const waiting = journal.meta?.results?.some((r) => r.status === 'pending')
   useEffect(() => {
     if (!waiting || !journal.session) return
@@ -205,5 +255,8 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       clearTimeout(t)
     }
   }, [journal.session, expired, config?.allowed, chosen, id, entryRevision, manual])
-  return { sync, verifyNotification, expired, running, error, progress, refresh: () => setRev((n) => n + 1) }
+  return {
+    sync, verifyNotification, expired, running, error, progress, refresh: () => setRev((n) => n + 1),
+    devices: devices?.session === journal.session ? devices : undefined, refreshDevices, revokeDevice,
+  }
 }

@@ -1,10 +1,21 @@
 package cn.daysji.android
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CloudEndpointTest {
     @Test
@@ -54,6 +65,88 @@ class CloudEndpointTest {
         )) {
             assertThrows(BridgeFailure::class.java) { Cloud.endpoint(base, "me", true) }
         }
+    }
+
+    @Test
+    fun ordinaryUnauthorizedResponsesIgnoreTheBody() {
+        val unauthorized = listOf(
+            StubConnection(401),
+            StubConnection(401, "not json"),
+            StubConnection(401, """{"error":"account@example.invalid"}"""),
+            StubConnection(401, length = 9 * 1024 * 1024)
+        )
+        for (connection in unauthorized) {
+            assertEquals("登录已失效，请重新登录", failure(connection))
+            assertEquals(0, connection.errorStreamReads)
+        }
+        assertEquals("登录已失效，请重新登录", failure(StubConnection(401), token = null))
+        assertEquals("登录已失效，请重新登录", failure(StubConnection(401), op = "auth/login"))
+    }
+
+    @Test
+    fun keepsEmailGoogleAndBusinessErrors() {
+        val codeError = "验证码无效或已失效，请重新获取"
+        for (op in listOf("auth/code", "auth/login")) {
+            assertEquals(codeError, failure(StubConnection(401, """{"error":"$codeError"}"""), op, token = null))
+        }
+        val googleError = "Google 凭证无效，请重新验证"
+        assertEquals(googleError, failure(StubConnection(401, """{"error":"$googleError"}"""),
+            "auth/google", token = null, nativeOnly = true))
+        assertEquals("云端请求未成功（401）", failure(StubConnection(401, """{"error":"private"}"""),
+            "auth/google", token = null, nativeOnly = true))
+        assertEquals("请用当前大世记账号绑定的 Google 账号验证", failure(
+            StubConnection(403, """{"error":"请用当前大世记账号绑定的 Google 账号验证"}"""),
+            "account/delete/google", nativeOnly = true))
+        assertEquals("同步内容无效", failure(StubConnection(400, """{"error":"同步内容无效"}""")))
+    }
+
+    @Test
+    fun distinguishesTransportFailuresFromTimeoutsWithoutExposingDetails() {
+        val detail = "https://account@example.invalid/sync"
+        for (error in listOf(ConnectException(detail), UnknownHostException(detail))) {
+            assertEquals("无法连接云端服务，请重试", failure(StubConnection(ioError = error)))
+        }
+        assertEquals("云端请求超时，请重试", failure(StubConnection(ioError = SocketTimeoutException(detail))))
+    }
+
+    @Test
+    fun disconnectAtTheOverallDeadlineStillReportsATimeout() {
+        val connection = StubConnection(ioError = SocketException("Socket closed"), waitForDisconnect = true)
+        val error = assertThrows(BridgeFailure::class.java) {
+            Cloud.request("sync", "fixture-token", JSONObject(), reminder = true,
+                config = "https://example.invalid/v1") { connection }
+        }
+        assertEquals("云端请求超时，请重试", error.message)
+    }
+
+    private fun failure(
+        connection: StubConnection, op: String = "sync", token: String? = "fixture-token", nativeOnly: Boolean = false
+    ): String? = assertThrows(BridgeFailure::class.java) {
+        Cloud.request(op, token, JSONObject(), nativeOnly, config = "https://example.invalid/v1") { connection }
+    }.message
+
+    private class StubConnection(
+        private val status: Int = 200,
+        private val errorBody: String? = null,
+        private val length: Long = -1,
+        private val ioError: IOException? = null,
+        private val waitForDisconnect: Boolean = false
+    ) : HttpURLConnection(URL("https://example.invalid/v1")) {
+        private val disconnected = CountDownLatch(1)
+        var errorStreamReads = 0
+            private set
+
+        override fun getResponseCode(): Int {
+            if (waitForDisconnect) assertTrue("Request deadline did not disconnect", disconnected.await(10, TimeUnit.SECONDS))
+            ioError?.let { throw it }
+            return status
+        }
+        override fun getContentLengthLong(): Long = length
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getErrorStream() = errorBody?.byteInputStream().also { errorStreamReads++ }
+        override fun connect() = Unit
+        override fun disconnect() = disconnected.countDown()
+        override fun usingProxy() = false
     }
 
     @Test

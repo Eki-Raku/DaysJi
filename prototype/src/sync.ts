@@ -32,6 +32,17 @@ export function request<T>(op: string, body: object = {}, login?: Session) {
   return native('cloud', { op, body, token: login?.token }) as Promise<T>
 }
 
+const sessionErrors = new Set(['登录已失效，请重新登录', '请重新登录', '请先登录', '云端请求未成功（401）'])
+export function isSessionError(error: unknown) {
+  return error instanceof Error && sessionErrors.has(error.message)
+}
+
+export async function requestProfile(user: Session) {
+  const profile = await request<Profile>('me', {}, user)
+  if (profile.userId !== user.userId || profile.deviceId !== user.deviceId) throw Error('请重新登录')
+  return profile
+}
+
 function shelf(s: Journal) {
   const { data, pref, drafts, providers, meta } = partition(s, false)
   return { data, pref, drafts, providers, meta }
@@ -204,6 +215,7 @@ export async function syncBook(
   start: Journal,
   valid: () => boolean,
   progress?: (confirmed: number, total: number) => void,
+  loadProfile = requestProfile,
 ) {
   const user = start.session!
   let meta = start.meta || fresh()
@@ -216,8 +228,9 @@ export async function syncBook(
     check()
     return value
   }
-  const profile = await send<Profile>('me')
-  if (profile.userId !== user.userId || profile.deviceId !== user.deviceId) throw Error('请重新登录')
+  check()
+  const profile = await loadProfile(user)
+  check()
   const sec = authorizedSecret(start.secret, user.deviceId, profile.vaultAuthorized)
   let next = start.secret && !sec ? { ...start, secret: undefined } : start
   if (meta.optOut) {
@@ -426,7 +439,8 @@ export async function syncBook(
         !meta.conflicts.some((c) => c.kind === 'entry' && c.id === id)) {
       try {
         await send('ai/run', { id, version: v.version, aiEpoch: profile.aiEpoch })
-      } catch {
+      } catch (error) {
+        if (isSessionError(error)) throw error
         continue
       }
     }
@@ -436,7 +450,8 @@ export async function syncBook(
   let suggestions = meta.results ?? []
   try {
     suggestions = (await send<{ items: Digest[] }>('ai/results')).items
-  } catch {
+  } catch (error) {
+    if (isSessionError(error)) throw error
     check()
   }
   meta.results = suggestions.filter(

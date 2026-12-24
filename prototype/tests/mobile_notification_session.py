@@ -29,6 +29,7 @@ class NotificationHost(Host):
         self.other = dict(userId="other", deviceId="other-device", token="other-token", email="other@example.invalid")
         self.next_login = self.other
         self.rejected = set()
+        self.peers = []
         self.remotes = {self.session["userId"]: self.remote, self.other["userId"]: {}}
 
     def __call__(self, message):
@@ -43,6 +44,13 @@ class NotificationHost(Host):
                 return dict(ok=True, value=None)
             self.session = next(user for user in (self.session, self.relogin, self.other) if user["token"] == token)
             self.remote = self.remotes[self.session["userId"]]
+            if args["op"] == "me":
+                reply = super().__call__(message)
+                reply["value"]["devices"] = [dict(id=self.session["deviceId"], name="手机"), *self.peers]
+                return reply
+            if args["op"] == "devices/revoke":
+                assert args["body"]["id"] in {peer["id"] for peer in self.peers}
+                return dict(ok=True, value={})
         return super().__call__(message)
 
     def delete_plan(self):
@@ -54,6 +62,7 @@ BRIDGE = """platform => {
     const deliver = (message, reply) => window.daysjiReply({id: message.id, ...reply});
     const send = message => window.mockHost(JSON.parse(JSON.stringify(message))).then(reply => deliver(message, reply));
     const dispatch = message => {
+        if (message.op === 'cloud' && message.args.op === 'me') window.profileRequests++;
         if (message.op === 'cloud' && window.holdCloud === message.args.op) {
             window.holdCloud = null;
             window.blockedCloud = message;
@@ -97,7 +106,7 @@ BRIDGE = """platform => {
         const [message, id] = window.blockedTarget;
         deliver(message, {ok: true, value: {id}});
     };
-    window.openedPlans = 0;
+    window.openedPlans = window.profileRequests = 0;
     new MutationObserver(() => {
         if (document.querySelector('[data-layer=active][data-page=plan]')) window.openedPlans++;
     }).observe(document, {childList: true, subtree: true, attributes: true, attributeFilter: ['data-layer']});
@@ -187,6 +196,78 @@ def notifications(browser, platform):
         assert host.ordinary["data"]["plans"][0]["title"] == TITLE
 
 
+def account_sync(browser, platform):
+    with app(browser, platform) as (host, page):
+        synced_id(page)
+        # Let the 600 ms edit debounce elapse after the initial successful upload.
+        page.wait_for_timeout(900)
+        assert page.evaluate("window.profileRequests") == 1
+        button(page, "设置").tap()
+        page.evaluate("window.holdCloud = 'me'")
+        page.locator(ACTIVE).get_by_text("账号与同步", exact=True).tap()
+        page.wait_for_function("!!window.blockedCloud")
+        layer = page.locator(ACTIVE)
+        status = layer.locator(".account > p").first
+        sync = button(layer, "立即同步")
+        retry = button(layer, "重新加载")
+        page.evaluate("window.releaseCloud('无法连接云端服务，请重试')")
+        expect(retry).to_be_visible()
+        expect(status).to_have_text("已同步")
+        sync.tap()
+        expect(retry).to_have_count(0)
+        expect(layer).to_contain_text("当前设备")
+        expect(status).to_have_text("已同步")
+
+        # A concurrent refresh and sync share one profile check. A later sync must fetch again.
+        close(layer)
+        page.evaluate("window.holdCloud = 'me'")
+        page.locator(ACTIVE).get_by_text("账号与同步", exact=True).tap()
+        page.wait_for_function("!!window.blockedCloud")
+        requests = page.evaluate("window.profileRequests")
+        host.peers = [dict(id="second-phone", name="手机")]
+        sync.tap()
+        expect(sync).to_be_disabled()
+        assert page.evaluate("window.profileRequests") == requests
+        page.evaluate("window.releaseCloud()")
+        expect(status).to_have_text("已同步")
+        expect(layer).to_contain_text("手机 · phone")
+        expect(button(layer, "撤销")).to_be_visible()
+
+        # Deliver an old list after revocation. It must not restore that row.
+        close(layer)
+        page.evaluate("window.holdCloud = 'me'")
+        page.locator(ACTIVE).get_by_text("账号与同步", exact=True).tap()
+        page.wait_for_function("!!window.blockedCloud")
+        button(layer, "撤销").tap()
+        button(layer.get_by_role("dialog", name="撤销这台设备？"), "撤销").tap()
+        expect(button(layer, "撤销")).to_have_count(0)
+        page.evaluate("window.releaseCloud()")
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        expect(button(layer, "撤销")).to_have_count(0)
+        host.peers = []
+        last = layer.locator(".account > small").first
+        previous = last.inner_text()
+        page.evaluate("window.holdCloud = 'sync'")
+        sync.tap()
+        page.wait_for_function("!!window.blockedCloud")
+        page.evaluate("window.releaseCloud('云端请求超时，请重试')")
+        expect(status).to_have_text("云端请求超时，请重试")
+        expect(last).to_have_text(previous)
+        expect(button(layer, "撤销")).to_have_count(0)
+        expect(retry).to_have_count(0)
+        sync.tap()
+        expect(status).to_have_text("已同步")
+        expect(layer).to_contain_text("当前设备")
+
+        # Optional enrichment may fail, but a revoked session is never a successful sync.
+        page.evaluate("window.holdCloud = 'ai/results'")
+        sync.tap()
+        page.wait_for_function("!!window.blockedCloud")
+        page.evaluate("window.releaseCloud('登录已失效，请重新登录')")
+        expect(page.locator('.toast[role="status"]')).to_contain_text("登录已失效")
+        assert not host.ordinary.get("session")
+
+
 def login(page):
     button(page, "设置").tap()
     page.locator(ACTIVE).get_by_text("账号与同步", exact=True).tap()
@@ -248,6 +329,7 @@ if __name__ == "__main__":
         for engine in sys.argv[1:] or ["chromium", "webkit"]:
             with getattr(playwright, engine).launch() as browser:
                 platform = "ios" if engine == "webkit" else "android"
+                account_sync(browser, platform)
                 notifications(browser, platform)
                 expiration(browser, platform)
-                print(f"{engine} PASS | 通知校验、断网、转私密、编辑保留、本机访客、失效保留、切换与重登")
+                print(f"{engine} PASS | 设备列表、并发同步、失败重试、通知校验、断网、转私密、编辑保留、本机访客、失效保留、切换与重登")

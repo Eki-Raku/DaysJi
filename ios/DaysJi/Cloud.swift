@@ -44,17 +44,19 @@ enum Cloud {
         return url
     }
 
-    static func post(_ args: [String: Any]) async throws -> [String: Any] {
+    static func post(_ args: [String: Any], configuration: URLSessionConfiguration = .ephemeral) async throws -> [String: Any] {
         guard let op = args["op"] as? String, let body = args["body"] as? [String: Any],
               args["token"] == nil || args["token"] is NSNull || args["token"] is String
         else { throw DeviceError.invalid }
         guard operations.contains(op) else { throw DeviceError.cloud("不支持此云端操作") }
-        return try await post(op: op, body: body, token: args["token"] as? String)
+        return try await post(op: op, body: body, token: args["token"] as? String, configuration: configuration)
     }
 
     // Google endpoints are callable by native code only.
-    static func post(_ operation: GoogleOperation, body: [String: Any], token: String? = nil) async throws -> [String: Any] {
-        try await post(op: operation.rawValue, body: body, token: token, allowedErrors: googleErrors)
+    static func post(_ operation: GoogleOperation, body: [String: Any], token: String? = nil,
+                     configuration: URLSessionConfiguration = .ephemeral) async throws -> [String: Any] {
+        try await post(op: operation.rawValue, body: body, token: token, allowedErrors: googleErrors,
+                       configuration: configuration)
     }
 
     // The read-only sync path returns 401 when the device session has been revoked or expired.
@@ -67,9 +69,17 @@ enum Cloud {
     }
 
     private static func post(op: String, body: [String: Any], token: String?,
-                             allowedErrors: Set<String>? = nil) async throws -> [String: Any] {
+                             allowedErrors: Set<String>? = nil,
+                             configuration: URLSessionConfiguration) async throws -> [String: Any] {
         let request = try makeRequest(op: op, body: body, token: token)
-        let (status, data) = try await response(to: request)
+        let emailLoginWithoutToken = (op == "auth/code" || op == "auth/login") &&
+            request.value(forHTTPHeaderField: "Authorization") == nil
+        let expiresOnUnauthorized = allowedErrors == nil && !emailLoginWithoutToken
+        let (status, data) = try await response(to: request, discardUnauthorizedBody: expiresOnUnauthorized,
+                                                configuration: configuration)
+        if expiresOnUnauthorized && status == 401 {
+            throw DeviceError.cloud("登录已失效，请重新登录")
+        }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200...299).contains(status) else {
             if let message = json?["error"] as? String, !message.isEmpty,
@@ -115,8 +125,8 @@ enum Cloud {
         return request
     }
 
-    static func response(to request: URLRequest) async throws -> (Int, Data) {
-        let configuration = URLSessionConfiguration.ephemeral
+    static func response(to request: URLRequest, discardUnauthorizedBody: Bool = false,
+                         configuration: URLSessionConfiguration = .ephemeral) async throws -> (Int, Data) {
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -126,7 +136,7 @@ enum Cloud {
             configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0]
         }
         let stream = AsyncThrowingStream<(Int, Data), Error> { continuation in
-            let receiver = CloudResponse(continuation)
+            let receiver = CloudResponse(continuation, discardUnauthorizedBody: discardUnauthorizedBody)
             let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
             let task = session.dataTask(with: request)
             continuation.onTermination = { _ in task.cancel() }
@@ -151,13 +161,15 @@ enum Cloud {
 private final class CloudResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     // URLSession calls these methods on its serial delegate queue.
     private let continuation: AsyncThrowingStream<(Int, Data), Error>.Continuation
+    private let discardUnauthorizedBody: Bool
     private let limit = 8 * 1024 * 1024
     private var status: Int?
     private var data = Data()
     private var oversized = false
 
-    init(_ continuation: AsyncThrowingStream<(Int, Data), Error>.Continuation) {
+    init(_ continuation: AsyncThrowingStream<(Int, Data), Error>.Continuation, discardUnauthorizedBody: Bool) {
         self.continuation = continuation
+        self.discardUnauthorizedBody = discardUnauthorizedBody
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -168,6 +180,10 @@ private final class CloudResponse: NSObject, URLSessionDataDelegate, @unchecked 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         status = (response as? HTTPURLResponse)?.statusCode
+        if discardUnauthorizedBody, status == 401 {
+            completionHandler(.cancel)
+            return
+        }
         oversized = response.expectedContentLength > limit
         completionHandler(oversized ? .cancel : .allow)
     }
@@ -183,7 +199,10 @@ private final class CloudResponse: NSObject, URLSessionDataDelegate, @unchecked 
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if oversized {
+        if discardUnauthorizedBody, status == 401 {
+            continuation.yield((401, Data()))
+            continuation.finish()
+        } else if oversized {
             continuation.finish(throwing: DeviceError.cloud("云端响应过大"))
         } else if let error = error as? URLError, error.code == .timedOut {
             continuation.finish(throwing: DeviceError.cloud("云端请求超时，请重试"))
