@@ -57,8 +57,33 @@ enum Cloud {
         try await post(op: operation.rawValue, body: body, token: token, allowedErrors: googleErrors)
     }
 
+    // The read-only sync path returns 401 when the device session has been revoked or expired.
+    static func reminderSync(token: String) async throws -> Data? {
+        let request = try makeRequest(op: "sync", body: [:], token: token)
+        let (status, data) = try await response(to: request)
+        if status == 401 { return nil }
+        guard (200...299).contains(status) else { throw DeviceError.cloud("提醒核对暂不可用") }
+        return data
+    }
+
     private static func post(op: String, body: [String: Any], token: String?,
                              allowedErrors: Set<String>? = nil) async throws -> [String: Any] {
+        let request = try makeRequest(op: op, body: body, token: token)
+        let (status, data) = try await response(to: request)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard (200...299).contains(status) else {
+            if let message = json?["error"] as? String, !message.isEmpty,
+               allowedErrors?.contains(message) ?? true {
+                throw DeviceError.cloud(message)
+            }
+            let fallback = allowedErrors == nil ? "云端请求未成功（\(status)）" : "Google 验证未完成，请重试"
+            throw DeviceError.cloud(fallback)
+        }
+        guard let json else { throw DeviceError.cloud("云端响应格式无效") }
+        return json
+    }
+
+    private static func makeRequest(op: String, body: [String: Any], token: String?) throws -> URLRequest {
         #if DEBUG
         let debug = true
         #else
@@ -87,19 +112,7 @@ enum Cloud {
             }
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (status, data) = try await response(to: request)
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard (200...299).contains(status) else {
-            if let message = json?["error"] as? String, !message.isEmpty,
-               allowedErrors?.contains(message) ?? true {
-                throw DeviceError.cloud(message)
-            }
-            let fallback = allowedErrors == nil ? "云端请求未成功（\(status)）" : "Google 验证未完成，请重试"
-            throw DeviceError.cloud(fallback)
-        }
-        guard let json else { throw DeviceError.cloud("云端响应格式无效") }
-        return json
+        return request
     }
 
     static func response(to request: URLRequest) async throws -> (Int, Data) {
@@ -112,12 +125,17 @@ enum Cloud {
         if request.url?.scheme == "http" {
             configuration.connectionProxyDictionary = ["HTTPEnable": 0, "HTTPSEnable": 0]
         }
-        return try await withCheckedThrowingContinuation { continuation in
+        let stream = AsyncThrowingStream<(Int, Data), Error> { continuation in
             let receiver = CloudResponse(continuation)
             let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
-            session.dataTask(with: request).resume()
+            let task = session.dataTask(with: request)
+            continuation.onTermination = { _ in task.cancel() }
+            task.resume()
             session.finishTasksAndInvalidate()
         }
+        var iterator = stream.makeAsyncIterator()
+        guard let result = try await iterator.next() else { throw CancellationError() }
+        return result
     }
 
     private static func containsPageImage(_ value: Any) -> Bool {
@@ -132,13 +150,13 @@ enum Cloud {
 
 private final class CloudResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     // URLSession calls these methods on its serial delegate queue.
-    private let continuation: CheckedContinuation<(Int, Data), Error>
+    private let continuation: AsyncThrowingStream<(Int, Data), Error>.Continuation
     private let limit = 8 * 1024 * 1024
     private var status: Int?
     private var data = Data()
     private var oversized = false
 
-    init(_ continuation: CheckedContinuation<(Int, Data), Error>) {
+    init(_ continuation: AsyncThrowingStream<(Int, Data), Error>.Continuation) {
         self.continuation = continuation
     }
 
@@ -166,13 +184,14 @@ private final class CloudResponse: NSObject, URLSessionDataDelegate, @unchecked 
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if oversized {
-            continuation.resume(throwing: DeviceError.cloud("云端响应过大"))
+            continuation.finish(throwing: DeviceError.cloud("云端响应过大"))
         } else if let error = error as? URLError, error.code == .timedOut {
-            continuation.resume(throwing: DeviceError.cloud("云端请求超时，请重试"))
+            continuation.finish(throwing: DeviceError.cloud("云端请求超时，请重试"))
         } else if error != nil || status == nil {
-            continuation.resume(throwing: DeviceError.cloud("无法连接云端服务，请重试"))
+            continuation.finish(throwing: DeviceError.cloud("无法连接云端服务，请重试"))
         } else if let status {
-            continuation.resume(returning: (status, data))
+            continuation.yield((status, data))
+            continuation.finish()
         }
     }
 }

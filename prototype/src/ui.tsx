@@ -42,6 +42,20 @@ export function useKeyboardInset(ref: React.RefObject<HTMLDivElement | null>) {
     const sync = () => {
       const el = ref.current
       if (!el) return
+      // WKWebView can pan the document AND shrink innerHeight for one keyboard.
+      // Size the editor to the visible area, then offset only the part below it.
+      if (el.matches('.native .sheet:has(.composer)')) {
+        const layout = document.documentElement.clientHeight
+        const covered = Math.max(0, Math.round(layout - vv.height))
+        if (covered > 0 && vv.scale === 1) {
+          el.style.setProperty('--editor-viewport', `${vv.height}px`)
+          el.style.setProperty('--editor-bottom', `${Math.max(0, covered - vv.offsetTop)}px`)
+          el.style.setProperty('--kb-inset', '0px')
+          return
+        }
+        el.style.removeProperty('--editor-viewport')
+        el.style.removeProperty('--editor-bottom')
+      }
       const inset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)))
       el.style.setProperty('--kb-inset', inset > 0 ? `${inset}px` : '0px')
     }

@@ -20,6 +20,7 @@ export function useOperation() {
   return {
     run,
     busy,
+    clearMessage: () => set(''),
     status:
       busy || message ? (
         <p className="note" role="status">

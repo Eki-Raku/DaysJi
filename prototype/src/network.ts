@@ -4,9 +4,12 @@ import type { Entry } from './types'
 import { signOut, syncBook } from './sync'
 import { native, isNative } from './native'
 import { prompt, suggestion } from './provider'
-import { canonical, type Digest } from './replica'
+import { canonical, type Digest, type Session } from './replica'
 
 const manualFields = (state: Journal, id: string) => state.providers?.manualFields?.[id]
+const invalidSession = new Set(['登录已失效，请重新登录', '请重新登录', '请先登录', '云端请求未成功（401）'])
+
+type SyncReceipt = { snapshot: Journal; verified: boolean }
 
 export async function organizePersonal(
   snapshot: Journal,
@@ -59,20 +62,26 @@ export async function organizePersonal(
 }
 
 export function useNetwork(journal: ReturnType<typeof useJournal>) {
-  const active = useRef<Promise<boolean> | undefined>(undefined)
+  const active = useRef<Promise<SyncReceipt | undefined>>(undefined)
   const again = useRef(false)
+  const rejected = useRef<Session>(undefined)
+  const [expired, setExpired] = useState<Session>()
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState('')
   const [rev, setRev] = useState(0)
   const performSync = async () => {
     const before = journal.get()
-    if (!before.session) return false
+    const session = before.session
+    if (!session || session === rejected.current) return
     setRunning(true)
     setProgress('')
     const valid = () => before === journal.get()
     try {
+      let reconciled = false
       const updated = await syncBook(before, valid, (confirmed, total) => {
+        // Early returns for privacy and vault reconciliation may save a partial snapshot.
+        reconciled = true
         if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
       })
       if (valid()) {
@@ -82,15 +91,24 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
           applied = true
           return updated
         })
-        if (saved && applied) setError(Object.keys(updated.meta?.blockedTransfers || {}).length
-          ? '另一台设备新增或修改了关联计划，请核对后继续转私密'
-          : '')
-        return saved && applied
+        const snapshot = journal.get()
+        if (saved && applied && snapshot.session === session) {
+          setError(Object.keys(updated.meta?.blockedTransfers || {}).length
+            ? '另一台设备新增或修改了关联计划，请核对后继续转私密'
+            : '')
+          const verified = reconciled && !snapshot.meta?.legacyMissing && snapshot.data === updated.data &&
+            snapshot.pref === updated.pref && snapshot.meta?.versions === updated.meta?.versions
+          return { snapshot, verified }
+        }
       }
     } catch (err) {
-      if (valid() && err instanceof Error && err.message === '登录已失效，请重新登录') {
-        if (await journal.change((s) => (s.session === before.session ? signOut(s) : s))) journal.lock()
-      } else if (valid()) setError(err instanceof Error ? err.message : '同步失败，请重试')
+      if (journal.get().session === session && err instanceof Error && invalidSession.has(err.message)) {
+        // A local edit may have replaced the snapshot while the rejected session stayed the same.
+        rejected.current = session
+        setExpired(session)
+      } else if (valid()) {
+        setError(err instanceof Error ? err.message : '同步失败，请重试')
+      }
     } finally {
       setRunning(false)
       setProgress('')
@@ -99,9 +117,8 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
         setRev((n) => n + 1)
       }
     }
-    return false
   }
-  const sync = () => {
+  const startSync = () => {
     if (active.current) {
       again.current = true
       return active.current
@@ -109,6 +126,35 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     active.current = performSync().finally(() => { active.current = undefined })
     return active.current
   }
+  const sync = async () => !!(await startSync())
+  const verifyNotification = async (session: Session, pending: () => boolean) => {
+    // A previous sync may already have fetched its rows before the notification was opened.
+    if (active.current) await active.current
+    if (!pending() || journal.get().session !== session || rejected.current === session) return
+    const receipt = await startSync()
+    if (receipt?.verified && receipt.snapshot === journal.get() && receipt.snapshot.session === session)
+      return receipt.snapshot
+  }
+  useEffect(() => {
+    if (!expired || !journal.session) return
+    if (journal.session !== expired) {
+      rejected.current = undefined
+      setExpired(undefined)
+      return
+    }
+    let stopped = false
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const shelve = async () => {
+      if (stopped || journal.get().session !== expired) return
+      await journal.change((s) => s.session === expired ? signOut(s) : s)
+      if (!stopped && journal.get().session === expired) retry = setTimeout(shelve, 1000)
+    }
+    void shelve()
+    return () => {
+      stopped = true
+      clearTimeout(retry)
+    }
+  }, [expired, journal.session])
   useEffect(() => {
     setError('')
     if (!journal.session) return
@@ -149,14 +195,15 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
   const entryRevision = canonical(entry)
   const manual = entry && canonical(manualFields(journal.get(), entry.id))
   useEffect(() => {
-    if (!isNative || !config?.allowed || !id || !chosen || !entry) return
+    if (!isNative || (expired && journal.session === expired) || !config?.allowed || !id || !chosen || !entry) return
     let active = true
     const snapshot = journal.get()
-    const t = setTimeout(() => void organizePersonal(snapshot, entry, journal.get, journal.change, () => active), 100)
+    const t = setTimeout(() => void organizePersonal(snapshot, entry, journal.get, journal.change,
+      () => active && (!snapshot.session || snapshot.session !== rejected.current)), 100)
     return () => {
       active = false
       clearTimeout(t)
     }
-  }, [journal.session, config?.allowed, chosen, id, entryRevision, manual])
-  return { sync, running, error, progress, refresh: () => setRev((n) => n + 1) }
+  }, [journal.session, expired, config?.allowed, chosen, id, entryRevision, manual])
+  return { sync, verifyNotification, expired, running, error, progress, refresh: () => setRev((n) => n + 1) }
 }

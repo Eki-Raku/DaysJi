@@ -549,12 +549,17 @@ export function findDuplicateInScopedEntries(
   isSimilar: (a: string, b: string) => boolean,
 ): OcrDuplicateMatch | undefined {
   if (item.visibility === null) return undefined
-  if (item.precision === 'pending' || item.date === '待定' || !item.date) return undefined
+  const pending = item.precision === 'pending' || item.date === '待定' || !item.date
   const wantPrivate = item.visibility === 'private'
-  const scoped = entries.filter((entry) => Boolean(entry.private) === wantPrivate && entry.date === item.date)
+  const scoped = entries.filter((entry) =>
+    Boolean(entry.private) === wantPrivate && (pending ? !entry.date || entry.date === '待定' : entry.date === item.date),
+  )
   const normItem = item.text.replace(/[\s\u3000]+/g, '')
+  if (!normItem) return undefined
   const exact = scoped.find((entry) => entry.text.replace(/[\s\u3000]+/g, '') === normItem)
   if (exact) return { kind: 'exact', entry: exact }
+  // 待定只说明日期缺失，不能据此判断同日或相似。
+  if (pending) return undefined
   const similar = scoped.find((entry) => isSimilar(entry.text, item.text))
   if (similar) return { kind: 'similar', entry: similar }
   if (scoped.length > 0) return { kind: 'same-day', entry: scoped[0] }

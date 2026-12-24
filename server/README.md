@@ -70,6 +70,12 @@ unset DAYSJI_RESEND_API_KEY
 
 ## 客户端对接
 
+首尔联调包在运行 Android Gradle 或 `ios/build.sh` 的同一个终端中设置以下变量。保留端口和 `/v1` 路径。未设置时仍可构建纯本机版。详见[实际部署与数据目录](../docs/大世记服务端架构设计.md)。
+
+```sh
+export DAYSJI_API_URL=https://api-daysji.rakux.online:58444/v1
+```
+
 全部接口为 `POST /v1/<op>`，请求体为 JSON。`auth/code`、`auth/login`、`auth/google/challenge`、`auth/google` 公开，其余使用 `Authorization: Bearer <token>`。无参数操作发送 `{}`。错误响应是非 2xx 和 `{ "error": "中文提示" }`。
 
 - **账号和设备** — `auth/code` 接受 `email`，`auth/login` 接受 `email`、`code`、`device`。登录返回 `token`、`userId`、`email`、`deviceId`。`me` 返回当前账号、设备列表和 AI 授权及配置说明。`devices/revoke` 接受 `id`，`account/delete` 接受新验证码 `code`。

@@ -10,7 +10,7 @@ const { outputFiles: [module] } = await build({
       export { blank } from './src/journal'
       export { getRows, resolveConflict } from './src/sync'
       export { completionConflict, fresh, hydrate, keyOf, reconcile } from './src/replica'
-      export { applyPlanCompletion, completionRecordId, getPlanInterval, previewCompletionInterval } from './src/planRules'
+      export { applyPlanCompletion, applyPlanSkip, buildSavedPlan, completionRecordId, getPlanInterval, previewCompletionInterval } from './src/planRules'
     `,
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic',
@@ -19,7 +19,7 @@ const bundled = { exports: {} }
 new Function('module', 'exports', module.text)(bundled, bundled.exports)
 const {
   blank, getRows, resolveConflict, completionConflict, fresh, hydrate, keyOf, reconcile,
-  applyPlanCompletion, completionRecordId, getPlanInterval, previewCompletionInterval,
+  applyPlanCompletion, applyPlanSkip, buildSavedPlan, completionRecordId, getPlanInterval, previewCompletionInterval,
 } = bundled.exports
 
 const planFixture = {
@@ -62,6 +62,39 @@ test('独立计划从同区、同对象同动作的历史实录得出 94 天，�
     }
   }
 })
+
+for (const operation of ['完成', '跳过']) {
+  test(`固定月末计划改本期后，同步重建等价计划时首次${operation}成功`, async () => {
+    const start = blank()
+    const source = entry('jan', '2026-01-31')
+    const prior = entry('prior', '2026-01-31')
+    const original = {
+      ...planFixture, mode: '固定', unit: '个月', n: 1, anchor: '2026-01-31', due: '2026-02-28',
+      clock: '09:00', advance: 0, source: source.id, completed: [prior.id], snooze: '2026-02-28 10:00',
+    }
+    const confirmed = buildSavedPlan({
+      ...original, existing: original, scope: 'current', due: '2026-04-02', isPrivate: false, newId: 'unused',
+    })
+    const before = { ...start.data, entries: [source, prior], plans: [confirmed] }
+    const rows = JSON.parse(JSON.stringify(getRows({ ...start, data: before })))
+    const current = hydrate(rows, before, start.pref).data
+    assert.notEqual(current.plans[0], confirmed)
+    assert.notEqual(current.plans[0].completed, confirmed.completed)
+    assert.equal(confirmed.occurrence, '2026-02-28')
+
+    const id = await completionRecordId(confirmed.id, confirmed.occurrence)
+    const submit = operation === '完成'
+      ? (data) => applyPlanCompletion(data, confirmed, confirmed.due, '', id).data
+      : (data) => applyPlanSkip(data, confirmed)
+    const result = submit(current)
+    assert.equal(result.plans[0].due, '2026-03-31')
+    assert.equal(result.plans[0].occurrence, undefined)
+    assert.equal(result.plans[0].snooze, undefined)
+    assert.deepEqual(result.plans[0].completed, operation === '完成' ? [prior.id, id] : [prior.id])
+    assert.deepEqual(result.entries.map((item) => item.id), operation === '完成' ? [id, source.id, prior.id] : [source.id, prior.id])
+    assert.throws(() => submit(result), /内容已更新/)
+  })
+}
 
 for (const [mode, storedDue] of [['一次', '2026-01-31'], ['滚动', '2026-02-28']]) {
   test(`${mode}计划异日完成且结果相同时，冲突成对且可选择任一方`, async () => {

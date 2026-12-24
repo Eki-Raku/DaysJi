@@ -10,14 +10,21 @@ import java.net.Proxy
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 internal object Cloud {
     val worker = Executors.newFixedThreadPool(2)
     private val deadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    private val reminderDeadlines = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    private val reminderRequests = ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS, SynchronousQueue())
     private const val TIMEOUT_MS = 15_000
+    private const val REMINDER_TIMEOUT_MS = 2_500
     private const val RESPONSE_LIMIT = 8 * 1024 * 1024
     private val operations = setOf(
         "auth/code", "auth/login", "me", "logout", "account/delete", "devices/revoke",
@@ -46,8 +53,42 @@ internal object Cloud {
         return URI(config.trimEnd('/') + "/" + op).toURL()
     }
 
-    fun post(op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false): JSONObject {
-        val url = endpoint(BuildConfig.DAYSJI_API_URL, op, BuildConfig.DEBUG, nativeOnly)
+    fun post(op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false): JSONObject =
+        request(op, token, body, nativeOnly)
+
+    fun reminderCheck(
+        token: String, deviceId: String, config: String = BuildConfig.DAYSJI_API_URL
+    ): CompletableFuture<ReminderPolicy.Check> {
+        val result = CompletableFuture<ReminderPolicy.Check>()
+        // A separate timer bounds the broadcast even if DNS or disconnect stalls.
+        val timeout = reminderDeadlines.schedule(
+            { result.complete(ReminderPolicy.Check.Unavailable) }, REMINDER_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS
+        )
+        result.whenComplete { _, _ -> timeout.cancel(false) }
+        try {
+            reminderRequests.execute {
+                val check = try {
+                    ReminderPolicy.check(request("sync", token, JSONObject(), reminder = true, config = config), deviceId)
+                } catch (_: ReminderSessionExpired) {
+                    ReminderPolicy.Check.Revoked
+                } catch (_: Exception) {
+                    ReminderPolicy.Check.Unavailable
+                }
+                result.complete(check)
+            }
+        } catch (_: RejectedExecutionException) {
+            result.complete(ReminderPolicy.Check.Unavailable)
+        }
+        return result
+    }
+
+    private class ReminderSessionExpired : Exception()
+
+    private fun request(
+        op: String, token: String?, body: JSONObject, nativeOnly: Boolean = false, reminder: Boolean = false,
+        config: String = BuildConfig.DAYSJI_API_URL
+    ): JSONObject {
+        val url = endpoint(config, op, BuildConfig.DEBUG, nativeOnly)
         if (op == "ai/photo") {
             if (token.isNullOrBlank()) throw BridgeFailure("请登录后重试")
             Inference.photoContent(body)
@@ -55,13 +96,17 @@ internal object Cloud {
         if (token?.any { it.isISOControl() } == true) throw BridgeFailure("云端认证参数无效")
         val payload = body.toString().toByteArray(Charsets.UTF_8)
         val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
-        val timeout = if (op == "ai/photo" && body.opt("kind") == "image") Inference.PHOTO_TIMEOUT_MS else TIMEOUT_MS
+        val timeout = when {
+            reminder -> REMINDER_TIMEOUT_MS
+            op == "ai/photo" && body.opt("kind") == "image" -> Inference.PHOTO_TIMEOUT_MS
+            else -> TIMEOUT_MS
+        }
         val expiresAt = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout.toLong())
         val deadline = deadlines.schedule({ connection.disconnect() }, timeout.toLong(), TimeUnit.MILLISECONDS)
         try {
             connection.requestMethod = "POST"
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = TIMEOUT_MS
+            connection.connectTimeout = minOf(TIMEOUT_MS, timeout)
             connection.readTimeout = timeout
             connection.useCaches = false
             connection.doOutput = true
@@ -71,6 +116,7 @@ internal object Cloud {
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { it.write(payload) }
             val status = connection.responseCode
+            if (reminder && status == 401) throw ReminderSessionExpired()
             if (connection.contentLengthLong > RESPONSE_LIMIT) throw BridgeFailure("云端响应过大")
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { readResponse(it, expiresAt) }

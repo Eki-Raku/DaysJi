@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react'
+import { createContext, useCallback, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { isDetail, canMove, returnFromSheet, bridgesSheets } from './motion'
 import type { Entry, Data, Plan } from './types'
 import { detachPlanEntry, isFutureEntryDate, isUnoccurredText } from './composerLogic'
@@ -6,12 +6,13 @@ import { destination } from './reminderTargets'
 import { isFactEntry } from './planRules'
 import { factView } from './factView'
 import { today, uid, nextDue, refreshToday, zonedTime } from './model'
-import { useJournal, type loadJournal } from './journal'
+import { blank, partition, useJournal, type Journal, type loadJournal } from './journal'
 import { isNative, native } from './native'
 import { useNetwork } from './network'
 import { usePhotoTask } from './photoTask'
 import { derivedChains, evidenceFor, revise } from './insights'
 import { organize } from './offlineRules'
+import type { Session } from './replica'
 
 export const tabs = ['今天', '时间线', '大事记', '提醒'] as const
 export type Tab = (typeof tabs)[number]
@@ -78,17 +79,29 @@ export function createEntry(date = today, priv = false, zone?: string): Entry {
     private: priv,
   }
 }
+
+// The expired shelf stays available to the storage queue until its write succeeds.
+function whileSigningOut(journal: ReturnType<typeof useJournal>): ReturnType<typeof useJournal> {
+  const unavailable = async () => false
+  return {
+    ...blank(), dark: journal.dark, enabled: false, scheduleFailed: false,
+    get: blank, isUnlocked: () => false, unlock: unavailable, lock: () => undefined,
+    change: unavailable, update: unavailable, field: unavailable, setDraft: unavailable,
+    readImport: async () => null, saveImport: unavailable, reset: () => undefined, schedule: async () => {},
+  }
+}
+
 function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
   const [vault, setVault] = useState(false)
   const [tab, setTab] = useState<Tab>('今天')
   const [date, setDate] = useState(today)
   const [, setToday] = useState(today)
   const [layers, setLayers] = useState<Layer[]>([])
-  const [notification, setNotification] = useState<{ id: string; owner?: string }>()
+  const [notification, setNotification] = useState<{ id: string; session?: Session }>()
   const announced = useRef<typeof notification>(undefined)
   const editing = layers.some(({ page }) => ['write', 'ocr', 'rule', 'complete'].includes(page))
   const [leaving, setLeaving] = useState<Layer>()
-  const [toast, setToast] = useState<{ text: string; entry?: string }>()
+  const [toast, setToast] = useState<{ text: string; entry?: string; persistent?: boolean }>()
 
   const [timelineDate, setTimelineDate] = useState('')
   const push: OpenLayer = (layer) => {
@@ -116,21 +129,29 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     setLayers([])
   }
   const notify = (text: string, entry?: string) => setToast({ text, entry })
-  const journal = useJournal(start, notify)
+  const stored = useJournal(start, notify)
+  const network = useNetwork(stored)
+  const endingSession = !!network.expired && stored.session === network.expired
+  const journal = endingSession ? whileSigningOut(stored) : stored
   const photoTask = usePhotoTask(journal, vault)
-  const network = useNetwork(journal)
-  const previousOwner = useRef(journal.session?.userId)
-  useEffect(() => {
-    if (previousOwner.current !== journal.session?.userId) {
-      previousOwner.current = journal.session?.userId
+  const previousSession = useRef(journal.session)
+  useLayoutEffect(() => {
+    if (previousSession.current !== journal.session) {
+      if (previousSession.current) setToast(undefined)
+      previousSession.current = journal.session
       clear()
       setVault(false)
-      setLeaving(undefined)
       setTimelineDate('')
       setTab('今天')
       setDate(today)
     }
-  }, [journal.session?.userId])
+  }, [journal.session])
+  useLayoutEffect(() => {
+    if (network.expired && !stored.session) setToast({
+      text: '登录已失效。未同步的变更已保留在本机，请重新登录原账号后核对。',
+      persistent: true,
+    })
+  }, [network.expired, stored.session])
   const { data, pref, field, enabled, schedule } = journal
   const evidence = evidenceFor(journal)
   const update = (transform: (d: Data) => Data) =>
@@ -176,9 +197,9 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     // Native delivery is read-once. Hold just the opaque target until the
     // editor closes, then resolve against the latest version and permissions.
     const consume = () => {
-      const owner = journal.get().session?.userId
+      const session = stored.get().session
       void native('notificationTarget').then(({ id }) => {
-        if (id) setNotification({ id, owner })
+        if (id) setNotification({ id, session })
       }).catch(() => notify('内容已更新'))
     }
     consume()
@@ -189,12 +210,11 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       window.removeEventListener('daysji-resume', consume)
     }
   }, [])
-  const snapshot = journal.get()
-  useEffect(() => {
+  const guestSnapshot = notification && !notification.session && !endingSession ? stored.get() : undefined
+  useLayoutEffect(() => {
     if (!notification) return
-    const { id, owner } = notification
-    const state = snapshot
-    if (owner !== state.session?.userId) {
+    const { id, session } = notification
+    if (endingSession || session !== stored.get().session) {
       setNotification(undefined)
       return
     }
@@ -204,25 +224,37 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       return
     }
     let cancelled = false
-    void destination(factView(state), id).catch(() => undefined).then((target) => {
-      if (cancelled || state !== journal.get()) return
+    const pending = () => !cancelled && stored.get().session === session
+    const finish = (target?: Awaited<ReturnType<typeof destination>>) => {
+      if (!pending()) return
+      cancelled = true
       setNotification(undefined)
-      void journal.lock()
+      if (journal.isUnlocked()) void journal.lock()
       setVault(false)
       setLeaving(undefined)
       setTimelineDate('')
       if (!target) {
         setLayers([])
         setTab(id.startsWith('p') ? '提醒' : '时间线')
-        notify('内容已更新')
+        setToast((current) => current?.persistent ? current : { text: '内容已更新' })
         return
       }
       setToast(undefined)
       setTab(target.page === 'plan' ? '提醒' : target.page === 'digest' ? '大事记' : '时间线')
       setLayers([target])
-    })
-    return () => { cancelled = true }
-  }, [notification, editing, snapshot])
+    }
+    const deadline = session ? setTimeout(() => finish(), 15000) : undefined
+    void (async () => {
+      const state: Journal | undefined = session ? await network.verifyNotification(session, pending) : guestSnapshot
+      if (!pending()) return
+      const target = state && await destination(factView(partition(state, false)), id)
+      finish(state === stored.get() ? target : undefined)
+    })().catch(() => finish()).finally(() => clearTimeout(deadline))
+    return () => {
+      cancelled = true
+      clearTimeout(deadline)
+    }
+  }, [notification, editing, journal.session, endingSession, guestSnapshot])
   const entries = factView(journal).data.entries.filter((e) => !!e.private === vault).sort(compare)
   const plans = data.plans.filter((p) => !!p.private === vault).sort((a, b) => a.due.localeCompare(b.due))
   const chains = [...data.chains, ...derivedChains(journal, evidence)].filter((c) => !!c.private === vault)
@@ -311,7 +343,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     notify('已恢复示例记录')
   }
   useEffect(() => {
-    if (toast) {
+    if (toast && !toast.persistent) {
       const id = setTimeout(() => setToast(undefined), 2600)
       return () => clearTimeout(id)
     }
@@ -364,7 +396,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
     finishSwipe,
     clear,
     notify,
-    toast,
+    toast: endingSession ? { text: '登录已失效，正在保留本机变更。' } : toast,
     setToast,
     ask,
     entries,

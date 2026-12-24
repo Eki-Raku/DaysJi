@@ -14,6 +14,7 @@ const hooks = registerHooks({
 const {
   applyPlanCompletion,
   applyPlanSkip,
+  applyPlanSnooze,
   buildCompletionEntry,
   buildSavedPlan,
   completionRecordId,
@@ -408,6 +409,68 @@ test('固定计划跨期改期、完成和跳过都只消费原定的一期', as
       assert.throws(() => applyPlanSkip(skipped, plan), /内容已更新/)
     }
   }
+})
+
+test('计划操作接受缺省字段的等价表示，并在最新计划上延后或恢复提醒', () => {
+  const plan = makePlan({
+    mode: '固定', anchor: '2026-01-31', unit: '个月', n: 1, due: '2026-02-28',
+    clock: undefined,
+  })
+  const current = {
+    ...plan, private: false, done: false, advance: 0, source: '', clock: '', completed: [],
+    occurrence: plan.due,
+  }
+  const other = makePlan({ id: 'other' })
+  const data = { plans: [other, current], entries: [], chains: [] }
+  const snooze = '2026-03-01 09:00'
+  const deferred = applyPlanSnooze(data, plan, snooze)
+  assert.equal(deferred.plans[0], other)
+  assert.deepEqual(deferred.plans[1], { ...current, snooze })
+  assert.equal(deferred.entries, data.entries)
+  assert.equal(deferred.chains, data.chains)
+  assert.throws(() => applyPlanSnooze(deferred, plan, snooze), /内容已更新/)
+  const restored = applyPlanSnooze(deferred, structuredClone(deferred.plans[1]))
+  assert.deepEqual(restored.plans[1], { ...current, snooze: undefined })
+  assert.throws(() => applyPlanSnooze(restored, deferred.plans[1]), /内容已更新/)
+  assert.equal(applyPlanSkip(data, plan).plans[1].due, '2026-03-31')
+  assert.equal(applyPlanCompletion(data, plan, plan.due, '', 'generated').plan.due, '2026-03-31')
+})
+
+const guardedOperations = [
+  ['完成', (data, plan) => applyPlanCompletion(data, plan, '2026-02-20', '', 'generated').data],
+  ['跳过', applyPlanSkip],
+  ['延后', (data, plan) => applyPlanSnooze(data, plan, '2026-02-21 09:00')],
+]
+
+for (const [name, apply] of guardedOperations) {
+  test(`${name}拒绝并发删除、真实更新和同一快照的重复提交`, () => {
+    const plan = makePlan({
+      mode: '固定', unit: '个月', n: 1, anchor: '2026-01-31', due: '2026-02-20',
+      occurrence: '2026-02-28', source: 'jan', completed: ['dec', 'jan'], snooze: '2026-02-20 10:00',
+    })
+    const data = { plans: [], entries: [], chains: [] }
+    assert.throws(() => apply(data, plan), /内容已更新/)
+    const changes = {
+      id: 'replacement', title: '新标题', due: '2026-02-21', mode: '滚动', n: 2,
+      unit: '周', anchor: '2026-01-30', occurrence: '2026-03-31', source: undefined,
+      object: '新对象', action: '新动作', private: true, done: true, snooze: undefined,
+      advance: 1, clock: '09:01', completed: ['jan', 'dec'],
+    }
+    for (const [field, value] of Object.entries(changes)) {
+      const changed = { ...data, plans: [{ ...plan, [field]: value }] }
+      const before = structuredClone(changed)
+      assert.throws(() => apply(changed, plan), /内容已更新/, field)
+      assert.deepEqual(changed, before)
+    }
+    const same = { ...data, plans: [structuredClone(plan)] }
+    const applied = apply(same, plan)
+    assert.throws(() => apply(applied, plan), /内容已更新/)
+  })
+}
+
+test('无法推进期次的固定计划拒绝跳过', () => {
+  const plan = makePlan({ mode: '固定', n: 0 })
+  assert.throws(() => applyPlanSkip({ plans: [plan], entries: [], chains: [] }, plan), /内容已更新/)
 })
 
 test('本机事实判断排除探针反例，保留同句中独立发生的动作', () => {

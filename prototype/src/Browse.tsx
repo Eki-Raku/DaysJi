@@ -30,7 +30,7 @@ import { Feed, Sheet, Empty, Row, Segment, useDayStrip, useKeyboardInset } from 
 import { monthName } from './Today'
 import { today, uid, add } from './model'
 import type { Entry, Chain, Data } from './types'
-import { isFactEntry, isIsoDay, splitObjects } from './planRules'
+import { inferAction, isFactEntry, isIsoDay, splitObjects } from './planRules'
 
 const unique = (list: string[]) => Array.from(new Set(list.filter(Boolean)))
 const toggle = (values: string[], v: string) =>
@@ -124,15 +124,17 @@ function DateFilterRow({
 }
 
 export function Timeline({ search = false }: { search?: boolean }) {
-  const { entries: original, plans, timelineDate, setTimelineDate, push, evidence } = useApp()
+  const { entries: original, plans, timelineDate, setTimelineDate, push, evidence, pref } = useApp()
   const entries = original.map((e) => {
-    const info = evidence.get(e.id)
-    if (!info || e.private) return e
+    const info = e.private ? undefined : evidence.get(e.id)
+    // 试用版未对原文提取动作。仅补查找条件，不改写原文、手动字段或计划。
+    const legacy = !e.writtenAt && !e.ignored && !e.action && pref.ai && isFactEntry(e)
+    if (!info && !legacy) return e
     return {
       ...e,
-      object: e.object || info.object || '',
-      action: e.action || info.action || '',
-      tags: unique([...e.tags, ...(info.tags || [])]),
+      object: e.object || info?.object || '',
+      action: e.action || info?.action || (legacy ? inferAction(e.text) : ''),
+      tags: unique([...e.tags, ...(info?.tags || [])]),
     }
   })
   const searchInputRef = useRef<HTMLInputElement>(null)

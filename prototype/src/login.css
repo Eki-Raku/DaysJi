@@ -92,11 +92,20 @@
 }
 .login-address label {
   flex: 1 1 10rem;
+  min-width: 0;
 }
 .login-address button {
-  flex: 1 0 auto;
+  flex: 1 0 calc(6em + 24px);
   min-height: 48px;
   padding: 0 12px;
+}
+.email-code {
+  font-variant-numeric: tabular-nums;
+}
+.email-code:disabled {
+  background: var(--line);
+  color: var(--sub);
+  opacity: 1;
 }
 .login-address input {
   width: 100%;

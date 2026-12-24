@@ -282,6 +282,10 @@ def run(browser, client, store, width, login):
             assert "test-only-key" not in store["ordinary"]
         button("设置")
         click("账号与同步")
+        # 登录与注销共用 auth/code，同一邮箱的重发窗口在登录后仍有效。
+        resend = pg.locator("[data-layer=active] details .email-code")
+        resend.wait_for(state="attached")
+        assert resend.is_disabled() and "秒后重发" in resend.text_content()
         click("私密同步与恢复")
         click("验证并继续")
         pw = pg.locator("[data-layer=active] input[type=password]")

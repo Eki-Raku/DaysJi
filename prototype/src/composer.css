@@ -4,7 +4,8 @@
   height: 94%;
 }
 .native .sheet:has(.composer) {
-  height: calc(100dvh - env(safe-area-inset-top) - 10px);
+  height: calc(var(--editor-viewport, 100dvh) - env(safe-area-inset-top) - 10px);
+  margin-bottom: var(--editor-bottom, 0px);
 }
 .sheet:has(.composer) .sheet-top {
   border: 0;

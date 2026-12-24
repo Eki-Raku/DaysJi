@@ -15,7 +15,6 @@ type Gesture = {
 }
 
 const zero = { x: 0, y: 0 }
-const emptyFrame = { width: 0, height: 0 }
 const difference = (a: Point, b: Point) => ({ x: a.x - b.x, y: a.y - b.y })
 const center = ({ width, height }: Size) => ({ x: width / 2, y: height / 2 })
 

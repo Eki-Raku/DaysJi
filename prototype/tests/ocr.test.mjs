@@ -333,7 +333,7 @@ test('P0/F03/F08: 私密目标查重门禁与跨区严格隔离', () => {
   assert.equal(privHit?.kind, 'exact')
   assert.equal(privHit?.entry.id, 'p1')
 
-  // 待定日期与未选可见范围不查重
+  // 不能将待定与已有明确日期的条目匹配，也不能跨分区查重。
   assert.equal(
     findDuplicateInScopedEntries(
       { text: '体检复查甲状腺', date: '待定', precision: 'pending', visibility: 'private' },
@@ -350,6 +350,22 @@ test('P0/F03/F08: 私密目标查重门禁与跨区严格隔离', () => {
     ),
     undefined,
   )
+})
+
+test('无年份纸页只提示同区待定的相同原文，不把全部待定当成同一天', () => {
+  const item = { text: '签约', date: '待定', precision: 'pending', visibility: 'ordinary' }
+  const pool = [
+    { id: 'private', private: true, date: '待定', text: '签约' },
+    { id: 'dated', date: '2019-04-20', text: '签约' },
+    { id: 'other', date: '待定', text: '签约前看房' },
+  ]
+  const hit = (row) => findDuplicateInScopedEntries(row, pool, () => true)
+  assert.equal(hit(item), undefined)
+  pool.push({ id: 'same', date: '待定', text: '签 约' })
+  assert.equal(hit(item)?.entry.id, 'same')
+  assert.equal(hit({ ...item, date: '' })?.kind, 'exact')
+  assert.equal(hit({ ...item, visibility: 'private' })?.entry.id, 'private')
+  assert.equal(hit({ ...item, visibility: null }), undefined)
 })
 
 test('受保护续校按当前分区核对旧进度，不携带无关私密 ID', async () => {

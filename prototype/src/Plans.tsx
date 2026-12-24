@@ -13,6 +13,7 @@ import { suggestion } from './Entries'
 import {
   applyPlanCompletion,
   applyPlanSkip,
+  applyPlanSnooze,
   buildSavedPlan,
   completionRecordId,
   getCompletionCandidates,
@@ -401,6 +402,7 @@ function Complete({ plan: p }: { plan: Plan }) {
     }
     lockRef.current = true
     setSaving(true)
+    let finished = false
     try {
       const newId = record ? '' : await completionRecordId(p.id, planOccurrence(p))
       let result: ReturnType<typeof applyPlanCompletion> | undefined
@@ -409,11 +411,14 @@ function Complete({ plan: p }: { plan: Plan }) {
         return result.data
       })
       if (!saved || !result) return
+      finished = true
       pop()
       notify(result.plan.done ? '已完成计划' : '已完成，下次 ' + result.plan.due, result.entry.id)
     } finally {
-      lockRef.current = false
-      setSaving(false)
+      if (!finished) {
+        lockRef.current = false
+        setSaving(false)
+      }
     }
   }
   return (
@@ -479,6 +484,20 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
   const interval = getPlanInterval(p, entries)
   const meta = [p.object, p.action].filter(Boolean).join(' · ')
   const notes = [meta, interval.label, p.snooze ? '已延后至 ' + snoozeLabel(p.snooze, pref.timeZone) : ''].filter(Boolean)
+  const confirmSkip = () => {
+    let submitted = false
+    ask(
+      '跳过本期？',
+      '不新增完成记录，下次到期 ' + nextDue(p, p.due),
+      '跳过本期',
+      async () => {
+        if (submitted) return
+        submitted = true
+        if (!(await update((data) => applyPlanSkip(data, p)))) return
+        notify('已跳过本期')
+      },
+    )
+  }
   return (
     <Sheet detail title="计划详情">
       <div className="stack">
@@ -520,20 +539,7 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
                   修改计划
                 </Row>
                 {p.mode === '固定' && (
-                  <Row
-                    icon={<SkipForward />}
-                    onClick={() =>
-                      ask(
-                        '跳过本期？',
-                        '不新增完成记录，下次到期 ' + nextDue(p, p.due),
-                        '跳过本期',
-                        async () => {
-                          if (!(await update((data) => applyPlanSkip(data, p)))) return
-                          notify('已跳过本期')
-                        },
-                      )
-                    }
-                  >
+                  <Row icon={<SkipForward />} onClick={confirmSkip}>
                     跳过本期
                   </Row>
                 )}
@@ -576,60 +582,67 @@ function PlanDetail({ p, fromList }: { p: Plan; fromList: boolean }) {
     </Sheet>
   )
 }
+function Snooze({ plan: p }: { plan: Plan }) {
+  const { pop, update, notify, pref, journal } = useApp()
+  const lockRef = useRef(false)
+  const options = [['1 小时后', 'hour'], ['明天 09:00', 1], ['一周后 09:00', 7]] as const
+  const now = new Date()
+  const timeZone = pref.timeZone
+  const current = p.snooze && snoozeLabel(p.snooze, timeZone)
+  const saveSnooze = async (choice?: string) => {
+    if (lockRef.current) return
+    let snooze = choice
+    if (choice && !journal.session && !choice.endsWith('Z')) {
+      const at = planTime({ ...p, snooze: choice }, pref.delivery, timeZone)
+      if (!Number.isFinite(at)) return notify('提醒时间无效')
+      snooze = new Date(at).toISOString()
+    }
+    lockRef.current = true
+    let saved = false
+    try {
+      saved = await update((data) => applyPlanSnooze(data, p, snooze))
+      if (!saved) return
+      pop()
+      notify(snooze ? '已延后至 ' + snoozeLabel(snooze, timeZone) : '已恢复原定提醒')
+    } finally {
+      if (!saved) lockRef.current = false
+    }
+  }
+  return (
+    <Sheet title="稍后提醒">
+      <div className="stack">
+        <p className="hint">
+          仅延后本次提醒，到期日不变{current ? '（当前：' + current + '）' : ''}
+          {timeZone ? ' · ' + timeZone : ''}
+          {!isNative ? ' · 网页演示不发通知' : ''}
+        </p>
+        <div className="browse-list">
+          {options.map(([label, delay]) => (
+            <Row
+              key={label}
+              icon={<Clock3 />}
+              detail={snoozeLabel(snoozeTime(delay, now, timeZone), timeZone)}
+              onClick={() => saveSnooze(snoozeTime(delay, new Date(), timeZone))}
+            >
+              {label}
+            </Row>
+          ))}
+          {p.snooze && (
+            <Row icon={<RotateCcw />} onClick={() => saveSnooze()}>
+              恢复原定提醒
+            </Row>
+          )}
+        </div>
+      </div>
+    </Sheet>
+  )
+}
 export function PlanLayers({ layer: l }: { layer: Layer }) {
-  const { plans, pop, update, notify, pref, journal } = useApp()
+  const { plans } = useApp()
   const p = plans.find((p) => p.id === l.id)
   if (l.page === 'rule') return <Rule plan={p} l={l} />
   if (!p) return <Sheet title="计划">该计划已更新</Sheet>
   if (l.page === 'complete') return <Complete plan={p} />
-  if (l.page === 'snooze') {
-    const options = [['1 小时后', 'hour'], ['明天 09:00', 1], ['一周后 09:00', 7]] as const
-    const now = new Date()
-    const timeZone = pref.timeZone
-    const current = p.snooze && snoozeLabel(p.snooze, timeZone)
-    const saveSnooze = async (choice?: string) => {
-      let snooze = choice
-      if (choice && !journal.session && !choice.endsWith('Z')) {
-        const at = planTime({ ...p, snooze: choice }, pref.delivery, timeZone)
-        if (!Number.isFinite(at)) return notify('提醒时间无效')
-        snooze = new Date(at).toISOString()
-      }
-      const saved = await update((data) => {
-        if (p.done || !data.plans.includes(p)) throw Error('内容已更新')
-        return { ...data, plans: data.plans.map((plan) => plan === p ? { ...p, snooze } : plan) }
-      })
-      if (!saved) return
-      pop()
-      notify(snooze ? '已延后至 ' + snoozeLabel(snooze, timeZone) : '已恢复原定提醒')
-    }
-    return (
-      <Sheet title="稍后提醒">
-        <div className="stack">
-          <p className="hint">
-            仅延后本次提醒，到期日不变{current ? '（当前：' + current + '）' : ''}
-            {timeZone ? ' · ' + timeZone : ''}
-            {!isNative ? ' · 网页演示不发通知' : ''}
-          </p>
-          <div className="browse-list">
-            {options.map(([label, delay]) => (
-              <Row
-                key={label}
-                icon={<Clock3 />}
-                detail={snoozeLabel(snoozeTime(delay, now, timeZone), timeZone)}
-                onClick={() => saveSnooze(snoozeTime(delay, new Date(), timeZone))}
-              >
-                {label}
-              </Row>
-            ))}
-            {p.snooze && (
-              <Row icon={<RotateCcw />} onClick={() => saveSnooze()}>
-                恢复原定提醒
-              </Row>
-            )}
-          </div>
-        </div>
-      </Sheet>
-    )
-  }
+  if (l.page === 'snooze') return <Snooze plan={p} />
   return <PlanDetail p={p} fromList={!!l.origin?.matches('.deadline')} />
 }

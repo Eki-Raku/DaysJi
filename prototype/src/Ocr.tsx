@@ -555,7 +555,6 @@ function Ocr({
   const findDuplicate = useCallback(
     (item: DraftItem): DuplicateMatch | undefined => {
       if (item.visibility === null) return undefined
-      if (item.precision === 'pending' || item.date === '待定' || !item.date) return undefined
       const wantPrivate = item.visibility === 'private'
       // 绝不在锁定时探测私密目标区；仅在本人验证成功后使用已认证查重结果或已解锁列表
       if (wantPrivate) {
@@ -577,7 +576,6 @@ function Ocr({
 
   const handleCheckPrivateDuplicate = async (item: DraftItem) => {
     if (savingId || checkingPrivateId || item.visibility !== 'private') return
-    if (item.precision === 'pending' || item.date === '待定' || !item.date) return
     const versionAtStart = sessionVersionRef.current
     setCheckingPrivateId(item.id)
     setItemError((prev) => (prev?.id === item.id ? null : prev))
@@ -601,7 +599,7 @@ function Ocr({
       const dup = findDuplicateInScopedEntries(item, privatePool, isSimilarEntryText)
       if (dup) {
         setVerifiedPrivateDup((prev) => ({ ...prev, [item.id]: dup }))
-        setFeedback('私密区已有同日或相似记录，请核对后保存或跳过')
+        setFeedback(dup.kind === 'exact' ? '私密区已有相同记录' : '私密区已有同日或相似记录，请核对后保存或跳过')
       } else {
         setVerifiedPrivateDup((prev) => {
           const next = { ...prev }
@@ -1214,8 +1212,6 @@ function Ocr({
     if (
       item.visibility === 'private' &&
       !item.allowDuplicate &&
-      item.precision !== 'pending' &&
-      item.date !== '待定' &&
       !canProbePrivateDuplicate({ vaultUnlocked, journalUnlocked: Boolean(app?.journal?.isUnlocked?.()) })
     ) {
       if (isNative && typeof app?.authenticate === 'function') {
@@ -2573,9 +2569,7 @@ function Ocr({
                 <>
                   {item.visibility === 'private' &&
                     !isPrivateProbeAllowed &&
-                    isNative &&
-                    item.precision !== 'pending' &&
-                    item.date && (
+                    isNative && (
                       <button
                         type="button"
                         onClick={() => {

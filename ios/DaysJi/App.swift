@@ -9,7 +9,20 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         Reminders.registerBackgroundRefresh()
+        NotificationCenter.default.addObserver(self, selector: #selector(restoreLegacyWindow),
+                                               name: UIScene.didActivateNotification, object: nil)
         return true
+    }
+
+    // 0.1.0 used SwiftUI. UIKit may restore its scene delegate without asking
+    // for a new configuration, leaving the upgraded app with no window.
+    @objc private func restoreLegacyWindow(_ event: Notification) {
+        guard let scene = event.object as? UIWindowScene, scene.session.role == .windowApplication,
+              !(scene.delegate is BookScene), !scene.windows.contains(where: { $0.isKeyWindow }) else { return }
+        let delegate = BookScene()
+        scene.delegate = delegate
+        delegate.installWindow(in: scene)
+        delegate.sceneDidBecomeActive(scene)
     }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
@@ -39,19 +52,23 @@ final class BookScene: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         if let response = options.notificationResponse { NotificationTarget.record(response) }
+        installWindow(in: scene)
+    }
+
+    func installWindow(in scene: UIWindowScene) {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = BookController()
         self.window = window
         window.makeKeyAndVisible()
     }
 
-    func sceneWillResignActive(_ scene: UIScene) { book?.pauseVoice() }
+    func sceneWillResignActive(_ scene: UIScene) { book?.resignActive() }
     func sceneDidEnterBackground(_ scene: UIScene) { book?.suspend() }
     func sceneDidBecomeActive(_ scene: UIScene) {
         book?.resume()
         Task { _ = try? await Reminders.shared.refill() }
     }
-    func sceneDidDisconnect(_ scene: UIScene) { book?.cancelVoice() }
+    func sceneDidDisconnect(_ scene: UIScene) { book?.suspend() }
 }
 
 @MainActor
@@ -97,6 +114,10 @@ private final class Channel: NSObject, WKScriptMessageHandler {
 }
 
 final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPickerDelegate {
+    private enum SafeFrame: String {
+        case lock, background
+    }
+
     private struct RecordExport {
         let id: String
         let text: String
@@ -122,7 +143,13 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         guard let self, text.isEmpty || self.viewIfLoaded?.window?.isKeyWindow == true else { return }
         self.sendVoiceEvent("daysji-voice-partial", detail: ["session": session, "text": text])
     })
-    private var backgrounded = false
+    private var sceneActive = false
+    private var protectedDataAvailable = false
+    private var safeFrame: SafeFrame?
+    private var safeFrameCheck: UUID?
+    private var retriedSafeFrame = false
+    private var backgroundLock: Task<Void, Never>?
+    private var backgrounded: Bool { safeFrame == .background }
     private var pageReady = false
     private var pageGeneration = 0
     private var vaultGeneration = 0
@@ -156,8 +183,16 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         view.addSubview(browser)
         veil.frame = view.bounds
         veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        veil.isAccessibilityElement = true
+        veil.accessibilityLabel = "大世记"
         view.addSubview(veil)
         applyTheme(UserDefaults.standard.object(forKey: "fixedDark") as? Bool ?? systemDark)
+        protectedDataAvailable = UIApplication.shared.isProtectedDataAvailable
+        updatePrivacyCover()
+        NotificationCenter.default.addObserver(self, selector: #selector(protectedDataUnavailable(_:)),
+                                               name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(protectedDataAvailableAgain(_:)),
+                                               name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notifyTarget),
                                                name: NotificationTarget.changed, object: nil)
 
@@ -184,6 +219,8 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
             action.request.url?.absoluteURL == index.absoluteURL
         if local && pageReady {
             pageReady = false
+            safeFrameCheck = nil
+            updatePrivacyCover()
             voice.cancelAll()
             cancelScan(replyToPage: false)
         }
@@ -193,11 +230,18 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageReady = true
         refreshAppearance()
+        revealWhenSafe()
         notifyTarget()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        reloadPage()
+    }
+
+    private func reloadPage() {
         pageReady = false
+        safeFrameCheck = nil
+        updatePrivacyCover()
         pageGeneration += 1
         voice.cancelAll()
         cancelScan(replyToPage: false)
@@ -206,42 +250,145 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
         invalidateExportAuthorization()
         cancelRecordExport("已取消导出")
         Task { await store.lock() }
-        webView.loadFileURL(index, allowingReadAccessTo: index)
+        browser.loadFileURL(index, allowingReadAccessTo: index)
     }
 
-    private func cover() { veil.isHidden = false }
+    private var canRevealPage: Bool {
+        pageReady && sceneActive && protectedDataAvailable &&
+            viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive
+    }
 
-    func pauseVoice() {
-        cover()
+    private func updatePrivacyCover() {
+        guard browser != nil else { return }
+        let covered = !canRevealPage || safeFrame != nil
+        if covered { browser.accessibilityElementsHidden = true }
+        browser.isUserInteractionEnabled = !covered
+        veil.accessibilityViewIsModal = covered
+        veil.isHidden = !covered
+        if !covered { browser.accessibilityElementsHidden = false }
+    }
+
+    func resignActive() {
+        sceneActive = false
+        safeFrameCheck = nil
+        updatePrivacyCover()
         voice.pause()
     }
 
-    func cancelVoice() { voice.cancelAll() }
-
     func suspend() {
-        cover()
-        backgrounded = true
+        sceneActive = false
+        lockForBackground()
+    }
+
+    @objc private func protectedDataUnavailable(_: Notification) {
+        protectedDataAvailable = false
+        lockForBackground()
+    }
+
+    @objc private func protectedDataAvailableAgain(_: Notification) {
+        protectedDataAvailable = true
+        revealWhenSafe()
+    }
+
+    private func lockForBackground() {
+        safeFrame = .background
+        safeFrameCheck = nil
+        retriedSafeFrame = false
+        updatePrivacyCover()
         voice.cancelAll()
         cancelScan()
         invalidateExportAuthorization()
-        Task { await store.lock() }
-        browser.evaluateJavaScript("window.daysjiEvent?.('background')")
+        let pendingLock = backgroundLock
+        backgroundLock = Task {
+            await pendingLock?.value
+            await store.lock()
+        }
+        if pageReady { browser.evaluateJavaScript("window.daysjiEvent?.('background')") }
     }
 
     func resume() {
+        sceneActive = true
+        retriedSafeFrame = false
         refreshAppearance()
-        if !backgrounded {
-            veil.isHidden = true
-            notifyTarget()
-            return
-        }
-        backgrounded = false
-        browser.evaluateJavaScript("window.daysjiEvent?.('foreground')") { [weak self] _, _ in
-            guard let self, self.view.window?.windowScene?.activationState == .foregroundActive else { return }
-            self.veil.isHidden = true
-            self.notifyTarget()
+        revealWhenSafe()
+        if !backgrounded { notifyTarget() }
+    }
+
+    private func revealWhenSafe() {
+        updatePrivacyCover()
+        guard canRevealPage, let safeFrame, safeFrameCheck == nil else { return }
+        let check = UUID()
+        safeFrameCheck = check
+        let pendingLock = backgroundLock
+        Task { [weak self] in
+            await pendingLock?.value
+            guard let self, self.safeFrameCheck == check else { return }
+            defer {
+                if self.safeFrameCheck == check { self.safeFrameCheck = nil }
+            }
+            guard self.canRevealPage else { return }
+            // Replay background cleanup in case WebKit was suspended before it ran.
+            var safe = await self.waitForSafePaint(safeFrame.rawValue)
+            guard self.safeFrameCheck == check, self.canRevealPage else { return }
+            if safe, safeFrame == .background {
+                safe = await self.waitForSafePaint("foreground")
+                guard self.safeFrameCheck == check, self.canRevealPage else { return }
+            }
+            guard safe else {
+                if !self.retriedSafeFrame {
+                    self.retriedSafeFrame = true
+                    self.reloadPage()
+                }
+                return
+            }
+            self.safeFrame = nil
+            self.backgroundLock = nil
+            self.retriedSafeFrame = false
+            self.updatePrivacyCover()
+            if safeFrame == .background { self.notifyTarget() }
         }
     }
+
+    private func waitForSafePaint(_ event: String) async -> Bool {
+        let result = try? await browser.callAsyncJavaScript(
+            Self.waitForSafeFrame, arguments: ["event": event], contentWorld: .page
+        )
+        return result as? Bool == true
+    }
+
+    // Match the transitions in useStore. An explicit vault lock can also be
+    // part of a foreground photo flow, so only a background lock clears it.
+    private static let waitForSafeFrame = """
+        const sensitiveLayers = [
+            '.vault-line', '[data-private-draft]', '[data-page="ocr"]',
+            '[data-page="recovery"]', '[data-page="providers"]', '[data-page="account"]',
+            '[data-page="export"]', '.photo-tab'
+        ];
+        const selector = event === 'lock' ? '.vault-line' : sensitiveLayers.join(',');
+        const isSafe = () => !document.querySelector(selector);
+        if (event !== 'lock') {
+            if (typeof window.daysjiEvent !== 'function') return false;
+            window.daysjiEvent(event);
+        }
+        return await new Promise(resolve => {
+            let frame;
+            let safeFrames = 0;
+            const timeout = setTimeout(() => {
+                cancelAnimationFrame(frame);
+                resolve(false);
+            }, 2000);
+            function paint() {
+                safeFrames = isSafe() ? safeFrames + 1 : 0;
+                if (safeFrames < 2) {
+                    frame = requestAnimationFrame(paint);
+                    return;
+                }
+                clearTimeout(timeout);
+                resolve(true);
+            }
+            frame = requestAnimationFrame(paint);
+        });
+        """
 
     private var systemDark: Bool { traitCollection.userInterfaceStyle == .dark }
 
@@ -429,7 +576,8 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 let ordinary = try await store.load()
                 reply(id, value: ["ordinary": ordinary as Any? ?? NSNull()])
             case "unlock":
-                guard !backgrounded, scanRequest?.imageOnly != true else { throw DeviceError.locked }
+                guard canRevealPage, !backgrounded,
+                      scanRequest?.imageOnly != true else { throw DeviceError.locked }
                 invalidateExportAuthorization()
                 let attempt = vaultGeneration
                 vaultAccessGeneration = attempt
@@ -443,11 +591,17 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 exportAuthorization = attempt
                 reply(id, value: ["vault": vault as Any? ?? NSNull()])
             case "lock":
+                if !backgrounded, vaultAccessGeneration != nil {
+                    safeFrame = .lock
+                    safeFrameCheck = nil
+                    updatePrivacyCover()
+                }
                 voice.cancelAll()
                 if scanRequest?.imageOnly == true { cancelScan() }
                 invalidateExportAuthorization()
                 await store.lock()
                 reply(id)
+                revealWhenSafe()
             case "save":
                 guard let plain = args["ordinary"] as? String else { throw DeviceError.invalid }
                 try await store.save(ordinary: plain, vault: args["vault"] as? String)

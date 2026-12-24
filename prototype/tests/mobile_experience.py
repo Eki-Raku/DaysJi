@@ -1,6 +1,6 @@
 """验收已有构建产物：python3 prototype/tests/mobile_experience.py [chromium] [webkit]。"""
 
-from datetime import date
+from datetime import date, datetime
 import sys
 
 sys.dont_write_bytecode = True
@@ -67,6 +67,33 @@ def calls(page, *operations):
         "ops => window.experience.calls.filter(({op}) => ops.includes(op))",
         operations,
     )
+
+
+def keyboard_viewport(page):
+    button(page, "记一条").tap()
+    button(page, "手动录入").tap()
+    editor = page.locator(ACTIVE).locator(".sheet:has(.composer)")
+    editor.wait_for()
+    page.wait_for_function("!document.querySelector('[data-layer=active] .sheet').getAnimations().length")
+    # On iOS the document pans 205px as the keyboard shrinks the usable area.
+    layout = editor.evaluate("""sheet => {
+        const viewport = window.visualViewport
+        const old = sheet.clientHeight
+        const height = document.documentElement.clientHeight - 414
+        Object.defineProperties(viewport, {
+            height: {configurable: true, value: height},
+            offsetTop: {configurable: true, value: 205}
+        })
+        viewport.dispatchEvent(new Event('resize'))
+        const box = sheet.getBoundingClientRect()
+        const save = sheet.querySelector('.composer-submit').getBoundingClientRect()
+        const fits = box.top >= 204 && save.bottom <= height + 206
+        delete viewport.height
+        delete viewport.offsetTop
+        viewport.dispatchEvent(new Event('resize'))
+        return [fits, sheet.clientHeight === old, getComputedStyle(sheet).marginBottom]
+    }""")
+    assert layout == [True, True, '0px'], layout
 
 
 def voice(page):
@@ -324,6 +351,60 @@ def capture_and_login(page):
     expect(panel.locator("input")).to_have_count(0)
 
 
+def email_countdown(page):
+    page.clock.install()
+    page.evaluate(BRIDGE, "android")
+    queue(page, "cloud", {"hold": True}, fail("发送失败，请重试"), ok({}))
+    panel = page.locator(ACTIVE)
+    button(page, "设置").tap()
+    panel.get_by_text("账号与同步", exact=True).tap()
+    button(panel, "使用邮箱登录").tap()
+    address = panel.locator("[inputmode=email]")
+    send = panel.locator(".email-code")
+    address.fill("Reader@example.test")
+    expect(send).to_be_enabled()
+    send.evaluate("e => Promise.allSettled(e.getAnimations().map(a => a.finished))")
+    before = send.evaluate("e => [e.offsetWidth, getComputedStyle(e).backgroundColor]")
+    send.evaluate("e => { e.click(); e.click() }")
+    expect(send).to_be_disabled()
+    expect(send).to_have_text("60 秒后重发")
+    assert len(calls(page, "cloud")) == 1
+    assert calls(page, "cloud")[0]["args"]["body"]["email"] == "reader@example.test"
+    page.evaluate("window.experience.finish('cloud', {})")
+    expect(panel.get_by_role("status")).to_contain_text("验证码已发送")
+    page.clock.fast_forward(2_000)
+    send.evaluate("e => Promise.allSettled(e.getAnimations().map(a => a.finished))")
+    after = send.evaluate("e => [e.offsetWidth, getComputedStyle(e).backgroundColor]")
+    assert before[0] == after[0] and before[1] != after[1], (before, after)
+    assert 56 <= int(send.inner_text().split()[0]) <= 58
+    panel.locator("[autocomplete=one-time-code]").fill("123456")
+    expect(button(panel, "验证并继续")).to_be_enabled()
+    address.fill("other@example.test")
+    expect(send).to_be_enabled()
+    expect(panel.get_by_role("status")).to_have_count(0)
+    send.tap()
+    expect(panel.get_by_role("status")).to_contain_text("发送失败")
+    expect(send).to_be_enabled()
+    assert page.evaluate("window.daysjiBack()")
+    button(panel, "使用邮箱登录").tap()
+    address.fill("reader@example.test")
+    expect(send).to_be_disabled()
+    page.set_viewport_size(dict(width=320, height=640))
+    page.evaluate("document.documentElement.style.fontSize = '200%'")
+    assert panel.locator(".login-address").evaluate("e => e.scrollWidth <= e.clientWidth")
+    # App 在后台挂起，系统时间前进，计时器没有执行。
+    page.clock.set_system_time(datetime.fromtimestamp(page.evaluate("Date.now() / 1000") + 60))
+    page.evaluate("window.dispatchEvent(new Event('daysji-resume'))")
+    expect(send).to_have_text("获取验证码")
+    expect(send).to_be_enabled()
+    send.tap()
+    expect(send).to_be_disabled()
+    expect(panel.get_by_role("status")).to_contain_text("验证码已发送")
+    assert len(calls(page, "cloud")) == 3
+    page.clock.fast_forward(60_000)
+    expect(send).to_be_enabled()
+
+
 def about(page, platform):
     if platform == "ios":
         page.add_init_script(f"({BRIDGE})('ios')")
@@ -457,7 +538,9 @@ def main():
             browser = getattr(playwright, engine).launch()
             for label, scenario in (
                 ("录入与登录入口", capture_and_login),
+                ("邮箱验证码倒计时", email_countdown),
                 ("语音", voice),
+                ("键盘平移和收起", keyboard_viewport),
                 ("Android 关于页", lambda page: about(page, "android")),
                 ("iOS 关于页", lambda page: about(page, "ios")),
             ):

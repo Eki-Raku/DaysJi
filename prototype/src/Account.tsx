@@ -3,6 +3,7 @@ import { useContext, useEffect, useState } from 'react'
 import { Sheet, SheetDepth, Row, Toggle } from './ui'
 import { useApp } from './store'
 import { useOperation } from './operation'
+import { EmailCodeButton } from './EmailCodeButton'
 import type { Journal } from './journal'
 import { native } from './native'
 import { uid } from './model'
@@ -66,7 +67,7 @@ function Login({ mode }: { mode: 'choose' | 'email' }) {
   const cloudRows = new Set(comparison?.server)
   const resuming = !!(login && journal.shelves?.[login.userId]?.meta?.importing)
   const [device, name] = useState(defaultDevice)
-  const { busy, run, status } = useOperation()
+  const { busy, run, status, clearMessage } = useOperation()
   const verify = async (user: Session) => {
     const { items } = await request<Response>('sync', {}, user)
     preview(items)
@@ -142,26 +143,16 @@ function Login({ mode }: { mode: 'choose' | 'email' }) {
                 autoComplete="email"
                 inputMode="email"
                 placeholder="name@example.com"
+                readOnly={busy}
                 value={email}
                 onChange={(e) => {
+                  clearMessage()
                   mail(e.target.value)
                   enter('')
                 }}
               />
             </label>
-            <button
-              type="button"
-              className="soft"
-              disabled={busy || !email.includes('@')}
-              onClick={() =>
-                run(async () => {
-                  await request('auth/code', { email: email.trim() })
-                  return '验证码已发送，请查看邮箱'
-                })
-              }
-            >
-              获取验证码
-            </button>
+            <EmailCodeButton email={email} busy={busy} run={run} />
           </div>
           <div className="login-group">
             <label>
@@ -621,18 +612,7 @@ function SignedIn() {
               导出记录
             </button>
             {user.provider === 'google' ? <p>注销前需要再次使用同一个 Google 账号验证。</p> : <>
-            <button
-              className="soft"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await request('auth/code', { email: user.email })
-                  return '请查收验证码'
-                })
-              }
-            >
-              获取注销验证码
-            </button>
+            <EmailCodeButton email={user.email} busy={busy} run={run} label="获取注销验证码" />
             <input
               aria-label="注销验证码"
               inputMode="numeric"
@@ -663,7 +643,7 @@ function SignedIn() {
 }
 
 export function DeviceNotifications() {
-  const { journal } = useApp()
+  const { journal, network, notify } = useApp()
   const id = journal.session?.deviceId
   if (!id) return null
   const list = journal.pref.deviceIds ?? [id]
@@ -673,8 +653,20 @@ export function DeviceNotifications() {
       label="在这台手机接收通知"
       checked={checked}
       onClick={async () => {
-        const saved = await journal.field('deviceIds', checked ? list.filter((i) => i !== id) : [...list, id])
-        if (saved && !checked && !journal.enabled) void journal.schedule(true)
+        const saved = await journal.change((s) => {
+          if (s.session?.deviceId !== id) throw Error('登录状态已变化')
+          const receivers = s.pref.deviceIds ?? [id]
+          // 接管提醒时替换旧设备。关闭时仍允许历史多选账号保留其他接收设备。
+          const deviceIds = checked ? receivers.filter((item) => item !== id) : [id]
+          return { ...s, pref: { ...s.pref, deviceIds } }
+        })
+        if (!saved || journal.get().session?.deviceId !== id) return
+        const syncing = network.sync()
+        if (!checked && !journal.enabled) void journal.schedule(true)
+        const synced = await syncing
+        if (journal.get().session?.deviceId !== id) return
+        if (!synced || journal.get().meta?.dirty) notify('本机设置已保存，待联网同步')
+        else if (!checked && list.length) notify('已切换到这台手机，离线设备可能仍会提醒')
       }}
     />
   )

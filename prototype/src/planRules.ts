@@ -295,21 +295,56 @@ function advancePlan(plan: Plan, actualDate: string): Plan {
   return { ...plan, due: nextDue(plan, actualDate), occurrence: undefined, snooze: undefined }
 }
 
-export function applyPlanSkip(data: Data, plan: Plan): Data {
-  if (plan.mode !== '固定' || plan.done || !data.plans.includes(plan)) throw Error('内容已更新')
+function requireCurrentPlan(data: Data, expected: Plan): Plan {
+  const current = data.plans.find((item) => item.id === expected.id)
+  const completed = current?.completed ?? []
+  const expectedCompleted = expected.completed ?? []
+  // 同步会重建计划和完成记录列表。按内容核对，保留完成记录的顺序。
+  if (
+    !current || current.done || expected.done ||
+    current.title !== expected.title ||
+    current.due !== expected.due ||
+    current.mode !== expected.mode ||
+    current.n !== expected.n ||
+    current.unit !== expected.unit ||
+    current.anchor !== expected.anchor ||
+    planOccurrence(current) !== planOccurrence(expected) ||
+    (current.source || '') !== (expected.source || '') ||
+    current.object !== expected.object ||
+    current.action !== expected.action ||
+    !!current.private !== !!expected.private ||
+    (current.snooze || '') !== (expected.snooze || '') ||
+    (current.advance ?? 0) !== (expected.advance ?? 0) ||
+    (current.clock || '') !== (expected.clock || '') ||
+    completed.length !== expectedCompleted.length ||
+    completed.some((id, index) => id !== expectedCompleted[index])
+  ) throw Error('内容已更新')
+  return current
+}
+
+export function applyPlanSkip(data: Data, expected: Plan): Data {
+  const plan = requireCurrentPlan(data, expected)
+  if (plan.mode !== '固定') throw Error('内容已更新')
   const next = advancePlan(plan, plan.due)
+  if (next.due <= planOccurrence(plan)) throw Error('内容已更新')
   return { ...data, plans: data.plans.map((item) => (item === plan ? next : item)) }
+}
+
+export function applyPlanSnooze(data: Data, expected: Plan, snooze?: string): Data {
+  const plan = requireCurrentPlan(data, expected)
+  return { ...data, plans: data.plans.map((item) => (item === plan ? { ...plan, snooze } : item)) }
 }
 
 export function applyPlanCompletion(
   data: Data,
-  plan: Plan,
+  expected: Plan,
   actualDate: string,
   recordId: string,
   newId: string,
   entryView: Entry[] = data.entries,
 ) {
-  if (plan.done || !data.plans.includes(plan) || !isIsoDay(actualDate) || (!recordId && !newId)) {
+  const plan = requireCurrentPlan(data, expected)
+  if (!isIsoDay(actualDate) || (!recordId && !newId)) {
     throw Error('内容已更新')
   }
   if (isBeforeLatestCompletion(plan, entryView, actualDate)) {

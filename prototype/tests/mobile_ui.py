@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 HTML = Path(__file__).resolve().parents[1] / "dist" / "大世记.html"
 ACTIVE = "[data-layer=active]"
@@ -102,9 +102,22 @@ def filters(pg, has_data):
             button(panel, "确认改名").tap()
             panel.locator(".row").filter(has_text="阳台栀子花").wait_for()
             button(panel, "返回").tap()
-            button(panel, "阳台栀子花").wait_for()
+            renamed = button(panel, "阳台栀子花")
+            expect(renamed).to_have_attribute("aria-pressed", "false")
+            expect(button(panel, "栀子花")).to_have_count(0)
+            button(panel, "查看 0 条").tap()
+            expect(panel.get_by_text("没有匹配的记录", exact=True)).to_be_visible()
+            expect(panel.locator("[data-entry]")).to_have_count(0)
+            invalid = button(panel, "移除对象 已失效")
+            expect(invalid).to_have_text("对象 已失效")
+            expect(button(panel, "移除对象 栀子花")).to_have_count(0)
+            invalid.tap()
+            button(panel, "筛选").tap()
+            renamed.tap()
+            expect(renamed).to_have_attribute("aria-pressed", "true")
         button(panel, "查看 1 条").tap()
-        assert panel.locator("[data-entry]").count() == 1
+        expect(panel.locator("[data-entry]")).to_have_count(1)
+        expect(panel.locator('[data-entry="flower"]')).to_be_visible()
     button(panel, "关闭").tap()
     button(pg, "时间线").tap()
     search(pg.locator("main:not([hidden])"))
