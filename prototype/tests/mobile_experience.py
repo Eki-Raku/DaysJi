@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.4', build: '5', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.5', build: '6', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -562,10 +562,11 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.4 (5)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.5 (6)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
+    before_checks = len(calls(page, "updateCheck"))
     check = button(active, "检查更新")
     status = active.locator(".version-check [role=status]")
     check.tap()
@@ -575,6 +576,8 @@ def about(page, platform):
     check.tap()
     dialog = page.get_by_role("dialog", name="发现新版本")
     expect(dialog).to_contain_text("模拟更新说明")
+    checks = calls(page, "updateCheck")[before_checks:]
+    assert [c["args"] for c in checks] == [{"automatic": False}] * 3, checks
     expect(dialog).not_to_contain_text("安装细节")
     if platform == "ios":
         for name in ("下载", "安装"):
@@ -636,8 +639,9 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    expect(active.locator("h2").filter(has_text="0.1.4")).to_have_count(1)
-    expect(active).not_to_contain_text("0.1.3")
+    expect(active.locator("h2").filter(has_text="0.1.5")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.4")
+    expect(active).to_contain_text("发布清单")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},
@@ -728,7 +732,7 @@ def automatic_updates(page):
     expect(dialog).to_contain_text("2.0.1")
     button(dialog, "稍后再说").tap()
     expect(dialog).to_have_count(0)
-    assert len(calls(page, "updateCheck")) == 4
+    assert [c["args"] for c in calls(page, "updateCheck")] == [{"automatic": True}] * 4
     assert [item["args"] for item in calls(page, "updateSkip")] == [{"version": "2.0.0"}]
     assert not calls(page, "updateDownload", "updateInstall")
 

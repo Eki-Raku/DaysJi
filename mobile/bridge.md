@@ -25,7 +25,7 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 | `voiceCancel({session})` | 上滑后松手、系统返回、离开编辑器、锁屏或超时后取消。过期回执不得写回当前记录。音频不落盘 |
 | `appInfo()` | 返回原生安装包的 `{platform,version,build}`。平台为 `android` 或 `ios` |
 | `openProject({page})` | 仅支持 `repository`、`releases`、`issues`。宿主拼接固定的 GitHub 项目链接并在外部打开，不接收任意地址 |
-| `updateCheck()`、`updateSkip({version})` | 双端查询最新正式版，只跳过本机明确选中的版本。手动检查仍可查看已跳过版本。 |
+| `updateCheck({automatic: boolean})`、`updateSkip({version})` | 双端自动检查传 `true`，优先读取静态清单。手动检查传 `false`，优先查询 GitHub API。限流等待期内只读清单。只跳过本机明确选中的版本。手动检查仍可查看已跳过版本。 |
 | `updateDownload({version})`、`updateInstall({version})`、`updateSettings()`、`updateProgress()` | Android 分开下载与安装，桥接不接受地址和路径。iOS 保留置灰操作并提示，不调用安装桥。参见[更新协议](../docs/Android应用更新.md) |
 | `scanImage({image})` | 在本机重新识别裁切或旋转的页图，返回格式同 scan |
 | `exportRecords({text,private})` | 通过系统保存面板输出选定分区的 JSON 原文。私密导出先重新验证。取消不算成功 |

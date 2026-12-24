@@ -47,6 +47,11 @@ internal class AppUpdate(private val activity: Activity) {
     fun handle(op: String, args: JSONObject, reply: UpdateReply) {
         requireMainThread()
         if (closed) return reply(null, "应用更新已关闭")
+        if (op == "updateCheck") {
+            val automatic = args.opt("automatic")
+            if (args.length() != 1 || automatic !is Boolean) return reply(null, "检查更新参数无效")
+            return checkRelease(automatic, reply)
+        }
         val needsVersion = op == "updateSkip" || op == "updateDownload" || op == "updateInstall"
         val version = if (needsVersion) args.opt("version") as? String else null
         if (needsVersion && (args.length() != 1 || version.isNullOrEmpty())) {
@@ -54,7 +59,6 @@ internal class AppUpdate(private val activity: Activity) {
         }
         if (!needsVersion && args.length() != 0) return reply(null, "应用更新操作不接受参数")
         when (op) {
-            "updateCheck" -> checkRelease(reply)
             "updateSkip" -> skip(version, reply)
             "updateDownload" -> download(version, reply)
             "updateInstall" -> install(version, reply)
@@ -88,7 +92,7 @@ internal class AppUpdate(private val activity: Activity) {
         progress = null
     }
 
-    private fun checkRelease(reply: UpdateReply) {
+    private fun checkRelease(automatic: Boolean, reply: UpdateReply) {
         val previous = checking
         val check = Check(reply)
         checking = check
@@ -97,7 +101,7 @@ internal class AppUpdate(private val activity: Activity) {
         previous?.job?.cancel(true)
         previous?.reply?.invoke(null, selectionChanged)
         check.job = runOnWorker(work = {
-            val release = AppUpdateNetwork.latest() ?: return@runOnWorker CheckResult(unpublished = true)
+            val release = AppUpdateNetwork.latest(automatic) ?: return@runOnWorker CheckResult(unpublished = true)
             val asset = AppUpdateRelease.select(release, installed(0).versionName.orEmpty())
             CheckResult(asset, ready = asset != null && findApk(asset) != null)
         }) { result ->

@@ -31,21 +31,13 @@ internal object AppUpdateRelease {
 
     data class Apk(val packageName: String, val versionName: String?, val versionCode: Long, val signers: Set<String>)
 
-    fun select(release: JSONObject, installedVersion: String): Asset? {
+    fun parse(release: JSONObject): Asset {
         val tag = release.opt("tag_name") as? String ?: throw AppUpdateFailure(badRelease)
         val version = tag.removePrefix("v")
         val candidate = versionPattern.matchEntire(version)
         if (tag == version || candidate == null || release.opt("draft") != false ||
             release.opt("prerelease") != false || release.opt("html_url") != "$releases/tag/$tag"
         ) throw AppUpdateFailure(badRelease)
-
-        val installed = versionPattern.matchEntire(installedVersion)
-            ?: throw AppUpdateFailure("当前应用版本号格式无效")
-        val compare = candidate.groupValues.drop(1).zip(installed.groupValues.drop(1))
-            .asSequence().map { (left, right) ->
-                left.length.compareTo(right.length).takeIf { it != 0 } ?: left.compareTo(right)
-            }.firstOrNull { it != 0 } ?: 0
-        if (compare <= 0) return null
 
         val name = "DaysJi-$version-Android.apk"
         val url = "$releases/download/$tag/$name"
@@ -65,6 +57,16 @@ internal object AppUpdateRelease {
         ) throw AppUpdateFailure("GitHub 安装包发布信息校验失败")
 
         return Asset(version, release.opt("body") as? String ?: "", size, URI(url), digest.removePrefix("sha256:"))
+    }
+
+    fun select(release: Asset, installedVersion: String): Asset? {
+        val installed = versionPattern.matchEntire(installedVersion)
+            ?: throw AppUpdateFailure("当前应用版本号格式无效")
+        val compare = release.version.split('.').zip(installed.groupValues.drop(1))
+            .asSequence().map { (left, right) ->
+                left.length.compareTo(right.length).takeIf { it != 0 } ?: left.compareTo(right)
+            }.firstOrNull { it != 0 } ?: 0
+        return release.takeIf { compare > 0 }
     }
 
     fun redirect(location: String?): URI {

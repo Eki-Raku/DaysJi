@@ -132,7 +132,7 @@ export function Updates({ idle, about, children }: { idle: boolean; about: boole
         'check',
         async () => {
           const current = visit.current
-          const result = await native('updateCheck')
+          const result = await native('updateCheck', { automatic })
           setPermission(false)
           if (result.available && result.version) {
             const version = result.version

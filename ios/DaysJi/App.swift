@@ -589,9 +589,10 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                                   "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
                                   "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""])
             case "updateCheck":
-                guard args.isEmpty else { throw DeviceError.invalid }
+                guard args.count == 1, let flag = args["automatic"] as? NSNumber,
+                      CFGetTypeID(flag) == CFBooleanGetTypeID() else { throw DeviceError.invalid }
                 do {
-                    let result = try await updates.check()
+                    let result = try await updates.check(automatic: flag.boolValue)
                     if generation == pageGeneration { reply(id, value: result) }
                 } catch {
                     if generation == pageGeneration { reply(id, errorMessage: "暂时无法检查更新，请稍后重试") }

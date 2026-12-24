@@ -10,23 +10,27 @@ struct AppRelease: Decodable {
 
     enum Failure: Error { case invalid, network }
 
-    func newerVersion(than installed: String) throws -> String? {
-        let version = String(tag_name.dropFirst())
+    private static func parts(_ value: String) throws -> [Substring] {
+        let items = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard items.count == 3, items.allSatisfy({ part in
+            !part.isEmpty && (part == "0" || part.first != "0") &&
+                part.utf8.allSatisfy { (48...57).contains($0) }
+        }) else { throw Failure.invalid }
+        return items
+    }
+
+    private func validatedVersion() throws -> [Substring] {
         guard !draft, !prerelease, tag_name.first == "v",
               html_url == "https://github.com/Eki-Raku/DaysJi/releases/tag/" + tag_name else {
             throw Failure.invalid
         }
-        func parts(_ value: String) throws -> [Substring] {
-            let items = value.split(separator: ".", omittingEmptySubsequences: false)
-            guard items.count == 3, items.allSatisfy({ part in
-                !part.isEmpty && (part == "0" || part.first != "0") &&
-                    part.utf8.allSatisfy { (48...57).contains($0) }
-            }) else { throw Failure.invalid }
-            return items
-        }
-        for (left, right) in try zip(parts(version), parts(installed)) where left != right {
+        return try Self.parts(String(tag_name.dropFirst()))
+    }
+
+    func newerVersion(than installed: String) throws -> String? {
+        for (left, right) in try zip(validatedVersion(), Self.parts(installed)) where left != right {
             let newer = left.count == right.count ? left > right : left.count > right.count
-            return newer ? version : nil
+            return newer ? String(tag_name.dropFirst()) : nil
         }
         return nil
     }
@@ -45,26 +49,46 @@ struct AppRelease: Decodable {
         private let latestURL = URL(string: "https://api.github.com/repos/Eki-Raku/DaysJi/releases/latest")!
         private let manifestURL = URL(string: "https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json")!
 
-        func latest(now: Date = Date(),
+        func latest(automatic: Bool, now: Date = Date(),
                     fetch: (URL) async throws -> (HTTPURLResponse, Data) = AppRelease.fetch) async throws -> AppRelease? {
-            if now >= retryAt {
-                let (http, data) = try await fetch(latestURL)
-                switch http.statusCode {
-                case 404: return nil
-                case 200: return try JSONDecoder().decode(AppRelease.self, from: data)
-                case 403, 429:
-                    let delay = TimeInterval(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
-                    let reset = TimeInterval(http.value(forHTTPHeaderField: "X-RateLimit-Reset") ?? "") ?? 0
-                    let remaining = reset - now.timeIntervalSince1970
-                    let wait = delay > 0 ? delay : (remaining > 0 ? remaining : 60)
-                    retryAt = now.addingTimeInterval(min(wait, 86400))
-                default: throw Failure.network
+            func validated(_ data: Data) throws -> AppRelease {
+                let release = try JSONDecoder().decode(AppRelease.self, from: data)
+                _ = try release.validatedVersion()
+                return release
+            }
+
+            func manifest() async throws -> AppRelease {
+                try Task.checkCancellation()
+                let (http, data) = try await fetch(manifestURL)
+                guard http.statusCode == 200 else { throw Failure.network }
+                return try validated(data)
+            }
+
+            if now < retryAt { return try await manifest() }
+            if automatic {
+                do { return try await manifest() }
+                catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError || (error as? URLError)?.code == .cancelled || now < retryAt {
+                        throw error
+                    }
                 }
             }
             try Task.checkCancellation()
-            let (http, data) = try await fetch(manifestURL)
-            guard http.statusCode == 200 else { throw Failure.network }
-            return try JSONDecoder().decode(AppRelease.self, from: data)
+            let (http, data) = try await fetch(latestURL)
+            switch http.statusCode {
+            case 404: return nil
+            case 200: return try validated(data)
+            case 403, 429:
+                let delay = TimeInterval(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 0
+                let reset = TimeInterval(http.value(forHTTPHeaderField: "X-RateLimit-Reset") ?? "") ?? 0
+                let remaining = reset - now.timeIntervalSince1970
+                let wait = delay > 0 ? delay : (remaining > 0 ? remaining : 60)
+                retryAt = now.addingTimeInterval(min(wait, 86400))
+                guard !automatic else { throw Failure.network }
+                return try await manifest()
+            default: throw Failure.network
+            }
         }
     }
 
@@ -103,11 +127,11 @@ final class AppUpdates {
     private var skipped: [String] { UserDefaults.standard.stringArray(forKey: skipKey) ?? [] }
     private var requestID = UUID()
 
-    func check() async throws -> [String: Any] {
+    func check(automatic: Bool) async throws -> [String: Any] {
         selected = nil
         let current = UUID()
         requestID = current
-        guard let release = try await lookup.latest() else {
+        guard let release = try await lookup.latest(automatic: automatic) else {
             return ["available": false, "unpublished": true]
         }
         let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""

@@ -19,7 +19,7 @@ HOST = """ordinary => {
       queueMicrotask(() => window.daysjiReply({id,ok:false,error:"模拟设备操作失败"}))
       return
     }
-    const values = {updateCheck:{available:false},appInfo:{version:'0.1.4',build:'5',platform:'android'},load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
+    const values = {updateCheck:{available:false},appInfo:{version:'0.1.5',build:'6',platform:'android'},load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
       scan:{image:document.createElement("canvas").toDataURL(),lines:["2019年","3.16 看房","4.20 签约"]},
       notifications:{enabled:false}, theme:null, lock:null, save:null}
     if (!(op in values)) throw Error('Unexpected operation: ' + op)

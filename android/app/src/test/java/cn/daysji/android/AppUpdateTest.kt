@@ -13,7 +13,7 @@ import java.io.InterruptedIOException
 class AppUpdateTest {
     @Test
     fun parsesStableReleaseAndComparesNumericComponents() {
-        val asset = AppUpdateRelease.select(release("1.10.0"), "1.9.99")!!
+        val asset = select(release("1.10.0"), "1.9.99")!!
         assertEquals("1.10.0", asset.version)
         val response = asset.reply(skipped = true, ready = false)
         assertEquals(assetUrl("1.10.0"), response.getString("url"))
@@ -23,10 +23,10 @@ class AppUpdateTest {
         assertEquals(true, response.getBoolean("skipped"))
         assertEquals(false, response.getBoolean("ready"))
         assertEquals(true, asset.reply(skipped = true, ready = true).getBoolean("ready"))
-        assertNull(AppUpdateRelease.select(release("1.10.0"), "1.10.0"))
-        assertNull(AppUpdateRelease.select(release("1.10.0"), "1.10.1"))
+        assertNull(select(release("1.10.0"), "1.10.0"))
+        assertNull(select(release("1.10.0"), "1.10.1"))
         assertEquals("99999999999999999999.0.0",
-            AppUpdateRelease.select(release("99999999999999999999.0.0"), "2147483647.0.0")?.version)
+            select(release("99999999999999999999.0.0"), "2147483647.0.0")?.version)
     }
 
     @Test
@@ -40,7 +40,7 @@ class AppUpdateTest {
         reject(release().put("draft", true))
         reject(release().put("draft", "false"))
         reject(release().put("html_url", "https://github.com/elsewhere/DaysJi/releases/tag/v1.2.3"))
-        assertThrows(AppUpdateFailure::class.java) { AppUpdateRelease.select(release(), "1.0.0-dev") }
+        assertThrows(AppUpdateFailure::class.java) { select(release(), "1.0.0-dev") }
     }
 
     @Test
@@ -78,7 +78,7 @@ class AppUpdateTest {
 
     @Test
     fun requiresExactSizeAndDigestBeforeAcceptingDownload() {
-        val asset = AppUpdateRelease.select(release(), "1.0.0")!!
+        val asset = select(release(), "1.0.0")!!
         val output = ByteArrayOutputStream()
         val progress = mutableListOf<Long>()
         AppUpdateNetwork.verifyDownload("abc".byteInputStream(), output, asset) { progress.add(it) }
@@ -93,7 +93,7 @@ class AppUpdateTest {
 
     @Test
     fun interruptedTransferStopsBeforeWriting() {
-        val asset = AppUpdateRelease.select(release(), "1.0.0")!!
+        val asset = select(release(), "1.0.0")!!
         val output = ByteArrayOutputStream()
         val interrupted = try {
             Thread.currentThread().interrupt()
@@ -108,7 +108,7 @@ class AppUpdateTest {
 
     @Test
     fun verifiesPackageVersionCodeAndCurrentSignerSet() {
-        val asset = AppUpdateRelease.select(release(), "1.0.0")!!
+        val asset = select(release(), "1.0.0")!!
         val installed = AppUpdateRelease.Apk("cn.daysji.android", "1.0.0", 10, setOf("a", "b"))
         val candidate = installed.copy(versionName = "1.2.3", versionCode = 11, signers = setOf("b", "a"))
         AppUpdateRelease.verifyApk(asset, installed, candidate)
@@ -126,8 +126,11 @@ class AppUpdateTest {
         }
     }
 
+    private fun select(release: JSONObject, installed: String) =
+        AppUpdateRelease.select(AppUpdateRelease.parse(release), installed)
+
     private fun reject(release: JSONObject) {
-        assertThrows(AppUpdateFailure::class.java) { AppUpdateRelease.select(release, "1.0.0") }
+        assertThrows(AppUpdateFailure::class.java) { select(release, "1.0.0") }
     }
 
     private fun release(version: String = "1.2.3"): JSONObject = JSONObject()

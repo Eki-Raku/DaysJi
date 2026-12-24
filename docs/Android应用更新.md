@@ -1,21 +1,43 @@
 # Android 应用更新
 
+## 双端如何检查更新
+
+| 入口 | 先读取 | 什么时候切换 |
+| --- | --- | --- |
+| 冷启动、从后台返回 | [仓库静态清单](https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json) | 网络失败、HTTP 异常、内容损坏或校验不通过时，查一次 [GitHub Latest API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) |
+| 设置 → 关于大世记 → 检查更新 | GitHub Latest API | 遇到 403 或 429 时，改读一次静态清单 |
+
+有效清单即使与本机同版或更旧，也不会触发第二次请求。刚发版时清单生成和缓存刷新需要时间，手动检查可直接查询 GitHub。只有 API 的 404 表示「暂无可用公开版本」。两条路径均失败时，自动检查保持安静，手动检查允许重试。
+
+遇到 API 限流时，两端优先遵守 `Retry-After`，其次使用 `X-RateLimit-Reset`，缺少时等待 60 秒，最长等待 24 小时。等待期内两个入口都只读清单。一次检查最多访问每个来源一次，取消检查后停止请求。
+
+两端均校验正式标签、发布页地址和版本。Android 还核对 APK 下载地址、大小和 SHA-256，并在安装前核验包名、版本和签名。iOS 仅读取版本和发布说明。
+
 ## GitHub 发布约定
 
-- 更新器匿名请求 `Eki-Raku/DaysJi` 的 GitHub Releases `latest`。HTTP `404` 表示「暂无可用公开版本」，覆盖仓库私有和没有公开正式版的情形。从 0.1.4 起，API 返回 403 或 429 时，两端都改读固定地址 `https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json`。优先遵守 `Retry-After`，其次使用 `X-RateLimit-Reset`，缺少时等待 60 秒。等待期内直接查清单。清单不可用或受损时报告失败。 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 - 发布正式版标签 `vMAJOR.MINOR.PATCH`，把目标版本设为 GitHub 的 Latest Release。三个数字分量按 SemVer 比较，`versionName` 使用去掉 `v` 的版本串，例如 `0.1.2`。每个数字分量禁止前导零，稳定发布标签和 APK `versionName` 均不带预发布或构建后缀。 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - 上传唯一可直接安装的通用 APK，文件名为 `DaysJi-MAJOR.MINOR.PATCH-Android.apk`，例如 `DaysJi-0.1.2-Android.apk`。GitHub 资产必须为 `uploaded`，大小在 1 字节到 256 MiB 之间，`digest` 必须为 `sha256:` 加 64 位小写十六进制字符。上传后在 Release API 核对文件名、`size` 和 `digest`。 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)
 - APK 的包名固定为 `cn.daysji.android`。每次公开发布使用同一组现行生产签名证书。Debug 签名、不同商店的签名及签名轮换需要独立迁移方案。`versionCode` 用独立的正整数序列，每一版严格大于之前所有同渠道的值，禁止重复使用或回退。 [Android 应用版本](https://developer.android.com/studio/publish/versioning) [Android 签名信息](https://developer.android.com/reference/android/content/pm/SigningInfo)
 
 ### 发布后同步清单
 
-先发布正式 Release 并设为 Latest，再以 Python 3.11 以上版本生成清单。以 0.1.4 为例，在仓库根目录执行以下命令。
+1. 在 GitHub 发布带有正式 APK 的 Release 并设为 Latest。发布标签和 `main` 均应包含[同步工作流](../.github/workflows/sync-release-manifest.yml)。工作流监听 [release.published](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)，跳过草稿和预发布。
+2. 工作流从 `main` 读取生成脚本，按 GitHub Latest 选择 APK。版本刚发布或资产仍在上传时会短暂重试。脚本核对下载地址、文件大小和 SHA-256，下载后再次确认 Latest 和资产未变更。旧事件不会把清单回退到更低版本。
+3. 工作流只在内容变化时提交 `releases/latest.json`，以普通推送更新 `main`。若有并发提交，重新检出最新主分支再验证，最多尝试三次。在 Actions 查看「同步正式发布清单」，再从上方静态地址核对版本和摘要。
+
+### 补跑与本地核验
+
+如遇资产上传延迟或需要重新同步发布说明，可从 `main` 手动运行同一工作流。需要允许工作流以 `contents: write` 推送到主分支。如果以后使用另一个工作流的 `GITHUB_TOKEN` 创建 Release，需在发布成功后显式触发 `workflow_dispatch`。[GitHub 对工作流触发的限制](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+
+也可以在仓库根目录用 Python 3.11 及以上版本和 GitHub CLI 本地核验。以下两种方式都会写入本地清单，不会提交。
 
 ```sh
+# 从 GitHub 下载并核对当前 Latest
+python3 android/tools/update_manifest.py --github
+
+# 已有本地签名 APK 时，直接和对应版本的 GitHub Latest 比对
 gh api repos/Eki-Raku/DaysJi/releases/latest | python3 android/tools/update_manifest.py output/0.1.4-release/DaysJi-0.1.4-Android.apk
 ```
-
-脚本核对已发布的资产与本地签名 APK 的名称、地址、大小和 SHA-256。核验通过后将 `releases/latest.json` 单独提交到 main，并从公开地址读回比对。清单只反映已发布版本，不能提前指向草稿。两端对清单与 API 应用相同的版本判断，Android 的下载地址、大小、SHA-256、包名、版本和签名校验保持不变。iOS 仅读取发布说明。
 
 ## 使用方式
 
@@ -29,7 +51,7 @@ gh api repos/Eki-Raku/DaysJi/releases/latest | python3 android/tools/update_mani
 
 | 操作 | 结果 |
 | --- | --- |
-| `updateCheck()` | 同版或较旧返回 `{available:false}`。404 附加 `unpublished:true`。新版返回 `{available:true, version, notes, skipped}`。Android 另有 `size`、`url` 和 `ready`，仅在同一资产的缓存重新通过校验时为就绪。 |
+| `updateCheck({automatic: boolean})` | 同版或较旧返回 `{available:false}`。API 的 404 附加 `unpublished:true`。新版返回 `{available:true, version, notes, skipped}`。Android 另有 `size`、`url` 和 `ready`，仅在同一资产的缓存重新通过校验时为就绪。 |
 | `updateSkip({version})` | 只持久化本次检查选中的精确版本，成功返回 `null`。 |
 | `updateDownload({version})` | 仅下载和校验选定资产。成功返回 `{status:"ready"}`，不启动安装程序。 |
 | `updateProgress()` | `{received,total}` 单位为字节。下载完成仍需校验。 |
@@ -69,10 +91,12 @@ Activity 将安装结果交给 `appUpdate.onActivityResult(requestCode)`。用�
 
 原生代码根据标签推导 APK URL 并与 GitHub 资产中的 URL 比对，下载最多接受一次指向 GitHub Release CDN 的 HTTPS 302 跳转。下载流逐段计算 SHA-256，按元数据约束实际字节数。通过摘要检查后，再用 Android 读取 APK 的包名、`versionName`、`longVersionCode` 和现行签名证书。下载取消和各项失败会删除临时文件。每次初始化时清理在 `cache/updates/` 中超过 24 小时的更新文件。
 
-在 `android/` 目录运行定向 JVM 测试。
+在仓库根目录验证清单生成、重复执行、异常资产及双端查询顺序。
 
 ```sh
-./gradlew :app:testDebugUnitTest --tests 'cn.daysji.android.AppUpdate*'
+python3 -B -m unittest discover -s android/tools -p 'test_update_manifest.py'
+(cd android && ./gradlew :app:testDebugUnitTest --tests 'cn.daysji.android.AppUpdate*')
+swiftc ios/DaysJi/AppUpdates.swift ios/tests/AppUpdateTests.swift -o /tmp/daysji-update-tests && /tmp/daysji-update-tests
 ```
 
 ### 发版验收

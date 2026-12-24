@@ -3,6 +3,7 @@ package cn.daysji.android
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
@@ -20,50 +21,56 @@ internal object AppUpdateNetwork {
 
     private val releases = ReleaseLookup()
 
-    fun latest(): JSONObject? = releases.latest()
+    fun latest(automatic: Boolean): AppUpdateRelease.Asset? = releases.latest(automatic)
 
-    // Only the metadata transport changes. Both sources go through AppUpdateRelease.select.
     internal class ReleaseLookup(
         private val now: () -> Long = { System.currentTimeMillis() / 1000 },
         private val open: (URI) -> HttpsURLConnection = ::connect,
     ) {
         @Volatile private var retryAt = 0L
 
-        fun latest(): JSONObject? {
-            if (now() >= retryAt) {
-                var useManifest = false
-                val result = request(URI(AppUpdateRelease.latest), metadata = true, open = open) { response ->
-                    when (response.responseCode) {
-                        HTTP_NOT_FOUND -> null
-                        HTTP_OK -> parseMetadata(response)
-                        403, 429 -> {
-                            // GitHub may omit both headers on a secondary rate limit.
-                            useManifest = true
-                            val time = now()
-                            val delay = response.getHeaderField("Retry-After")?.toLongOrNull()
-                            val reset = response.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
-                            retryAt = when {
-                                delay != null && delay > 0 -> time + delay.coerceAtMost(86400L)
-                                reset != null && reset > time -> minOf(reset, time + 86400L)
-                                else -> time + 60
-                            }
-                            null
+        fun latest(automatic: Boolean): AppUpdateRelease.Asset? {
+            if (now() < retryAt) return manifest()
+            if (automatic) {
+                try {
+                    return manifest()
+                } catch (failure: IOException) {
+                    if (Thread.currentThread().isInterrupted || now() < retryAt) throw failure
+                }
+            }
+            // Never bounce back to a manifest that already failed in this check.
+            var limited = false
+            val release = request(URI(AppUpdateRelease.latest), metadata = true, open = open) { response ->
+                when (response.responseCode) {
+                    HTTP_NOT_FOUND -> null
+                    HTTP_OK -> parseMetadata(response)
+                    403, 429 -> {
+                        val time = now()
+                        val delay = response.getHeaderField("Retry-After")?.toLongOrNull()
+                        val reset = response.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
+                        retryAt = when {
+                            delay != null && delay > 0 -> time + delay.coerceAtMost(86400L)
+                            reset != null && reset > time -> minOf(reset, time + 86400L)
+                            else -> time + 60
                         }
-                        else -> throw AppUpdateFailure("GitHub 发布信息暂不可用，请稍后重试")
+                        limited = true
+                        null
                     }
+                    else -> throw AppUpdateFailure("GitHub 发布信息暂不可用，请稍后重试")
                 }
-                if (!useManifest) return result
             }
-            return request(URI(AppUpdateRelease.manifest), open = open) { response ->
-                if (response.responseCode != HTTP_OK) {
-                    throw AppUpdateFailure("GitHub 请求已达上限，暂时无法读取发布清单")
-                }
-                parseMetadata(response)
-            }
+            if (!limited) return release
+            if (automatic) throw AppUpdateFailure("暂时无法检查更新，请稍后重试")
+            return manifest()
+        }
+
+        private fun manifest() = request(URI(AppUpdateRelease.manifest), open = open) { response ->
+            if (response.responseCode != HTTP_OK) throw AppUpdateFailure("暂时无法读取发布清单")
+            parseMetadata(response)
         }
     }
 
-    private fun parseMetadata(response: HttpsURLConnection): JSONObject {
+    private fun parseMetadata(response: HttpsURLConnection): AppUpdateRelease.Asset {
         if (response.contentLengthLong > maxMetadataBytes) throw AppUpdateFailure("GitHub 发布信息过大")
         val bytes = ByteArrayOutputStream()
         response.inputStream.use { input ->
@@ -71,7 +78,7 @@ internal object AppUpdateNetwork {
                 TimeUnit.SECONDS.toNanos(30)) { _, _, _ -> }
         }
         return try {
-            JSONObject(bytes.toString(Charsets.UTF_8.name()))
+            AppUpdateRelease.parse(JSONObject(bytes.toString(Charsets.UTF_8.name())))
         } catch (_: JSONException) {
             throw AppUpdateFailure("GitHub 发布信息无效")
         }

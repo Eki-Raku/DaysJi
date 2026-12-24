@@ -21,7 +21,7 @@ type Calls = {
   voicePackDownload: [undefined, VoicePackStatus]
   voicePackCancel: [undefined, VoicePackStatus]
   updateCheck: [
-    undefined,
+    { automatic: boolean },
     { available: boolean; version?: string; notes?: string; size?: number; unpublished?: boolean; skipped?: boolean; ready?: boolean },
   ]
   updateSkip: [{ version: string }, null]

@@ -23,13 +23,52 @@ struct AppUpdateTests {
                 fatalError("unexpected release")
             } catch AppRelease.Failure.invalid {}
         }
-        // The mirror is only for a rate-limited API. It cannot turn failure into "up to date".
+        // Manual checks prefer the API. A broken fallback must never mean "up to date".
         let api = "https://api.github.com/repos/Eki-Raku/DaysJi/releases/latest"
         let mirror = "https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json"
         let payload = Data(#"{"tag_name":"v0.1.4","html_url":"https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.4","draft":false,"prerelease":false}"#.utf8)
+        let start = Date(timeIntervalSince1970: 1000)
+        let sources = AppRelease.Lookup()
+        var calls = [String]()
+        var mirrorBody = payload
+        var apiStatus = 200
+        var mirrorStatus = 200
+        let newer = Data(String(decoding: payload, as: UTF8.self)
+            .replacingOccurrences(of: "0.1.4", with: "0.1.5").utf8)
+        func fetch(_ url: URL) async throws -> (HTTPURLResponse, Data) {
+            calls.append(url.absoluteString)
+            let isApi = url.absoluteString == api
+            let http = HTTPURLResponse(url: url, statusCode: isApi ? apiStatus : mirrorStatus,
+                                       httpVersion: nil, headerFields: nil)!
+            return (http, isApi ? newer : mirrorBody)
+        }
+        let automatic = try await sources.latest(automatic: true, now: start, fetch: fetch)
+        let manual = try await sources.latest(automatic: false, now: start, fetch: fetch)
+        precondition(automatic?.tag_name == "v0.1.4" && manual?.tag_name == "v0.1.5")
+        precondition(calls == [mirror, api])
+        for invalid in [Data("{}".utf8), Data(String(decoding: payload, as: UTF8.self)
+            .replacingOccurrences(of: "Eki-Raku", with: "another").utf8)] {
+            calls.removeAll()
+            mirrorBody = invalid
+            let fallback = try await sources.latest(automatic: true, now: start, fetch: fetch)
+            precondition(fallback?.tag_name == "v0.1.5" && calls == [mirror, api])
+        }
+        calls.removeAll()
+        mirrorBody = payload
+        mirrorStatus = 404
+        let fallback = try await sources.latest(automatic: true, now: start, fetch: fetch)
+        precondition(fallback?.tag_name == "v0.1.5" && calls == [mirror, api])
+        calls.removeAll()
+        apiStatus = 429
+        for _ in 1...2 {
+            do {
+                _ = try await sources.latest(automatic: true, now: start, fetch: fetch)
+                fatalError("both sources failed")
+            } catch AppRelease.Failure.network {}
+        }
+        precondition(calls == [mirror, api, mirror])
         for code in [403, 429] {
             let lookup = AppRelease.Lookup()
-            let start = Date(timeIntervalSince1970: 1000)
             var requests = [String]()
             var backupCode = 200
             var apiCode = code
@@ -41,22 +80,22 @@ struct AppUpdateTests {
                                                httpVersion: nil, headerFields: headers)!
                 return (response, body)
             }
-            let initial = try await lookup.latest(now: start, fetch: load)
+            let initial = try await lookup.latest(automatic: false, now: start, fetch: load)
             let selected = try initial?.newerVersion(than: "0.1.3")
             precondition(selected == "0.1.4")
             backupCode = 404
             do {
-                _ = try await lookup.latest(now: start.addingTimeInterval(20), fetch: load)
+                _ = try await lookup.latest(automatic: false, now: start.addingTimeInterval(20), fetch: load)
                 fatalError("missing mirror must fail")
             } catch AppRelease.Failure.network {}
             backupCode = 200
             body = Data("bad".utf8)
             do {
-                _ = try await lookup.latest(now: start.addingTimeInterval(29), fetch: load)
+                _ = try await lookup.latest(automatic: false, now: start.addingTimeInterval(29), fetch: load)
                 fatalError("invalid mirror must fail")
             } catch is DecodingError {}
             apiCode = 404
-            let unpublished = try await lookup.latest(now: start.addingTimeInterval(30), fetch: load)
+            let unpublished = try await lookup.latest(automatic: false, now: start.addingTimeInterval(30), fetch: load)
             precondition(unpublished == nil)
             precondition(requests == [api, mirror, mirror, mirror, api])
         }

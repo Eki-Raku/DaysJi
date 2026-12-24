@@ -1,0 +1,73 @@
+name: 同步正式发布清单
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'Eki-Raku/DaysJi' &&
+      ((github.event_name == 'release' && github.event.release.draft == false &&
+        github.event.release.prerelease == false) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: write
+    concurrency:
+      group: daysji-release-manifest-main
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 核验 GitHub Latest 并更新 main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          git init --quiet
+          git remote add origin https://github.com/Eki-Raku/DaysJi.git
+          git config credential.helper ''
+          git config --add credential.helper '!gh auth git-credential'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          args=(--github)
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            args+=(--published "$RELEASE_TAG" "$RELEASE_ID")
+          fi
+
+          # 发布事件指向标签，生成器和提交基线始终取自 main。
+          fetch_main() {
+            git fetch --quiet --no-tags --depth=1 origin refs/heads/main
+          }
+
+          fetch_main
+          for attempt in 1 2 3; do
+            base=$(git rev-parse FETCH_HEAD)
+            git checkout --quiet --detach "$base"
+            python3 android/tools/update_manifest.py "${args[@]}"
+            changes=$(git status --porcelain -- releases/latest.json)
+            if [[ -z "$changes" ]]; then
+              exit 0
+            fi
+            git add -- releases/latest.json
+            git commit --quiet -m '更新正式发布清单'
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            fetch_main
+            if [[ "$(git rev-parse FETCH_HEAD)" == "$base" ]]; then
+              exit 1
+            fi
+            echo "main 已更新，将重新检出并核验清单（$attempt/3）"
+          done
+          exit 1
