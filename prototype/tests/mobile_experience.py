@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.7', build: '8', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.8', build: '9', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -593,7 +593,7 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.7 (8)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.8 (9)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
@@ -670,10 +670,10 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    expect(active.locator("h2").filter(has_text="0.1.7")).to_have_count(1)
-    expect(active).not_to_contain_text("0.1.6")
-    expect(active).to_contain_text("· 修复点击旧提醒时闪现已删除或转私密内容的问题。")
-    expect(active).to_contain_text("· 修复切回应用后遮罩偶尔不消失的问题。")
+    expect(active.locator("h2").filter(has_text="0.1.8")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.7")
+    expect(active).to_contain_text("· 安卓私密区优先使用指纹等强生物识别。")
+    expect(active).to_contain_text("· 生物识别不可用时可改用锁屏密码。")
     expect(active).not_to_contain_text("GPL-2.0")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [

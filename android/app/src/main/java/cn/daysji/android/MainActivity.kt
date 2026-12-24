@@ -541,12 +541,18 @@ class MainActivity : Activity() {
             return
         }
 
-        val attempt = Authentication(id, generation)
+        prepareAuthentication(Authentication(id, generation), credentialOnly = false)
+    }
+
+    private fun prepareAuthentication(attempt: Authentication, credentialOnly: Boolean) {
         authentication = attempt
         JournalStore.worker.execute {
-            // A lock-screen status query cannot authorize or veto a Keystore operation.
-            // Only use enrollment status to explain an actual preparation failure.
             val prepared = runCatching { store.prepareUnlock() }.getOrNull()
+            // A combined capability check can succeed on the strength of a PIN alone.
+            // Use the biometric-only result for ordering, never to authorize a key.
+            val strongStatus = if (prepared == null || credentialOnly) null else runCatching {
+                getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG)
+            }.getOrNull()
             val missingCredential = prepared == null && runCatching {
                 getSystemService(BiometricManager::class.java)
                     .canAuthenticate(BIOMETRIC_STRONG or DEVICE_CREDENTIAL) ==
@@ -558,25 +564,48 @@ class MainActivity : Activity() {
                     !interactive() || background -> finishAuthentication(attempt, "请返回大世记后再解锁私密区")
                     missingCredential -> finishAuthentication(attempt, SET_UP_CREDENTIAL)
                     prepared == null -> finishAuthentication(attempt, "无法使用本机密钥，请解锁手机后重试")
-                    else -> prompt(attempt, prepared)
+                    else -> prompt(attempt, prepared, VaultPrompt.authenticators(strongStatus, credentialOnly))
                 }
             }
         }
     }
 
-    private fun prompt(attempt: Authentication, operation: JournalStore.UnlockOperation) {
+    private fun useCredential(attempt: Authentication) {
+        if (authentication !== attempt || attempt.completion != null) return
+        // Wait for the system sheet to relinquish focus. The old operation and
+        // cancellation signal belong only to that sheet.
+        attempt.completion = {
+            if (authentication === attempt && attempt.generation == session.generation()) {
+                systemFlow = null
+                prepareAuthentication(Authentication(attempt.id, attempt.generation), credentialOnly = true)
+            } else {
+                finishAuthentication(attempt, "私密区已锁定")
+            }
+        }
+        returnToForeground()
+    }
+
+    private fun prompt(attempt: Authentication, operation: JournalStore.UnlockOperation, allowed: Int) {
         systemFlow = SystemFlow.AUTHENTICATION
         try {
-            BiometricPrompt.Builder(this)
+            val builder = BiometricPrompt.Builder(this)
                 .setTitle("解锁私密区")
-                .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
-                .build()
+                .setAllowedAuthenticators(allowed)
+            if (allowed == BIOMETRIC_STRONG) {
+                builder.setNegativeButton("使用锁屏密码", mainExecutor) { _, _ -> useCredential(attempt) }
+            }
+            builder.build()
                 .authenticate(
                     BiometricPrompt.CryptoObject(operation.cipher),
                     attempt.cancellation,
                     mainExecutor,
                     object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationError(code: Int, message: CharSequence) {
+                            if (authentication !== attempt || attempt.completion != null) return
+                            if (VaultPrompt.retryWithCredential(allowed, code)) {
+                                useCredential(attempt)
+                                return
+                            }
                             finishAuthentication(attempt, when (code) {
                                 BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> SET_UP_CREDENTIAL
                                 BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
@@ -586,7 +615,7 @@ class MainActivity : Activity() {
                         }
 
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            if (authentication !== attempt) return
+                            if (authentication !== attempt || attempt.completion != null) return
                             val cipher = result.cryptoObject?.cipher
                             if (cipher == null) {
                                 finishAuthentication(attempt, "系统认证未完成")
