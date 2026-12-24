@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.1.5",
+  "tag_name": "v0.1.6",
   "draft": false,
   "prerelease": false,
-  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.5",
-  "body": "## 这次更新\n\n- 优化版本检查，减少请求受限。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
+  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.6",
+  "body": "## 这次更新\n\n- 解锁私密区后，普通和私密记录一起看。\n- 修复 AI 配置状态和语音中断问题。\n\n## 安装\n\nAndroid 11 及以上可在应用内更新，也可以下载下方的 APK 直接覆盖安装。请勿卸载旧版，以保留本机资料。\n\niOS 需要独立签名安装，本页的 APK 仅适用于 Android。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
   "assets": [
     {
-      "name": "DaysJi-0.1.5-Android.apk",
+      "name": "DaysJi-0.1.6-Android.apk",
       "state": "uploaded",
-      "size": 74242873,
-      "digest": "sha256:dc07f79b6fa5887420a9c4e1e8557716d92ab30256430c6b806a78d387dd7454",
-      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.5/DaysJi-0.1.5-Android.apk"
+      "size": 74246969,
+      "digest": "sha256:e688bd802e73b6427c15889946993667bc608688f73a6c673bc696029f1bf73d",
+      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.6/DaysJi-0.1.6-Android.apk"
     }
   ]
 }
