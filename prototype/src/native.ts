@@ -4,6 +4,12 @@ export type Photo = {
   boxes?: { x: number; y: number; width: number; height: number }[]
 }
 export type NativeReminder = { id: string; at: number; localAt?: number }
+export type VoicePackStatus = {
+  state: 'missing' | 'downloading' | 'ready' | 'failed'
+  received: number
+  total: number
+  error?: string
+}
 
 type Calls = {
   appInfo: [undefined, { version: string; build: string; platform: 'android' | 'ios' }]
@@ -11,6 +17,9 @@ type Calls = {
   voiceStart: [{ session: string }, null]
   voiceStop: [{ session: string }, { text: string }]
   voiceCancel: [{ session: string }, null]
+  voicePackStatus: [undefined, VoicePackStatus]
+  voicePackDownload: [undefined, VoicePackStatus]
+  voicePackCancel: [undefined, VoicePackStatus]
   updateCheck: [
     undefined,
     { available: boolean; version?: string; notes?: string; size?: number; unpublished?: boolean; skipped?: boolean; ready?: boolean },
@@ -58,6 +67,7 @@ declare global {
 const android = window.DaysJi
 const ios = window.webkit?.messageHandlers?.daysji
 export const isIOS = !!ios
+export const isAndroid = !!android && !ios
 export const isNative = !!(android || ios)
 const pending = new Map<string, (response: Response) => void>()
 let counter = 0

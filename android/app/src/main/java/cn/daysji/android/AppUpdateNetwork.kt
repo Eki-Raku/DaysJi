@@ -18,23 +18,62 @@ internal object AppUpdateNetwork {
     private const val timeoutMillis = 15_000
     private val maxDownloadNanos = TimeUnit.MINUTES.toNanos(10)
 
-    fun latest(): JSONObject? = request(URI(AppUpdateRelease.latest), metadata = true) { response ->
-        when (response.responseCode) {
-            HTTP_NOT_FOUND -> null
-            HTTP_OK -> {
-                if (response.contentLengthLong > maxMetadataBytes) throw AppUpdateFailure("GitHub 发布信息过大")
-                val bytes = ByteArrayOutputStream()
-                response.inputStream.use { input ->
-                    copy(input, bytes, maxMetadataBytes.toLong(), "GitHub 发布信息过大",
-                        TimeUnit.SECONDS.toNanos(30)) { _, _, _ -> }
+    private val releases = ReleaseLookup()
+
+    fun latest(): JSONObject? = releases.latest()
+
+    // Only the metadata transport changes. Both sources go through AppUpdateRelease.select.
+    internal class ReleaseLookup(
+        private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+        private val open: (URI) -> HttpsURLConnection = ::connect,
+    ) {
+        @Volatile private var retryAt = 0L
+
+        fun latest(): JSONObject? {
+            if (now() >= retryAt) {
+                var useManifest = false
+                val result = request(URI(AppUpdateRelease.latest), metadata = true, open = open) { response ->
+                    when (response.responseCode) {
+                        HTTP_NOT_FOUND -> null
+                        HTTP_OK -> parseMetadata(response)
+                        403, 429 -> {
+                            // GitHub may omit both headers on a secondary rate limit.
+                            useManifest = true
+                            val time = now()
+                            val delay = response.getHeaderField("Retry-After")?.toLongOrNull()
+                            val reset = response.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
+                            retryAt = when {
+                                delay != null && delay > 0 -> time + delay.coerceAtMost(86400L)
+                                reset != null && reset > time -> minOf(reset, time + 86400L)
+                                else -> time + 60
+                            }
+                            null
+                        }
+                        else -> throw AppUpdateFailure("GitHub 发布信息暂不可用，请稍后重试")
+                    }
                 }
-                try {
-                    JSONObject(bytes.toString(Charsets.UTF_8.name()))
-                } catch (_: JSONException) {
-                    throw AppUpdateFailure("GitHub 发布信息无效")
-                }
+                if (!useManifest) return result
             }
-            else -> throw AppUpdateFailure("GitHub 发布信息暂不可用，请稍后重试")
+            return request(URI(AppUpdateRelease.manifest), open = open) { response ->
+                if (response.responseCode != HTTP_OK) {
+                    throw AppUpdateFailure("GitHub 请求已达上限，暂时无法读取发布清单")
+                }
+                parseMetadata(response)
+            }
+        }
+    }
+
+    private fun parseMetadata(response: HttpsURLConnection): JSONObject {
+        if (response.contentLengthLong > maxMetadataBytes) throw AppUpdateFailure("GitHub 发布信息过大")
+        val bytes = ByteArrayOutputStream()
+        response.inputStream.use { input ->
+            copy(input, bytes, maxMetadataBytes.toLong(), "GitHub 发布信息过大",
+                TimeUnit.SECONDS.toNanos(30)) { _, _, _ -> }
+        }
+        return try {
+            JSONObject(bytes.toString(Charsets.UTF_8.name()))
+        } catch (_: JSONException) {
+            throw AppUpdateFailure("GitHub 发布信息无效")
         }
     }
 
@@ -116,9 +155,16 @@ internal object AppUpdateNetwork {
         }
     }
 
-    private fun <T> request(uri: URI, metadata: Boolean = false, read: (HttpsURLConnection) -> T): T {
+    private fun connect(uri: URI) = uri.toURL().openConnection() as HttpsURLConnection
+
+    private fun <T> request(
+        uri: URI,
+        metadata: Boolean = false,
+        open: (URI) -> HttpsURLConnection = ::connect,
+        read: (HttpsURLConnection) -> T,
+    ): T {
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
-        val connection = uri.toURL().openConnection() as HttpsURLConnection
+        val connection = open(uri)
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false

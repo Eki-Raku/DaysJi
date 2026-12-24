@@ -130,7 +130,7 @@ class Host:
         elif op == "updateCheck":
             value = dict(available=False)
         elif op == "appInfo":
-            value = dict(version="0.1.3", build="4", platform=self.platform)
+            value = dict(version="0.1.4", build="5", platform=self.platform)
         elif op == "appearance":
             value = dict(dark=False)
         elif op == "notificationTarget":

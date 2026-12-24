@@ -59,8 +59,9 @@ class MainActivity : Activity() {
     private val session = VaultSession()
     private val googleAuth = GoogleAuth()
     private val updater by lazy { AppUpdate(this) }
+    private val voicePack by lazy { VoiceModels.pack(applicationContext) }
     private val voice by lazy {
-        Voice(this, ::canStartVoice, ::requestVoicePermission, page::sendVoiceLevel, page::sendVoicePartial)
+        Voice(this, voicePack, ::canStartVoice, ::requestVoicePermission, page::sendVoiceLevel, page::sendVoicePartial)
     }
 
     private var pageClosed = false
@@ -287,6 +288,9 @@ class MainActivity : Activity() {
         page.send(JSONObject().put("event", "daysji-appearance"))
     }
 
+    // Android 13+ registers backFromSystem with OnBackInvokedDispatcher in onCreate.
+    // The fallback below lets the same sheet consume Back on Android 11 and 12.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Deprecated("Legacy Android system-back callback")
     override fun onBackPressed() = backFromSystem()
 
@@ -380,6 +384,19 @@ class MainActivity : Activity() {
                     startScan(id, args.string("source"), imageOnly)
                 }
                 "scanImage" -> scanImage(id, args.string("image"))
+                "voicePackStatus", "voicePackDownload", "voicePackCancel" -> {
+                    if (args.length() != 0) throw BridgeFailure("语音包参数无效")
+                    val state = when (op) {
+                        "voicePackDownload" -> {
+                            if (!canStartVoice()) throw BridgeFailure("请在前台确认下载")
+                            voicePack.download()
+                        }
+                        "voicePackCancel" -> voicePack.cancel()
+                        else -> voicePack.status()
+                    }
+                    reply(id, Outcome(JSONObject().put("state", state.state).put("received", state.received)
+                        .put("total", state.total).put("error", state.error), null))
+                }
                 "voiceStart" -> voice.start(voiceSession(args)) { result -> replyVoice(id, result) }
                 "voiceStop" -> voice.stop(voiceSession(args)) { result -> replyVoice(id, result) }
                 "voiceCancel" -> {

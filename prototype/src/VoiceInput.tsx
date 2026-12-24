@@ -2,7 +2,8 @@ import { useNotice } from './useNotice'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, Mic, X } from 'lucide-react'
-import { isNative, native } from './native'
+import { VoicePack } from './VoicePack'
+import { isAndroid, isNative, native } from './native'
 import { uid } from './model'
 import { reduce } from './motion'
 import './voice.css'
@@ -101,6 +102,7 @@ function Recording({
 
 export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: Props) {
   const [phase, change] = useState<'idle' | 'waiting' | 'recording' | 'discard' | 'ending'>('idle')
+  const [pack, setPack] = useState<HTMLElement | null>(null)
   const [message, tell] = useNotice()
   const take = useRef<Take | null>(null)
   const lastCaret = useRef<{ value: string; pos: number } | null>(null)
@@ -262,6 +264,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
     if (disabled) {
       clearExit()
       cancel('', false)
+      setPack(null)
     }
   }, [disabled])
   // Keep the end of a long note visible while the keyboard gives way to the meter.
@@ -285,6 +288,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       if (layer.getAttribute('data-layer') === 'active') return
       clearExit()
       cancel('', false)
+      setPack(null)
     })
     observer.observe(layer, { attributes: true, attributeFilter: ['data-layer'] })
     return () => observer.disconnect()
@@ -299,8 +303,18 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
     field.addEventListener('focus', reset)
     return () => field.removeEventListener('focus', reset)
   }, [textarea])
+  function fail(t: Take, e: unknown, fallback: string) {
+    if (take.current !== t) return
+    const message = e instanceof Error ? e.message : fallback
+    if (isAndroid && message === 'VOICE_PACK_REQUIRED') {
+      const editor = textarea.current?.closest<HTMLElement>('.composer')
+      const offer = !t.discard && canUseEditor()
+      finish(t, '', false)
+      if (offer && editor) setPack(editor)
+    } else finish(t, message)
+  }
   async function start(pointer: number, y: number) {
-    if (take.current || !canUseEditor()) return
+    if (take.current || pack || !canUseEditor()) return
     if (!isNative) return tell('请在手机应用中使用语音录入')
     clearExit()
     const field = textarea.current
@@ -330,7 +344,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
       t.started = performance.now()
       change(t.discard ? 'discard' : 'recording')
     } catch (e) {
-      finish(t, e instanceof Error ? e.message : '语音录入暂不可用')
+      fail(t, e, '语音录入暂不可用')
     }
   }
   async function release(pointer: number) {
@@ -360,7 +374,7 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
           field.setSelectionRange(at + text.length, at + text.length)
       })
     } catch (e) {
-      finish(t, e instanceof Error ? e.message : '未能转成文字，请重试')
+      fail(t, e, '未能转成文字，请重试')
     }
   }
   function interrupt(pointer: number) {
@@ -422,6 +436,16 @@ export function VoiceInput({ textarea, value, onChange, onPreview, disabled }: P
         <span className="voice-label">{phase === 'ending' ? label : '按住说话'}</span>
       </button>
       <span role="status">{message}</span>
+      {pack && (
+        <VoicePack
+          portalContainer={pack}
+          returnFocusRef={button}
+          onClose={(notice) => {
+            setPack(null)
+            if (notice) tell(notice)
+          }}
+        />
+      )}
       {holding && take.current && (
         <Recording key={take.current.session} take={take.current} label={label} overlay={overlay} />
       )}

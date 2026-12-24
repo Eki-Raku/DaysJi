@@ -8,6 +8,7 @@ internal class AppUpdateFailure(message: String) : IOException(message)
 
 internal object AppUpdateRelease {
     const val latest = "https://api.github.com/repos/Eki-Raku/DaysJi/releases/latest"
+    const val manifest = "https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json"
     const val packageName = "cn.daysji.android"
     const val authority = "$packageName.update"
     const val maxApkBytes = 256L * 1024 * 1024

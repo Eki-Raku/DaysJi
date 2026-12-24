@@ -2,7 +2,7 @@
 
 大世记（DaysJi）自有代码使用 [GNU 通用公共许可证第 2 版](LICENSE)（GPL-2.0-only）。以下额外许可仅适用于大世记著作权人有权授权的部分。
 
-作为特别例外，著作权人允许将大世记与以下依赖链接或组合，并分发由此生成的可执行文件，即使这些依赖的许可条款与 GPL 第 2 版不兼容。范围限于本版构建文件声明的 AndroidX、Kotlin 运行库、Google Play 服务、Google Identity、Google ML Kit 及其必要的传递依赖，以及应用所调用的 Android 与 Apple 平台框架。
+作为特别例外，著作权人允许将大世记与以下依赖链接或组合，并分发由此生成的可执行文件，即使这些依赖的许可条款与 GPL 第 2 版不兼容。范围限于本版构建文件声明的 AndroidX、Kotlin 运行库、Google Play 服务、Google Identity、Google ML Kit、sherpa-onnx 离线语音引擎及其各自必要的传递依赖（包括 ONNX Runtime），以及应用所调用的 Android 与 Apple 平台框架。
 
 分发者仍须遵守各依赖自己的许可、署名及分发条件。除上述例外外，GPL 第 2 版仍适用于大世记代码及其修改，包括提供对应源代码的义务。本例外不授予第三方组件、商标、服务账号或签名密钥的任何额外权利。
 

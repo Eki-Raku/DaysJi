@@ -448,3 +448,17 @@
     }
   }
 }
+
+.voice-pack p {
+  margin: 0;
+  color: var(--sub);
+  line-height: 1.55;
+  min-height: 3.1em;
+}
+.voice-pack p[role='alert'] { color: var(--danger); }
+.voice-pack .update-action {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-weight: 550;
+}

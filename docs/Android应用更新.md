@@ -2,10 +2,20 @@
 
 ## GitHub 发布约定
 
-- 更新器匿名请求 `Eki-Raku/DaysJi` 的 GitHub Releases `latest`。HTTP `404` 表示「暂无可用公开版本」，覆盖仓库私有和没有公开正式版的情形。网络失败、限流和无效发布信息会作为错误返回。 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
+- 更新器匿名请求 `Eki-Raku/DaysJi` 的 GitHub Releases `latest`。HTTP `404` 表示「暂无可用公开版本」，覆盖仓库私有和没有公开正式版的情形。从 0.1.4 起，API 返回 403 或 429 时，两端都改读固定地址 `https://raw.githubusercontent.com/Eki-Raku/DaysJi/main/releases/latest.json`。优先遵守 `Retry-After`，其次使用 `X-RateLimit-Reset`，缺少时等待 60 秒。等待期内直接查清单。清单不可用或受损时报告失败。 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release)
 - 发布正式版标签 `vMAJOR.MINOR.PATCH`，把目标版本设为 GitHub 的 Latest Release。三个数字分量按 SemVer 比较，`versionName` 使用去掉 `v` 的版本串，例如 `0.1.2`。每个数字分量禁止前导零，稳定发布标签和 APK `versionName` 均不带预发布或构建后缀。 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - 上传唯一可直接安装的通用 APK，文件名为 `DaysJi-MAJOR.MINOR.PATCH-Android.apk`，例如 `DaysJi-0.1.2-Android.apk`。GitHub 资产必须为 `uploaded`，大小在 1 字节到 256 MiB 之间，`digest` 必须为 `sha256:` 加 64 位小写十六进制字符。上传后在 Release API 核对文件名、`size` 和 `digest`。 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)
 - APK 的包名固定为 `cn.daysji.android`。每次公开发布使用同一组现行生产签名证书。Debug 签名、不同商店的签名及签名轮换需要独立迁移方案。`versionCode` 用独立的正整数序列，每一版严格大于之前所有同渠道的值，禁止重复使用或回退。 [Android 应用版本](https://developer.android.com/studio/publish/versioning) [Android 签名信息](https://developer.android.com/reference/android/content/pm/SigningInfo)
+
+### 发布后同步清单
+
+先发布正式 Release 并设为 Latest，再以 Python 3.11 以上版本生成清单。以 0.1.4 为例，在仓库根目录执行以下命令。
+
+```sh
+gh api repos/Eki-Raku/DaysJi/releases/latest | python3 android/tools/update_manifest.py output/0.1.4-release/DaysJi-0.1.4-Android.apk
+```
+
+脚本核对已发布的资产与本地签名 APK 的名称、地址、大小和 SHA-256。核验通过后将 `releases/latest.json` 单独提交到 main，并从公开地址读回比对。清单只反映已发布版本，不能提前指向草稿。两端对清单与 API 应用相同的版本判断，Android 的下载地址、大小、SHA-256、包名、版本和签名校验保持不变。iOS 仅读取发布说明。
 
 ## 使用方式
 

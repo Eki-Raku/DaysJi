@@ -17,7 +17,8 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 | --- | --- |
 | `appearance()` | 返回系统外观 `{dark}`。收到 `daysji-appearance` 后重新读取，用户选定的固定外观优先 |
 | `notificationTarget()` | 冷启动、恢复或收到 `daysji-notification` 时读取一次 `{id}`。无目标返回空 ID。标识中不包含原文 |
-| `voiceStart({session})` | 按下时生成唯一会话标识。端侧中文识别开始后返回 `null`。不支持、模型未装、麦克风被占用或权限被拒均返回错误，不提交云端 |
+| `voiceStart({session})` | 按下时生成唯一会话标识。端侧中文识别开始后返回 `null`。Android 缺少可用的中文端侧服务或模型时返回 `VOICE_PACK_REQUIRED`。仅在当前编辑器展示下载询问。权限拒绝、麦克风忙、无语音、主动取消均不触发下载，全程不使用联网转写 |
+| `voicePackStatus()`、`voicePackDownload()`、`voicePackCancel()` | 仅 Android。无参数，返回 `{state, received, total, error?}`，状态为 `missing / downloading / failed / ready`，大小按字节。仅用户主动点下载或重试才联网。收起不取消，完成不自启录音。[下载和校验](../docs/Android离线语音包.md) |
 | `daysji-voice-level` | 原生向当前可见页面派发 `CustomEvent`。仅在当前录音会话就绪后读取 `detail.session` 和 `detail.level`（0 到 1），间隔约 80 ms。Android 识别器可能不提供音量。无采样时显示静态基线。事件不含音频、不持久化 |
 | `daysji-voice-partial` | 原生向当前可见页面派发 `CustomEvent`，`detail = {session, text}`。`text` 是识别器这次回调给出的完整临时段，替换本会话上一次的临时段。空字符串清除预览。识别器可不提供中间结果。前端仅在当前会话就绪且仍按住时接收，松手、取消、锁定、离开、失败或超时清除。临时段只用于内存中的预览 |
 | `voiceStop({session})` | 松手时停止采集并异步返回 `{text}`。同一会话最多插入一次，空结果保留原文 |

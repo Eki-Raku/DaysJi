@@ -4,7 +4,7 @@ import reactNotice from '../node_modules/react/LICENSE?raw'
 import domNotice from '../node_modules/react-dom/LICENSE?raw'
 import lucideNotice from '../node_modules/lucide-react/LICENSE?raw'
 import { Brand } from './Brand'
-import { isNative, native } from './native'
+import { isAndroid, isNative, native } from './native'
 import { useApp } from './store'
 import { Row, Sheet } from './ui'
 import { useNotice } from './useNotice'
@@ -51,9 +51,8 @@ function Info({ section }: { section: InfoPage }) {
     history: (
       <>
         <h2>{__APP_VERSION__}</h2>
-        <p>按住说话时，底部柔光渐渐升起。上滑取消、滑回继续，颜色跟着手势变化。</p>
-        <p>离开编辑器的确认面板现在会从底部展开，语音提示会自动收起。</p>
-        <p>检查更新后，结果留在按钮上。Android 下载时可关闭弹窗，稍后回到「关于大世记」查看进度或安装。</p>
+        <p>Android 新增离线语音包。系统无法在本机识别中文时，按住麦克风即可选择下载。</p>
+        <p>检查更新遇到 GitHub 请求限额时，会自动从项目仓库读取发布清单。</p>
         <div className="about-group about-copy-group">
           <ProjectLink page="releases" text="在 GitHub 查看所有版本" />
         </div>
@@ -73,6 +72,7 @@ function Info({ section }: { section: InfoPage }) {
         <p>
           照片默认在本机识别。语音在本机转写，不保存录音。可随时在系统设置中撤销权限并继续手动输入。
         </p>
+        {isAndroid && <p>选择下载离线语音包时会连接 Hugging Face。录音和转写文字不会发送给模型下载服务。</p>}
         <h2>可选的云端服务</h2>
         <p>
           自动整理只发送已授权的普通记录文字。历史记录需手动选择。可在「AI 服务」关闭。
@@ -127,7 +127,11 @@ function Info({ section }: { section: InfoPage }) {
         <h2>系统集成</h2>
         <p>
           Android 端使用 AndroidX Core 与 Credentials（Apache License 2.0）、Google ML Kit 与 Google
-          Identity；iOS 端调用系统 Vision 与 Speech 框架。各组件适用其各自许可。
+          Identity。iOS 端调用系统 Vision 与 Speech 框架。各组件适用其各自许可。
+        </p>
+        <p>
+          Android 离线语音使用 sherpa-onnx 2.0.4（Apache License 2.0）和 ONNX Runtime（MIT）。
+          可选的 WenetSpeech Zipformer 中文模型使用 Apache License 2.0。
         </p>
       </>
     ),

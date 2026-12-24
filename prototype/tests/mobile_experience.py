@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.3', build: '4', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.4', build: '5', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -94,6 +94,80 @@ def keyboard_viewport(page):
         return [fits, sheet.clientHeight === old, getComputedStyle(sheet).marginBottom]
     }""")
     assert layout == [True, True, '0px'], layout
+
+
+def voice_pack(page):
+    page.evaluate(BRIDGE, "android")
+    total = 77108721
+
+    def status(state, received=0, error=None):
+        return ok(dict(state=state, total=total, received=received, error=error))
+
+    missing = status("missing")
+    transfer = status("downloading", total // 3)
+    queue(page, "voiceStart", fail("未授予麦克风权限"), *[fail("VOICE_PACK_REQUIRED")] * 4, ok())
+    queue(page, "voiceStop", ok({"text": "完成"}))
+    queue(page, "voicePackStatus", missing, missing, missing, *[transfer] * 10)
+    queue(page, "voicePackDownload", status("failed", error="语音包下载失败，请重试"),
+          transfer, transfer)
+    queue(page, "voicePackCancel", missing)
+    button(page, "记一条").tap()
+    button(page, "手动录入").tap()
+    active = page.locator(ACTIVE)
+    field = active.locator(".composer-textarea")
+    field.fill("原文")
+    field.evaluate("el => el.blur()")
+    mic = button(active, "按住说话")
+    dialog = active.locator(".voice-pack")
+    note = active.locator(".voice-control [role=status]")
+
+    def press():
+        mic.click(trial=True)
+        box = mic.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+
+    def offer():
+        press()
+        expect(dialog).to_be_visible()
+        page.mouse.up()
+        expect(dialog).to_contain_text("77 MB")
+        expect(field).to_have_value("原文")
+        dialog.evaluate("el => Promise.allSettled(el.getAnimations().map(a => a.finished))")
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight + 1")
+
+    press()
+    expect(note).to_contain_text("未授予麦克风权限")
+    page.mouse.up()
+    assert not calls(page, "voicePackStatus")
+    offer()
+    button(dialog, "取消").tap()
+    expect(dialog).to_have_count(0)
+    offer()
+    page.evaluate("window.daysjiBack()")
+    expect(dialog).to_have_count(0)
+    assert not calls(page, "voicePackDownload")
+    page.evaluate("document.querySelector('.app').classList.add('dark')")
+    offer()
+    button(dialog, "下载 · 77 MB").tap()
+    expect(dialog).to_contain_text("语音包下载失败")
+    button(dialog, "重试").tap()
+    expect(dialog.get_by_role("progressbar")).to_have_attribute("aria-valuenow", "33")
+    button(dialog, "取消下载").tap()
+    expect(dialog).to_have_count(0)
+    expect(note).to_have_text("已取消下载")
+    queue(page, "voicePackStatus", missing, status("ready", total))
+    offer()
+    button(dialog, "下载 · 77 MB").tap()
+    expect(dialog).to_have_count(0)
+    expect(note).to_contain_text("已就绪")
+    assert len(calls(page, "voiceStart")) == 5
+    assert len(calls(page, "voicePackDownload")) == 3
+    expect(field).to_have_value("原文")
+    press()
+    expect(active.locator(".voice-control")).to_have_attribute("data-phase", "recording")
+    page.mouse.up()
+    expect(field).to_have_value("原文完成")
 
 
 def voice(page):
@@ -488,7 +562,7 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.3 (4)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.4 (5)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
@@ -562,8 +636,8 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    expect(active.locator("h2").filter(has_text="0.1.3")).to_have_count(1)
-    expect(active).not_to_contain_text("0.1.2")
+    expect(active.locator("h2").filter(has_text="0.1.4")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.3")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
         {"page": "issues"}, {"page": "repository"}, {"page": "releases"},
@@ -722,6 +796,7 @@ def main():
                 ("录入与登录入口", capture_and_login),
                 ("邮箱验证码倒计时", email_countdown),
                 ("语音", voice),
+                ("离线语音包", voice_pack),
                 ("语音过渡、打断和退出编辑", recording_motion),
                 ("键盘平移和收起", keyboard_viewport),
                 ("自动检查与跳过版本", automatic_updates),

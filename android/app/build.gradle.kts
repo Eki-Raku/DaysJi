@@ -1,3 +1,5 @@
+import java.net.URI
+import java.security.MessageDigest
 import javax.imageio.ImageIO
 import org.gradle.work.DisableCachingByDefault
 
@@ -9,13 +11,15 @@ android {
     namespace = "cn.daysji.android"
     compileSdk = 36
     buildFeatures.buildConfig = true
+    // Compress native libraries in the universal APK. Android extracts only the active ABI.
+    packaging.jniLibs.useLegacyPackaging = true
 
     defaultConfig {
         applicationId = "cn.daysji.android"
         minSdk = 30
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         val apiUrl = providers.environmentVariable("DAYSJI_API_URL").orElse("").get()
         require(apiUrl.none { it.isISOControl() }) { "DAYSJI_API_URL contains a control character" }
         val literal = apiUrl.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -87,7 +91,54 @@ androidComponents.onVariants { variant ->
     variant.sources.res?.addGeneratedSourceDirectory(launcherIcon, GenerateLauncherIcon::outputDirectory)
 }
 
+// Only the four-ABI runtime ships with the APK. Model weights never enter the build.
+val sherpaVersion = "2.0.4"
+val runtimeName = "sherpa-onnx-static-link-onnxruntime-$sherpaVersion.aar"
+val runtimeFile = rootProject.layout.projectDirectory.file(".gradle/daysji/$runtimeName")
+val offline = gradle.startParameter.isOffline
+val prepareVoiceRuntime = tasks.register("prepareVoiceRuntime") {
+    val digest = "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"
+    inputs.property("sha256", digest)
+    outputs.file(runtimeFile)
+    doLast {
+        val target = runtimeFile.asFile
+        fun verify(file: File) {
+            val sha = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    sha.update(buffer, 0, count)
+                }
+            }
+            check(sha.digest().joinToString("") { "%02x".format(it) } == digest) {
+                "语音引擎校验失败，请删除 $file 后重新构建"
+            }
+        }
+        if (target.exists()) {
+            verify(target)
+        } else {
+            check(!offline) { "首次构建需联网获取 $runtimeName" }
+            target.parentFile.mkdirs()
+            val temp = File.createTempFile("voice", ".tmp", target.parentFile)
+            try {
+                val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaVersion/$runtimeName"
+                val conn = URI(url).toURL().openConnection()
+                conn.connectTimeout = 15000
+                conn.readTimeout = 90000
+                conn.getInputStream().use { input -> temp.outputStream().use { input.copyTo(it) } }
+                verify(temp)
+                check(temp.renameTo(target))
+            } finally {
+                temp.delete()
+            }
+        }
+    }
+}
+
 dependencies {
+    implementation(files(runtimeFile).builtBy(prepareVoiceRuntime))
     implementation("androidx.core:core:1.18.0")
     implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.6.0")

@@ -24,6 +24,7 @@ private typealias VoiceReply = (Result<String?>) -> Unit
 /** One press per session. All state and recognizer calls are confined to the main thread. */
 internal class Voice(
     private val context: Context,
+    private val pack: VoicePack,
     private val canRecord: () -> Boolean,
     private val requestPermission: () -> Unit,
     private val onLevel: (session: String, level: Double) -> Unit,
@@ -32,6 +33,7 @@ internal class Voice(
     private class Attempt(val session: String, var start: VoiceReply?) {
         var stop: VoiceReply? = null
         var recognizer: SpeechRecognizer? = null
+        var local: LocalVoice? = null
         var focus: AudioFocusRequest? = null
         var timeout: Runnable? = null
         var speechEnded = false
@@ -55,8 +57,11 @@ internal class Voice(
             reply(failure("上一次语音输入尚未结束"))
             return
         }
-        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            reply(failure("此设备不支持端侧语音识别"))
+        // An explicit local install is a durable choice, even if the OEM service changes later.
+        val state = pack.status().state
+        if (state == "downloading" || (state != "ready" && (Build.VERSION.SDK_INT < 31 ||
+            !runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)))) {
+            reply(failure(PACK_REQUIRED))
             return
         }
 
@@ -132,7 +137,7 @@ internal class Voice(
         if (attempt.speechEnded) return // The endpointer has already stopped the microphone.
         timeout(attempt, FINISH_TIMEOUT) { finish(attempt, failure(TIMEOUT), cancelEngine = true) }
         try {
-            attempt.recognizer?.stopListening()
+            attempt.local?.stop() ?: attempt.recognizer?.stopListening()
         } catch (_: RuntimeException) {
             finish(attempt, failure("无法完成端侧语音识别，请重试"), cancelEngine = true)
         }
@@ -147,7 +152,20 @@ internal class Voice(
     }
 
     private fun prepare(attempt: Attempt) {
-        timeout(attempt, START_TIMEOUT) { discard(attempt, "启动端侧语音识别超时，请重试") }
+        if (pack.installed() != null) {
+            timeout(attempt, START_TIMEOUT) { discard(attempt, "启动离线识别超时，请重试") }
+            if (!acquireFocus(attempt)) return
+            attempt.local = LocalVoice(pack,
+                ready = { markReady(attempt) },
+                level = { if (active === attempt && canRecord()) onLevel(attempt.session, it) },
+                partial = { if (active === attempt && canRecord()) publishPartial(attempt, it) },
+                complete = { finish(attempt, it) }
+            ).also { it.start() }
+            return
+        }
+        if (Build.VERSION.SDK_INT < 31) return discard(attempt, PACK_REQUIRED)
+        // Some ROMs advertise a recognizer but never bind to the service.
+        timeout(attempt, SYSTEM_START_TIMEOUT) { discard(attempt, PACK_REQUIRED) }
         try {
             val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             attempt.recognizer = recognizer
@@ -158,12 +176,8 @@ internal class Voice(
                         override fun onSupportResult(support: RecognitionSupport) {
                             if (active !== attempt) return
                             val installed = support.installedOnDeviceLanguages.firstOrNull(::isMandarin)
-                            when {
-                                installed != null -> listen(attempt, recognizer, installed)
-                                (support.pendingOnDeviceLanguages + support.supportedOnDeviceLanguages)
-                                    .any(::isMandarin) -> discard(attempt, MODEL_MISSING)
-                                else -> discard(attempt, LANGUAGE_UNSUPPORTED)
-                            }
+                            if (installed != null) listen(attempt, recognizer, installed)
+                            else discard(attempt, PACK_REQUIRED)
                         }
 
                         override fun onError(error: Int) {
@@ -180,16 +194,18 @@ internal class Voice(
                 listen(attempt, recognizer, MANDARIN)
             }
         } catch (_: UnsupportedOperationException) {
-            discard(attempt, "此设备不支持端侧语音识别")
+            discard(attempt, PACK_REQUIRED)
+        } catch (_: SecurityException) {
+            discard(attempt, MIC_DENIED)
         } catch (_: RuntimeException) {
-            discard(attempt, "无法启动端侧语音识别，请重试")
+            discard(attempt, PACK_REQUIRED)
         }
     }
 
-    private fun listen(attempt: Attempt, recognizer: SpeechRecognizer, language: String) {
+    private fun acquireFocus(attempt: Attempt): Boolean {
         if (!canRecord()) {
             discard(attempt, "请返回大世记后重新按住说话")
-            return
+            return false
         }
         try {
             val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -205,31 +221,43 @@ internal class Voice(
                 .build()
             if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 discard(attempt, "暂时无法获取音频焦点，请重试")
-                return
+                return false
             }
             attempt.focus = focus
+            return true
+        } catch (_: RuntimeException) {
+            discard(attempt, "暂时无法获取音频焦点，请重试")
+            return false
+        }
+    }
+
+    private fun listen(attempt: Attempt, recognizer: SpeechRecognizer, language: String) {
+        if (!acquireFocus(attempt)) return
+        try {
             recognizer.startListening(intent(language))
         } catch (_: SecurityException) {
             discard(attempt, MIC_DENIED)
         } catch (_: RuntimeException) {
-            discard(attempt, "无法启动端侧语音识别，请重试")
+            discard(attempt, PACK_REQUIRED)
         }
     }
 
-    private fun listener(attempt: Attempt) = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {
-            if (active !== attempt) return
-            val reply = attempt.start ?: return
-            if (!canRecord()) {
-                discard(attempt, "请返回大世记后重新按住说话")
-                return
-            }
-            attempt.start = null
-            timeout(attempt, RECORDING_TIMEOUT) {
-                finish(attempt, failure("语音输入时间过长，请分段重试"), cancelEngine = true)
-            }
-            reply(Result.success(null))
+    private fun markReady(attempt: Attempt) {
+        if (active !== attempt) return
+        val reply = attempt.start ?: return
+        if (!canRecord()) {
+            discard(attempt, "请返回大世记后重新按住说话")
+            return
         }
+        attempt.start = null
+        timeout(attempt, RECORDING_TIMEOUT) {
+            finish(attempt, failure("语音输入时间过长，请分段重试"), cancelEngine = true)
+        }
+        reply(Result.success(null))
+    }
+
+    private fun listener(attempt: Attempt) = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) = markReady(attempt)
 
         override fun onEndOfSpeech() {
             if (active !== attempt || attempt.terminal != null || attempt.speechEnded) return
@@ -318,6 +346,8 @@ internal class Voice(
     }
 
     private fun releaseEngine(attempt: Attempt, cancel: Boolean) {
+        attempt.local?.cancel()
+        attempt.local = null
         val recognizer = attempt.recognizer
         attempt.recognizer = null
         if (cancel) runCatching { recognizer?.cancel() }
@@ -352,11 +382,12 @@ internal class Voice(
     }
 
     private fun recognitionError(error: Int) = when (error) {
-        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> LANGUAGE_UNSUPPORTED
-        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> MODEL_MISSING
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+        SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_SERVER,
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+        SpeechRecognizer.ERROR_CLIENT -> PACK_REQUIRED
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> MIC_DENIED
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未在时限内检测到语音，请重试"
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> TIMEOUT
         SpeechRecognizer.ERROR_NO_MATCH -> "未识别到语音，请重试"
         SpeechRecognizer.ERROR_AUDIO, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "麦克风暂不可用，请重试"
         else -> "端侧语音识别暂不可用，请重试"
@@ -366,12 +397,11 @@ internal class Voice(
 
     private companion object {
         const val MANDARIN = "zh-CN"
-        const val MODEL_MISSING = "缺少中文离线语音包，请在系统设置中安装后重试"
-        const val LANGUAGE_UNSUPPORTED = "此设备不支持中文端侧语音识别"
         const val MIC_DENIED = "麦克风权限未获授权，请在系统设置中允许大世记使用麦克风"
         const val TIMEOUT = "端侧语音识别超时，请重试"
         const val PERMISSION_TIMEOUT = 60_000L
         const val START_TIMEOUT = 10_000L
+        const val SYSTEM_START_TIMEOUT = 3_500L
         const val RECORDING_TIMEOUT = 45_000L
         const val FINISH_TIMEOUT = 7_000L
         const val RESULT_TIMEOUT = 60_000L
