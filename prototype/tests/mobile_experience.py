@@ -672,7 +672,7 @@ def about(page, platform):
     active.get_by_text("更新记录", exact=True).tap()
     expect(active.locator("h2").filter(has_text="0.1.8")).to_have_count(1)
     expect(active).not_to_contain_text("0.1.7")
-    expect(active).to_contain_text("· 优化私密区的指纹和密码解锁体验。")
+    expect(active).to_contain_text("· 优化指纹和密码解锁体验。")
     expect(active).to_contain_text("· 如有旧版私密记录，请先导出再升级。")
     expect(active).not_to_contain_text("GPL-2.0")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
