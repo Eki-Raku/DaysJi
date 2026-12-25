@@ -3,7 +3,7 @@
   "draft": false,
   "prerelease": false,
   "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.8",
-  "body": "## 这次更新\n\n- 优化私密区的指纹和密码解锁体验。\n- 如有旧版私密记录，请先导出再升级。\n\n## 安装\n\n**普通记录和账号信息不受影响。** 私密记录改为仅存本机，旧版私密记录不会保留。如需留存，请在升级前选择「设置 → 导出记录 → 单独导出私密记录」，并妥善保管明文文件。\n\nAndroid 11 及以上可下载下方 APK 覆盖安装，已安装 0.1.8 的用户也可直接覆盖。iOS 需单独签名安装。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n\n[本版安装包对应源码](https://github.com/Eki-Raku/DaysJi/tree/6c479fdf4a4f0bc9b2c593fa77724be2fef7a50f)\n",
+  "body": "## 这次更新\n\n- 优化指纹和密码解锁体验。\n- 如有旧版私密记录，请先导出再升级。\n\n## 安装\n\n普通记录和账号信息会保留。旧版私密记录不会随升级保留，如需留存，请先在「设置 → 导出记录」中选择「单独导出私密记录」。\n\nAndroid 11 及以上可下载下方 APK 覆盖安装，已安装 0.1.8 的用户也可直接覆盖。iOS 需单独签名安装。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n\n[本版安装包对应源码](https://github.com/Eki-Raku/DaysJi/tree/6c479fdf4a4f0bc9b2c593fa77724be2fef7a50f)\n",
   "assets": [
     {
       "name": "DaysJi-0.1.8-Android.apk",
