@@ -18,6 +18,17 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class CloudEndpointTest {
+    @Test fun syncRejectsPrivateRowsAndRetiredFieldsBeforeNetworking() {
+        Cloud.validateSync(JSONObject("""{"changes":[{"kind":"entry","value":{"private":false}},{"kind":"plan","value":null}]}"""))
+        Cloud.validateSync(JSONObject("""{"history":"id"}"""))
+        for (body in listOf(
+            """{"changes":[{"kind":"entry","value":{"private":true}}]}""",
+            """{"changes":[{"kind":"vault","value":null}]}""",
+            """{"changes":[{"kind":"envelope","value":{}}]}""",
+            """{"vaultProof":"test"}"""
+        )) assertThrows(BridgeFailure::class.java) { Cloud.validateSync(JSONObject(body)) }
+    }
+
     @Test
     fun usesOnlyAllowlistedRoutesUnderTheConfiguredBase() {
         val operations = listOf(

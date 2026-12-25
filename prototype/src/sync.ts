@@ -2,7 +2,7 @@ import type { Plan } from './types'
 import { detachPlanEntry } from './composerLogic'
 import { uid } from './model'
 import { native } from './native'
-import { blank, join, partition, type Journal } from './journal'
+import { blank, partition, type Journal } from './journal'
 import {
   type Session,
   type Response,
@@ -14,6 +14,7 @@ import {
   type Flags,
   completionConflict,
   canonical,
+  isOrdinaryRow,
   fingerprint,
   keyOf,
   preferencesKey,
@@ -25,14 +26,16 @@ import {
   settle,
 } from './replica'
 import { activeReminderDevices } from './reminderTargets'
-import {
-  recoveryCode, authorizedSecret, openSealed, encryptedChange, mergeSecret, reviewSecret, resolveSecret, type SealedBook,
-  localForReview, quarantineDeletions,
-} from './vaultSync'
-import { bookRows, importReview, mergeImport, rowsBook, type Decisions } from './syncReview'
+import { importReview, mergeImport, type Decisions } from './syncReview'
 
 export function request<T>(op: string, body: object = {}, login?: Session) {
   return native('cloud', { op, body, token: login?.token }) as Promise<T>
+}
+
+export async function requestSync(login: Session, changes?: Change[]): Promise<Response> {
+  if (changes?.some((change) => !isOrdinaryRow(change))) throw Error('同步请求包含不支持的资料')
+  const response = await request<Response>('sync', changes ? { changes } : {}, login)
+  return { items: response.items.filter(isOrdinaryRow), conflicts: response.conflicts.filter(isOrdinaryRow) }
 }
 
 const sessionErrors = new Set(['登录已失效，请重新登录', '请重新登录', '请先登录', '云端请求未成功（401）'])
@@ -52,9 +55,11 @@ function shelf(s: Journal) {
 }
 export function previewImport(s: Journal, login: Session, remote: Row[]) {
   const account = s.shelves?.[login.userId] || blank()
-  const cached = getRows(account).filter((row) => row.kind !== 'preferences')
-  const local = getRows(s).filter((row) => row.kind !== 'preferences')
-  const server = remote.filter((row) => ['entry', 'plan', 'chain'].includes(row.kind))
+  const server = remote.filter((row) => isOrdinaryRow(row) && row.kind !== 'preferences')
+  const withdrawn = new Set(server.filter((row) => row.kind === 'entry' && row.deleted && row.withdrawn).map(keyOf))
+  const importable = (row: Row) => row.kind !== 'preferences' && !withdrawn.has(keyOf(row))
+  const cached = getRows(account).filter(importable)
+  const local = getRows(s).filter(importable)
   const known = new Map(cached.map((row) => [keyOf(row), row]))
   const serverKeys = new Set(server.map(keyOf))
   const target = [...server, ...cached.filter((row) => !serverKeys.has(keyOf(row)))]
@@ -152,33 +157,11 @@ export function signOut(s: Journal, deleted = false): Journal {
 }
 
 export const getRows = (s: Journal) => publicRows(s.data, s.pref)
-export function privateBook(s: Journal): SealedBook {
-  const { data, pref } = partition(s, true)
-  return { data, omitted: pref.omitted }
-}
-export function withPrivate(s: Journal, book: SealedBook) {
-  const b = partition(s, true)
-  return join(partition(s, false), { ...b, data: book.data, pref: { ...b.pref, omitted: book.omitted } })
-}
-export function sameVaultContext(before: Journal, current: Journal) {
-  return before.session === current.session &&
-    canonical(before.secret) === canonical(current.secret) &&
-    canonical(privateBook(before)) === canonical(privateBook(current)) &&
-    canonical(before.privateShelves?.local) === canonical(current.privateShelves?.local)
-}
-
-export function applyVaultRestore(current: Journal, before: Journal, restored: Journal): Journal {
-  if (!sameVaultContext(before, current)) throw Error('私密资料已变化，请重新预览')
-  const privateShelves = { ...current.privateShelves }
-  if (restored.privateShelves?.local) privateShelves.local = restored.privateShelves.local
-  return { ...withPrivate(current, privateBook(restored)), privateShelves, secret: restored.secret }
-}
-
 type ReferenceValue = { source?: string; completed?: string[]; ids?: string[]; omitted?: string[] }
 const omissionEntry = (item: string) => item.replace(/^\d{4}(-\d{2})?-/, '')
 
 function referencesEntry(row: Pick<Row, 'value' | 'deleted' | 'kind'>, id: string) {
-  if (row.deleted || !row.value || row.kind === 'vault' || row.kind === 'envelope') return false
+  if (row.deleted || !row.value) return false
   const value = row.value as ReferenceValue
   return value.source === id || value.completed?.includes(id) || value.ids?.includes(id) ||
     value.omitted?.some((item) => omissionEntry(item) === id)
@@ -242,8 +225,6 @@ export async function syncBook(
   check()
   const profile = await loadProfile(user)
   check()
-  const sec = authorizedSecret(start.secret, user.deviceId, profile.vaultAuthorized)
-  let next = start.secret && !sec ? { ...start, secret: undefined } : start
   if (meta.optOut) {
     const consent = await send<{ aiEpoch: number }>('ai/consent', { enabled: false })
     profile.ai = false
@@ -255,10 +236,15 @@ export async function syncBook(
     ...meta, aiEpoch: profile.aiEpoch, cloud: profile.ai, optOut: false,
     queue: sameConsent && !start.providers?.allowed ? meta.queue : [],
   }
-  next = { ...next, meta }
   const transfers = Object.keys(meta.transfers || {})
-  let remote = (await send<Response>('sync')).items
-  const moved = new Map(remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer)
+  const sync = async (changes?: Change[]) => {
+    check()
+    const response = await requestSync(user, changes)
+    check()
+    return response
+  }
+  let remote = (await sync()).items
+  const moved = new Map(remote.filter((r) => r.kind === 'entry' && r.deleted && r.withdrawn)
     .map((r) => [r.id, r]))
   const suppress = new Set([
     ...start.data.entries.filter((e) => !e.private).map((e) => e.id),
@@ -281,7 +267,7 @@ export async function syncBook(
     const clean = hydrate(getRows(start).filter(keep), start.data, start.pref)
     // Apply the privacy boundary before unrelated uploads or inference can fail.
     return {
-      ...next, ...clean,
+      ...start, ...clean,
       meta: {
         ...meta, versions, dirty: true, modified: Date.now(),
         removed: meta.removed.filter((e) => !suppress.has(e.id)),
@@ -291,14 +277,17 @@ export async function syncBook(
       },
     }
   }
-  if (transfers.length && !sec) return next
   const rows = getRows(start)
   const plan = () => reconcile(rows, remote, meta, user.deviceId)
   let result: Omit<Awaited<ReturnType<typeof plan>>, 'meta'> & { meta: Replica } = await plan()
   async function push(changes: Change[], onConflict?: (response: Response) => boolean) {
-    const response = await send<Response>('sync', { changes })
+    const response = await sync(changes)
     if (response.conflicts.length) {
-      if (onConflict?.(response)) return false
+      if (onConflict?.(response)) {
+        remote = response.items
+        result = await plan()
+        return false
+      }
       throw Error('另一台设备刚刚更新，请重试同步')
     }
     remote = response.items
@@ -306,70 +295,21 @@ export async function syncBook(
     for (const change of changes) {
       const row = confirmed.get(keyOf(change))
       if (!row || row.version < change.base || row.deleted !== change.deleted || canonical(row.value) !== canonical(change.value) ||
-          (change.privacyTransfer && !row.privacyTransfer))
+          (change.withdraw && !row.withdrawn))
         throw Error('部分记录待确认，请重新同步')
     }
     result = await plan()
     return true
   }
-  const releaseIds = new Set(start.releaseCopies?.map(({ id }) => id))
-  const confirmedReleases = () => {
-    const ordinary = new Map(result.merged.filter((r) => r.kind === 'entry').map((r) => [r.id, r]))
-    return new Set(remote.filter((r) => r.kind === 'entry' && releaseIds.has(r.id) &&
-      (r.deleted || (ordinary.has(r.id) && canonical(r.value) === canonical(ordinary.get(r.id)?.value))) &&
-      !result.meta.conflicts.some((conflict) => keyOf(conflict) === keyOf(r))).map((r) => r.id))
-  }
-  if (releaseIds.size) {
-    // Publish the new ordinary ID before removing its original from the vault.
-    // A later explicit deletion supersedes publication. A move back to private
-    // must stay in the atomic vault + privacy tombstone batch below.
-    const publications = result.changes.filter((r) => r.kind === 'entry' && releaseIds.has(r.id) && !transfers.includes(r.id))
-    for (let offset = 0; offset < publications.length; offset += 1000)
-      await push(publications.slice(offset, offset + 1000))
-    const confirmed = confirmedReleases()
-    if ([...releaseIds].some((id) => !confirmed.has(id) && !transfers.includes(id))) {
-      if (result.meta.conflicts.some((r) => r.kind === 'entry' && releaseIds.has(r.id))) {
-        const merged = hydrate(result.merged, next.data, next.pref)
-        return { ...next, ...merged, meta: { ...result.meta, dirty: true } }
-      }
-      throw Error('转为普通的记录尚未核对，已保留私密副本')
-    }
-  }
-  const version = remote.find((r) => r.kind === 'vault' && r.id === 'root')
-  let sealed: Change | undefined
-  let book: SealedBook | undefined
-  if (sec) {
-    book = localForReview(privateBook(start), sec.conflict)
-    let prev = sec.previous
-    if (!version || version.deleted || version.version < sec.version)
-      throw Error('私密同步版本异常，已保留本机资料')
-    if (version.version !== sec.version || transfers.length) {
-      const incoming = await openSealed<SealedBook>(version, sec.key, user.userId)
-      const merged = mergeSecret(sec.previous, book, incoming)
-      if (!merged) {
-        const { visible, withheld } = quarantineDeletions(sec.previous, book, incoming)
-        return { ...withPrivate(next, visible), secret: { ...sec, conflict: { book: incoming, version: version.version, withheld } } }
-      }
-      prev = incoming
-      book = merged
-    }
-    // A lost response can leave an already committed atomic transfer in
-    // the local outbox. Reuse its receipt instead of writing a new version.
-    if (transfers.some((id) => !moved.has(id)) || !prev || canonical(prev) !== canonical(book))
-      sealed = await encryptedChange('vault', user.userId, version.version, book, sec.key)
-    next = withPrivate(next, book)
-    next.secret = { key: sec.key, deviceId: user.deviceId, version: version.version, previous: book }
-  }
+  const pendingKeys = new Set<string>()
   if (transfers.length) {
-    const privateIds = new Set(book?.data.entries.filter((e) => e.private).map((e) => e.id))
-    if (transfers.some((id) => !privateIds.has(start.transferTargets?.[id] ?? ''))) throw Error('私密版本尚未确认，普通记录保留在云端')
     const ids = new Set(transfers)
     const outgoing = result.changes.filter((r) => r.kind === 'entry' && ids.has(r.id))
-    const already = remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer)
+    const already = remote.filter((r) => r.kind === 'entry' && r.deleted && r.withdrawn)
     if (transfers.some((id) => !outgoing.some((r) => r.id === id) && !already.some((r) => r.id === id)))
       throw Error('云端尚未确认迁入私密区，请重试同步')
     const changes: Change[] = await Promise.all(outgoing.map(async (r) => ({
-      ...r, privacyTransfer: true, opId: await fingerprint([r.opId, 'privacyTransfer']),
+      ...r, withdraw: true, opId: await fingerprint([r.opId, 'withdraw']),
     })))
     const related = new Set(remote.filter((row) => transfers.some((id) => referencesEntry(row, id))).map(keyOf))
     changes.push(...result.changes.filter((r) => related.has(keyOf(r)) && !ids.has(r.id)))
@@ -379,55 +319,63 @@ export async function syncBook(
           proposed.some((change) => keyOf(change) === keyOf(row) && change.base === row.version &&
             !referencesEntry(change, id))))] as const)
       .filter(([, rows]) => rows.length))
-    const pending = blocked(remote, changes)
-    const pause = (blockedTransfers: Record<string, Row[]>): Journal => {
-      const waiting: Replica = { ...meta, blockedTransfers, dirty: true }
-      // The local encrypted copy still belongs to start until the whole batch is acknowledged.
-      return { ...start, meta: waiting }
+    let pending = blocked(remote, changes)
+    if (!Object.keys(pending).length) {
+      // Newly observed non-plan references can be unlinked as part of the withdrawal.
+      for (const row of remote) {
+        const key = keyOf(row)
+        if (!related.has(key) || row.kind === 'plan') continue
+        const existing = changes.find((change) => keyOf(change) === key)
+        if (existing?.deleted) continue
+        const value = { ...(existing?.value ?? row.value) } as ReferenceValue
+        if (value.source && ids.has(value.source)) delete value.source
+        if (value.ids) value.ids = value.ids.filter((id) => !ids.has(id))
+        if (value.omitted) value.omitted = value.omitted.filter((item) => !ids.has(omissionEntry(item)))
+        const opId = await fingerprint([user.deviceId, key, row.version, value, 'withdrawReference'])
+        const cleaned = { opId, kind: row.kind, id: row.id, base: row.version, deleted: false, value }
+        if (existing) changes.splice(changes.indexOf(existing), 1, cleaned)
+        else changes.push(cleaned)
+      }
+      // The local private record was saved before this ordinary withdrawal was queued.
+      if (changes.length > 1000) throw Error('此次转换关联过多，请先分批处理，云端普通记录尚未撤下')
+      if (changes.length) await push(changes, (response) => {
+        pending = blocked(response.items, changes)
+        return Object.keys(pending).length > 0
+      })
     }
-    if (Object.keys(pending).length) return pause(pending)
-    // New non-plan references follow the same unlinking rule as the local move.
-    // Keep any unrelated local edits pending in the regular replica flow.
-    for (const row of remote) {
-      const key = keyOf(row)
-      if (!related.has(key) || row.kind === 'plan') continue
-      const existing = changes.find((change) => keyOf(change) === key)
-      if (existing?.deleted) continue
-      const value = { ...(existing?.value ?? row.value) } as ReferenceValue
-      if (value.source && ids.has(value.source)) delete value.source
-      if (value.ids) value.ids = value.ids.filter((id) => !ids.has(id))
-      if (value.omitted) value.omitted = value.omitted.filter((item) => !ids.has(omissionEntry(item)))
-      const opId = await fingerprint([user.deviceId, key, row.version, value, 'privacyTransferReference'])
-      const cleaned = { opId, kind: row.kind, id: row.id, base: row.version, deleted: false, value }
-      if (existing) changes.splice(changes.indexOf(existing), 1, cleaned)
-      else changes.push(cleaned)
+    if (Object.keys(pending).length) {
+      for (const id of transfers) pendingKeys.add('entry/' + id)
+      for (const row of remote)
+        if (transfers.some((id) => referencesEntry(row, id))) pendingKeys.add(keyOf(row))
+      meta = { ...meta, blockedTransfers: pending }
+    } else {
+      meta = { ...meta, transfers: undefined, blockedTransfers: undefined }
     }
-    // A move must never commit ordinary deletion apart from the encrypted copy.
-    if (sealed) changes.unshift(sealed)
-    if (changes.length > 1000) throw Error('此次转换关联过多，请先分批处理，云端普通记录尚未撤下')
-    if (changes.length) {
-      let concurrent: Record<string, Row[]> = {}
-      if (!await push(changes, (response) => {
-        concurrent = blocked(response.items, changes)
-        return Object.keys(concurrent).length > 0
-      })) return pause(concurrent)
-    }
-    sealed = undefined
-    meta = { ...meta, transfers: undefined, blockedTransfers: undefined }
-    next = { ...next, transferTargets: undefined }
   }
-  if (sealed) await push([sealed])
-  const total = result.changes.length
+  const ordinaryChanges = () => result.changes.filter((change) => !pendingKeys.has(keyOf(change)))
+  let remaining = ordinaryChanges()
+  const total = remaining.length
   let confirmed = 0
   progress?.(confirmed, total)
-  while (result.changes.length) {
-    const batch = result.changes.slice(0, 1000)
+  while (remaining.length) {
+    const batch = remaining.slice(0, 1000)
     await push(batch)
     confirmed += batch.length
     progress?.(confirmed, total)
+    remaining = ordinaryChanges()
+  }
+  if (pendingKeys.size) {
+    result.merged = [...result.merged.filter((row) => !pendingKeys.has(keyOf(row))),
+      ...rows.filter((row) => pendingKeys.has(keyOf(row)))]
+    result.meta.conflicts = result.meta.conflicts.filter((row) => !pendingKeys.has(keyOf(row)))
+    for (const key of pendingKeys) {
+      const version = meta.versions[key]
+      if (version) result.meta.versions[key] = version
+      else delete result.meta.versions[key]
+    }
   }
   const lastReceiver = meta.previousReceiver
-  if (lastReceiver && !result.meta.conflicts.some((row) => keyOf(row) === preferencesKey)) {
+  if (lastReceiver && !pendingKeys.has(preferencesKey) && !result.meta.conflicts.some((row) => keyOf(row) === preferencesKey)) {
     const devices = activeReminderDevices(profile.devices, user.deviceId)
     let settings = remote.find((row) => keyOf(row) === preferencesKey)
     const stillSelected = () => {
@@ -441,9 +389,9 @@ export async function syncBook(
         const base = settings.version
         const value = { ...settings.value, deviceIds: [user.deviceId] }
         const opId = await fingerprint([user.deviceId, preferencesKey, base, value])
-        const receipt: Response = await send('sync', {
-          changes: [{ opId, kind: settings.kind, id: settings.id, base, value, deleted: false }],
-        })
+        const receipt = await sync([
+          { opId, kind: settings.kind, id: settings.id, base, value, deleted: false },
+        ])
         const confirmed: Row | undefined = receipt.items.find((row) => keyOf(row) === preferencesKey)
         if (!confirmed || confirmed.version <= base ||
             (!receipt.conflicts.length && canonical(confirmed.value) !== canonical(value)))
@@ -457,9 +405,7 @@ export async function syncBook(
     }
     result.meta.previousReceiver = stillSelected() ? lastReceiver : undefined
   }
-  if (next.secret)
-    next.secret.version = remote.find((r) => r.kind === 'vault' && r.id === 'root')?.version || 0
-  const merged = hydrate(result.merged, next.data, next.pref)
+  const merged = hydrate(result.merged, start.data, start.pref)
   for (const row of [...result.meta.conflicts]) {
     if (row.kind !== 'plan') continue
     const pair = completionConflict(result.meta, merged.data, row, remote)
@@ -473,7 +419,7 @@ export async function syncBook(
     ...result.meta,
     transfers: meta.transfers,
     blockedTransfers: meta.blockedTransfers,
-    dirty: !!result.meta.conflicts.length || result.meta.legacyMissing,
+    dirty: !!meta.blockedTransfers || !!result.meta.conflicts.length || result.meta.legacyMissing,
     synced: result.meta.legacyMissing ? start.meta?.synced : Date.now(),
     queue: meta.queue,
   }
@@ -512,11 +458,8 @@ export async function syncBook(
       !meta.conflicts.some((c) => c.kind === 'entry' && c.id === r.id) &&
       merged.data.entries.some((e) => !e.private && e.id === r.id),
   )
-  const completedReleases = releaseIds.size ? confirmedReleases() : new Set<string>()
-  const releaseCopies = next.releaseCopies?.filter((copy) => !completedReleases.has(copy.id))
-  if (releaseCopies?.length) meta.dirty = true
-  let shelves = next.shelves
-  if (meta.importing && !meta.conflicts.length && !meta.removed.length && !meta.legacyMissing) {
+  let shelves = start.shelves
+  if (meta.importing && !meta.transfers && !meta.conflicts.length && !meta.removed.length && !meta.legacyMissing) {
     const guest = shelves?.local
     if (guest && await fingerprint(guest) === meta.importing) {
       shelves = { ...shelves, local: {
@@ -526,7 +469,7 @@ export async function syncBook(
     }
     meta.importing = undefined
   }
-  return { ...next, ...merged, meta, releaseCopies, shelves }
+  return { ...start, ...merged, meta, shelves }
 }
 
 export async function resolveConflict(s: Journal, row: Row, useRemote: boolean, editText?: string) {
@@ -546,103 +489,4 @@ export async function resolveConflict(s: Journal, row: Row, useRemote: boolean, 
     merged.data.entries = merged.data.entries.map((e) => (e.id === row.id ? { ...e, text: editText } : e))
   }
   return { ...s, ...merged, meta: result.meta }
-}
-
-export async function previewVault(s: Journal, code: string, create: boolean, importGuest: boolean, valid = () => true) {
-  const session = s.session!
-  const remote = await request<Response>('sync', {}, session)
-  const envelope = remote.items.find((r) => r.kind === 'envelope' && r.id === 'root')
-  let vault = remote.items.find((r) => r.kind === 'vault' && r.id === 'root')
-  if (create && (envelope || vault)) throw Error('已有私密区，请输入原恢复码')
-  const user = session.userId
-  let key: string
-  let invitation: Row | undefined
-  let registration: string | undefined
-  if (create) {
-    key = await importKey()
-    registration = recoveryCode()
-  } else {
-    type Access = { key: string; proof: string; until?: number }
-    let recovered: Access | string
-    try {
-      if (!envelope) throw Error('请核对恢复码')
-      recovered = await openSealed<Access | string>(envelope, code, user)
-    } catch (error) {
-      invitation = remote.items.find((r) => r.kind === 'envelope' && r.id === session.deviceId)
-      if (!invitation) throw error
-      const temp = await openSealed<Access>(invitation, code, user)
-      if (!temp.until || temp.until < Date.now()) throw Error('授权码已过期')
-      recovered = temp
-    }
-    if (typeof recovered === 'string') {
-      // Upgrade an existing recovery envelope only after opening it locally.
-      key = recovered
-      registration = recoveryCode()
-    } else {
-      key = recovered.key
-      if (!recovered.proof) throw Error('请使用恢复码重新验证')
-      // A preview can consume the grant before its reply arrives. The sealed
-      // envelope remains usable to open an already authorized vault.
-      if (!vault) {
-        if (!valid()) throw Error('私密资料已变化，请重新预览')
-        const unlocked = await request<Response>('sync', { vaultProof: recovered.proof }, session)
-        vault = unlocked.items.find((r) => r.kind === 'vault' && r.id === 'root')
-      }
-    }
-    if (!vault || vault.deleted) throw Error('未找到可恢复的私密资料，已保留本机记录')
-  }
-  const local = privateBook(s)
-  const shelves = { ...s.privateShelves }
-  const incoming = vault ? await openSealed<SealedBook>(vault, key, user) : undefined
-  if (!valid()) throw Error('私密资料已变化，请重新预览')
-  const guest = importGuest ? shelves.local : undefined
-  const guestRows = guest ? bookRows(guest.data) : []
-  const localRows = bookRows(local.data)
-  const first = importReview(guestRows, localRows).filter((item) => !item.similar)
-  const combineGuest = (decisions: Decisions): SealedBook => ({
-    data: rowsBook(mergeImport(guestRows, localRows, first, decisions)),
-    omitted: [...new Set([...local.omitted, ...(guest?.pref.omitted || [])])],
-  })
-  const review = (decisions: Decisions) => {
-    const current = combineGuest(decisions)
-    return reviewSecret(undefined, current, incoming ?? { data: blank().data, omitted: [] })
-  }
-  return { key, registration, envelope, invitation, vault, incoming, first, review, shelves, hasGuest: !!guest }
-}
-
-export async function enableVault(
-  s: Journal, code: string, create: boolean, importGuest: boolean,
-  preview?: Awaited<ReturnType<typeof previewVault>>,
-  first: Decisions = {}, choices: Decisions = {}, valid = () => true,
-) {
-  const session = s.session!
-  const { key, registration, envelope, invitation, vault, incoming, review, shelves, hasGuest } =
-    preview ?? await previewVault(s, code, create, importGuest, valid)
-  const book = resolveSecret(review(first), choices)
-  const changes: Change[] = []
-  if (invitation)
-    changes.push(await encryptedChange(
-      'envelope', session.userId, invitation.version, { expired: true }, await importKey(), invitation.id,
-    ))
-  if (registration) changes.push(await encryptedChange('envelope', session.userId, envelope?.version || 0, { key, proof: registration }, code))
-  if (registration || !incoming || canonical(incoming) !== canonical(book))
-    changes.push(await encryptedChange('vault', session.userId, vault?.version || 0, book, key))
-  if (!valid()) throw Error('资料已变化，请重新确认')
-  const saved = await request<Response>('sync', { changes, registerVault: registration }, session)
-  const row = saved.items.find((r) => r.kind === 'vault' && r.id === 'root')
-  if (saved.conflicts.length || !row || canonical(await openSealed<SealedBook>(row, key, session.userId)) !== canonical(book))
-    throw Error('资料已变化，请重新确认')
-  const profile = await request<Profile>('me', {}, session)
-  if (profile.userId !== session.userId || profile.deviceId !== session.deviceId || !profile.vaultAuthorized)
-    throw Error('私密设备授权尚未确认，已保留原资料')
-  if (!valid()) throw Error('资料已变化，请重新确认')
-  if (hasGuest) shelves.local = { ...shelves.local, data: blank().data, pref: { ...shelves.local.pref, omitted: [] } }
-  return {
-    ...withPrivate(s, book), privateShelves: shelves,
-    secret: { key, deviceId: session.deviceId, version: row.version, previous: book },
-  }
-}
-async function importKey() {
-  const raw = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'])
-  return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('raw', raw))))
 }

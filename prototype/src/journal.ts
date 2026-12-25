@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Data, Entry } from './types'
 import { canonical, fresh, publicRows, recordDeletions, type Session, type Replica } from './replica'
-import type { Secret } from './vaultSync'
 import type { ProviderState } from './provider'
 import { seed } from './model'
 import { isNative, native } from './native'
@@ -27,18 +26,13 @@ const prefInit = {
 }
 type Prefs = typeof prefInit
 type Shelf = { data: Data; pref: Prefs; drafts: Entry[]; meta?: Replica; providers?: ProviderState }
-type Release = { id: string; original: Entry }
 type PrivateShelf = Pick<Shelf, 'data' | 'pref' | 'drafts'> & {
-  secret?: Secret
   importDraft?: string
-  releaseCopies?: Release[]
   transferTargets?: Record<string, string>
 }
 export type Journal = Shelf & {
   session?: Session
   shelves?: Record<string, Shelf>
-  secret?: Secret
-  releaseCopies?: Release[]
   transferTargets?: Record<string, string>
   importDraft?: string
   privateShelves?: Record<string, PrivateShelf>
@@ -83,7 +77,7 @@ export async function loadJournal(): Promise<Journal> {
 
 // Never send a private draft, review choice or reference to the ordinary file.
 export function partition(state: Journal, priv: boolean): Journal {
-  const { data, pref, drafts, session, shelves, secret, privateShelves, importDraft, meta, providers } = state
+  const { data, pref, drafts, session, shelves, privateShelves, importDraft, meta, providers } = state
   const include = (value: { private?: boolean }) => !!value.private === priv
   const entries = data.entries.filter(include)
   const ids = new Set(entries.map((entry) => entry.id))
@@ -96,7 +90,7 @@ export function partition(state: Journal, priv: boolean): Journal {
   const reviewCovers = data.reviewCovers?.filter(include)
   const omitted = pref.omitted.filter((k) => ids.has(k.replace(/^\d{4}(-\d{2})?-/, '')))
   const extra = priv
-    ? { secret, privateShelves, importDraft, releaseCopies: state.releaseCopies, transferTargets: state.transferTargets }
+    ? { privateShelves, importDraft, transferTargets: state.transferTargets }
     : { session, shelves, meta, providers }
   return {
     ...extra,
@@ -111,25 +105,27 @@ export function partition(state: Journal, priv: boolean): Journal {
   }
 }
 
-function unpack(raw: string | null, state: Journal): Journal {
+export function unpack(raw: string | null, state: Journal): Journal {
   if (!raw) return blank()
-  const parsed = JSON.parse(raw)
-  const shelves: Record<string, PrivateShelf> = parsed.byOwner ?? { local: read(raw, true) }
+  const { byOwner: shelves } = JSON.parse(raw) as { byOwner: Record<string, PrivateShelf> }
   const id = owner(state)
   const active = shelves[id] || blank()
   delete shelves[id]
   return { ...active, privateShelves: shelves }
 }
-function pack(state: Journal) {
+export function pack(state: Journal) {
   const { privateShelves, ...privateData } = partition(state, true)
-  return JSON.stringify({ byOwner: { ...privateShelves, [owner(state)]: privateData } })
+  const transferTargets = Object.fromEntries(Object.entries(privateData.transferTargets ?? {})
+    .filter(([id]) => state.meta?.transfers?.[id]))
+  return JSON.stringify({ byOwner: {
+    ...privateShelves,
+    [owner(state)]: { ...privateData, transferTargets: Object.keys(transferTargets).length ? transferTargets : undefined },
+  } })
 }
 export function join(a: Journal, b: Journal): Journal {
   const reviewCovers = [...(a.data.reviewCovers ?? []), ...(b.data.reviewCovers ?? [])]
   return {
     ...a,
-    secret: a.session && b.secret?.deviceId === a.session.deviceId ? b.secret : undefined,
-    releaseCopies: b.releaseCopies,
     transferTargets: b.transferTargets,
     importDraft: b.importDraft,
     privateShelves: b.privateShelves,
@@ -142,17 +138,6 @@ export function join(a: Journal, b: Journal): Journal {
     pref: { ...a.pref, omitted: [...a.pref.omitted, ...b.pref.omitted] },
     drafts: [...a.drafts, ...b.drafts],
   }
-}
-
-// Device-local only. The locked journal can warn at logout without retaining
-// the type, count, IDs or content of outstanding changes.
-export function markPendingReview(state: Journal): Journal {
-  if (!state.session) return state
-  const { data, pref } = partition(state, true)
-  const needsReview = !!(state.releaseCopies?.length || state.secret?.conflict ||
-    (state.secret && canonical(state.secret.previous) !== canonical({ data, omitted: pref.omitted })))
-  if (!!state.meta?.needsReview === needsReview) return state
-  return { ...state, meta: { ...(state.meta || fresh()), needsReview: needsReview || undefined } }
 }
 
 export function useJournal(start: Journal, notify: (text: string) => void) {
@@ -247,13 +232,13 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
   const unlock = () =>
     enqueue(async (version) => {
       if (!isNative || unlocked.current) return
-      const secret = unpack((await native('unlock')).vault, current.current)
+      const privateData = unpack((await native('unlock')).vault, current.current)
       if (version !== epoch.current) {
         await native('lock')
         return
       }
       unlocked.current = true
-      show(join(current.current, secret))
+      show(join(current.current, privateData))
     })
 
   function lock() {
@@ -285,19 +270,18 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           if (!switching && next.importDraft && (ephemeral || unlocked.current))
             next = { ...next, importDraft: reconcileImport(next.importDraft, next.data.entries) }
         }
-        if (
-          !switching &&
-          next.session &&
-          next.meta === base.meta &&
+        const checkOrdinary = !switching && next.session && userEdit &&
           (next.data !== base.data || next.pref !== base.pref)
-        ) {
+        const beforeRows = checkOrdinary ? publicRows(base.data, base.pref) : []
+        const afterRows = checkOrdinary ? publicRows(next.data, next.pref) : []
+        if (checkOrdinary && canonical(beforeRows) !== canonical(afterRows)) {
           const meta = base.meta || fresh()
           const queue = new Set(meta.queue)
           const old = new Map(base.data.entries.map((e) => [e.id, e]))
           const visible = new Set(next.data.entries.filter((e) => !e.private).map((e) => e.id))
           if (meta.cloud && !meta.optOut && !next.providers?.allowed)
             for (const e of next.data.entries) if (!e.private && !old.has(e.id)) queue.add(e.id)
-          const deletions = recordDeletions(meta, publicRows(base.data, base.pref), publicRows(next.data, next.pref))
+          const deletions = recordDeletions(meta, beforeRows, afterRows)
           const moved = base.data.entries.filter((e) => !e.private && !visible.has(e.id))
           const newPrivate = next.data.entries.filter((e) => e.private && !old.has(e.id))
           // The editor assigns a new ID during its single-record cross-partition save.
@@ -324,7 +308,6 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
             },
           }
         }
-        if (!switching && (ephemeral || unlocked.current || !isNative)) next = markPendingReview(next)
         if (!switching && next.providers && next.data !== base.data && next.providers === base.providers) {
           const old = new Map(base.data.entries.map((e) => [e.id, e]))
           const visible = new Map(next.data.entries.filter((e) => !e.private).map((e) => [e.id, e]))
@@ -360,7 +343,8 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
             ? needsVault
               ? JSON.stringify({ byOwner: base.privateShelves || {} })
               : undefined
-            : unlocked.current || ephemeral
+            : (unlocked.current || ephemeral) &&
+                canonical(partition(next, true)) !== canonical(partition(base, true))
               ? pack(next)
               : undefined
           await native('save', { ordinary: text, vault })

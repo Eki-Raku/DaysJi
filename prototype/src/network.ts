@@ -146,7 +146,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
       let reconciled = false
       let profile: Profile | undefined
       const updated = await syncBook(before, valid, (confirmed, total) => {
-        // Early returns for privacy and vault reconciliation may save a partial snapshot.
+        // Early returns for ordinary-copy withdrawal may save a partial snapshot.
         reconciled = true
         if (valid() && total > 1000) setProgress('同步中 · ' + confirmed + ' / ' + total)
       }, async (session) => (profile = await loadProfile(session)))
@@ -258,7 +258,7 @@ export function useNetwork(journal: ReturnType<typeof useJournal>) {
     scheduled.current = id
     return () => clearTimeout(id)
   }
-  useEffect(scheduleSync, [journal.session, rev, !!journal.secret])
+  useEffect(scheduleSync, [journal.session, rev])
   // Clearing dirty/optOut after a successful upload must not trigger a second sync.
   useEffect(() => {
     if (journal.meta?.dirty || journal.meta?.optOut) return scheduleSync()

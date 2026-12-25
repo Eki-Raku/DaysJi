@@ -1,6 +1,5 @@
 // Deterministic fixtures for Node and both simulator WebViews. No storage, network or host bridge.
 import { importReview, mergeImport } from '../src/syncReview'
-import { reviewSecret, resolveSecret } from '../src/vaultSync'
 import { fresh, reconcile, completionConflict } from '../src/replica'
 import { buildSavedPlan, applyPlanCompletion, completionRecordId, getCompletionCandidates,
   snoozeTime, getTodaySections } from '../src/planRules'
@@ -31,11 +30,6 @@ export async function sprintChecks() {
   const merged = mergeImport(local, target, reviews, decisions(reviews))
   check('ordinary merge', merged.length === 1 && ['甲','乙'].every(x =>
     merged[0].value.text.includes(x) && merged[0].value.tags.includes(x)))
-  const book = text => ({ data: { entries: [{ ...record('s',text), private: true }], chains: [], plans: [] }, omitted: [] })
-  const secret = reviewSecret(book('原始'), book('甲版'), book('乙版'))
-  const joined = resolveSecret(secret, decisions(secret.reviews)).data.entries
-  check('private merge', joined.length === 1 && joined[0].private && ['甲版','乙版'].every(x => joined[0].text.includes(x)))
-
   const p = { id: 'p', title: '换芯', action: '换芯', object: '净水器', mode: '固定', anchor: '2026-01-31',
     due: '2026-02-28', clock: '09:00', advance: 0, unit: '个月', n: 1, completed: [] }
   const moved = buildSavedPlan({ ...p, existing: p, scope: 'current', due: '2026-02-20' })

@@ -4,7 +4,7 @@ import { useOperation } from './operation'
 import { partition } from './journal'
 import { FileDown, Moon, Bell, LockKeyhole, Sparkles, RotateCcw, Fingerprint, Info } from 'lucide-react'
 import { useApp, type Layer } from './store'
-import { Account, DeviceNotifications, Recovery } from './Account'
+import { Account, DeviceNotifications } from './Account'
 import { receivesNotifications } from './reminderTargets'
 import { Providers } from './AiService'
 import { UserRound, Settings2 } from 'lucide-react'
@@ -30,7 +30,6 @@ export function Settings({ layer: l }: { layer: Layer }) {
   if (l.page === 'export') return <ExportRecords />
   if (l.page === 'account') return <Account />
   if (l.page === 'providers') return <Providers key={l.id} editId={l.id} />
-  if (l.page === 'recovery') return <Recovery />
   if (l.page === 'preferences')
     return (
       <Sheet title="通知偏好">
@@ -145,7 +144,7 @@ export function Settings({ layer: l }: { layer: Layer }) {
           <h2>解锁私密区</h2>
           <p>
             {isNative
-              ? '验证设备身份后查看，切到后台自动锁定。未开启私密同步时，卸载将丢失本机私密记录。'
+              ? '私密记录仅保存在本机，验证设备身份后查看，切到后台自动锁定。卸载会丢失本机私密记录。'
               : '网页演示不含加密，刷新后清空，请勿输入真实隐私。'}
           </p>
           <button className="primary full" onClick={() => zone(true)}>
@@ -255,7 +254,7 @@ function ExportRecords() {
     <Sheet title="导出记录">
       <div className="settings-root account">
         <span className="settings-scope">{journal.session?.email || '本机记录'}</span>
-        <p className="hint">仅导出已保存的原文、日期与分类，不含草稿、照片、计划、密钥及恢复码。</p>
+        <p className="hint">仅导出已保存的原文、日期与分类，不含草稿、照片、计划和服务密钥。</p>
         <div className="settings-actions">
           <button className="primary full" disabled={busy} onClick={() => save(false)}>
             导出普通记录

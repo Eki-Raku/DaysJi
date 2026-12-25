@@ -17,15 +17,14 @@ const { outputFiles: [module] } = await build({
   stdin: {
     resolveDir: new URL('..', import.meta.url).pathname,
     contents: `
-      export { blank, partition } from './src/journal'
-      export { signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict, previewVault, enableVault, privateBook, withPrivate } from './src/sync'
+      export { blank, partition, pack, unpack, join } from './src/journal'
+      export { signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict } from './src/sync'
       export { recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId } from './src/replica'
       export { applyPlanCompletion, applyPlanSkip, completionRecordId, snoozeLabel, snoozeTime } from './src/planRules'
       export { planOccurrence } from './src/model'
       export { planTime, candidates } from './src/offlineRules'
       export { notificationSchedule } from './src/reminderTargets'
       export { reviewCover, reviewCoverIcon, saveReviewCover } from './src/reviewRules'
-      export { encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret } from './src/vaultSync'
     `,
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic',
@@ -33,12 +32,10 @@ const { outputFiles: [module] } = await build({
 const bundled = { exports: {} }
 new Function('module', 'exports', module.text)(bundled, bundled.exports)
 const {
-  blank, partition, signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict,
-  previewVault, enableVault, privateBook, withPrivate,
+  blank, partition, pack, unpack, join, signIn, signOut, prepareImport, previewImport, syncBook, resolveConflict,
   recordDeletions, publicRows, fresh, completionConflict, reconcile, keyOf, reviewCoverId,
   applyPlanCompletion, applyPlanSkip, completionRecordId, snoozeLabel, snoozeTime, planOccurrence, planTime, candidates, notificationSchedule,
   reviewCover, reviewCoverIcon, saveReviewCover,
-  encryptedChange, openSealed, recoveryCode, reviewSecret, resolveSecret,
 } = bundled.exports
 const user = { userId: 'account', deviceId: 'device-a', token: 'fixture', email: 'fixture@example.test' }
 const make = (id, text, date = '2026-04-05') => ({ id, text, date, time: '', tags: [], action: '', object: '' })
@@ -51,7 +48,7 @@ function mock(initial = [], options = {}) {
   endpoint = ({ op, body }) => {
     if (op === 'me') {
       if (options.offline) throw Error('模拟断网')
-      return { ...user, deviceId: options.deviceId || user.deviceId, vaultAuthorized: options.authorized, ai: false }
+      return { ...user, deviceId: options.deviceId || user.deviceId, ai: false }
     }
     if (op === 'ai/results') return { items: [] }
     if (op === 'ai/consent') {
@@ -59,7 +56,10 @@ function mock(initial = [], options = {}) {
       return {}
     }
     assert.equal(op, 'sync')
+    assert.ok(Object.keys(body).every((key) => key === 'changes'))
     const changes = body.changes || []
+    assert.ok(changes.every((change) =>
+      ['entry', 'plan', 'chain', 'preferences'].includes(change.kind) && !change.value?.private))
     assert.ok(changes.length <= 1000)
     const conflicts = changes.flatMap((change) => {
       const current = records.get(keyOf(change))
@@ -67,8 +67,8 @@ function mock(initial = [], options = {}) {
     })
     if (conflicts.length) return { conflicts, items: [...records.values()] }
     if (changes.length) batches.push(changes)
-    for (const { opId, base, ...change } of changes)
-      records.set(keyOf(change), { ...change, version: base + 1 })
+    for (const { opId, base, withdraw, ...change } of changes)
+      records.set(keyOf(change), { ...change, version: base + 1, ...(withdraw && { withdrawn: true }) })
     if (changes.length && options.drop) {
       options.drop = false
       throw Error('模拟回执丢失')
@@ -122,7 +122,7 @@ test('封面图标按月份、年份和事件链独立保存，重载和另一�
   assert.equal(icon((await sync({ ...restored, data: editedAgain })).data, 'period', '2026-04'), 'plant')
 })
 
-test('私密封面图标只进入私密分区，同期普通封面与密文恢复独立', async () => {
+test('私密封面图标只进入私密分区，同期普通封面可独立同步', async () => {
   const state = blank()
   const target = '2026-04'
   const id = await reviewCoverId('period', target)
@@ -140,29 +140,14 @@ test('私密封面图标只进入私密分区，同期普通封面与密文恢�
   assert.deepEqual(partition(state, false).data.reviewCovers, [publicCover])
   assert.deepEqual(partition(state, true).data.reviewCovers, [privateCover, chainCover])
   assert.deepEqual(publicRows(state.data, state.pref), publicRows(ordinary, state.pref))
-  const variant = privateBook({ ...state, data: { ...state.data,
-    reviewCovers: [{ ...privateCover, icon: 'books' }, chainCover] } })
-  const conflict = reviewSecret(undefined, privateBook(state), variant)
-  assert.equal(conflict.reviews.length, 1)
-  const coverKey = conflict.reviews[0].key
-  assert.throws(() => resolveSecret(conflict, { [coverKey]: 'both' }), /同一封面/)
-  for (const [choice, icon] of [['local', 'heart'], ['remote', 'books']]) {
-    const choiceState = withPrivate(state, resolveSecret(conflict, { [coverKey]: choice }))
-    assert.equal(reviewCoverIcon(reviewCover(choiceState.data, 'period', target, true)), icon)
-  }
-  const local = privateBook(state)
-  const empty = privateBook(blank())
-  const key = recoveryCode()
-  const row = { ...await encryptedChange('vault', user.userId, 0, local, key), version: 1 }
-  const incoming = await openSealed(row, key, user.userId)
-  const restored = withPrivate({ ...state, data: ordinary }, resolveSecret(reviewSecret(undefined, empty, incoming), {}))
-  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'period', target, false)), 'cup')
-  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'period', target, true)), 'heart')
-  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'chain', chain.id, true)), 'books')
-  assert.equal(reviewCoverIcon(reviewCover(restored.data, 'chain', chain.id, false)), undefined)
-  const changed = { data: saveReviewCover(local.data, { ...privateCover, icon: null }, 'heart'), omitted: [] }
-  const reconciled = resolveSecret(reviewSecret(local, local, changed), {})
-  assert.equal(reviewCover(reconciled.data, 'period', target, true).icon, null)
+  const locked = { ...partition(state, false), session: user }
+  const disk = pack({ ...state, session: user })
+  const { batches } = mock()
+  const synced = await sync(locked)
+  assert.deepEqual(synced.data.reviewCovers, [publicCover])
+  const reopened = join(synced, unpack(disk, synced))
+  assert.deepEqual(partition(reopened, true).data.reviewCovers, [privateCover, chainCover])
+  assert.equal(batches.flat().filter((change) => change.kind === 'chain').length, 1)
 })
 
 test('首次提交已收、回执丢失、删除后从持久状态重试只产生墓碑', async () => {
@@ -224,42 +209,36 @@ test('超过 1000 条合入在回执丢失后从服务已确认记录续跑，�
   assert.equal(done.shelves.local.data.entries.length, 0)
 })
 
-test('普通转私密锁定、断网和换设备均不发删除，成功需同时确认密文与迁移墓碑', async () => {
+test('普通转私密在锁定和回执丢失后只撤回普通副本，本机私密原文可重新打开', async () => {
   const plain = make('ordinary', '普通原文')
   const privateEntry = { ...make('new-private', '私密原文'), private: true }
-  const key = recoveryCode()
-  const before = book([])
-  const vault = { ...await encryptedChange('vault', user.userId, 0, before, key), version: 1 }
-  const opts = { authorized: true }
-  const { batches, records } = mock([row(plain), vault], opts)
-  const locked = { ...blank(), session: user, meta: {
-    ...fresh(), dirty: true, transfers: { ordinary: true }, deletions: { 'entry/ordinary': true }, synced: 123,
-  } }
-  assert.equal((await sync(locked)).meta.synced, 123)
-  const optedOut = await sync({ ...locked, meta: { ...locked.meta, cloud: true, optOut: true } })
-  assert.equal(opts.consent, false)
-  assert.equal(optedOut.meta.optOut, false)
-  assert.equal(optedOut.meta.transfers.ordinary, true)
+  const unrelated = make('other', '普通独立记录')
+  const opts = { offline: true }
+  const { batches, records } = mock([row(plain)], opts)
+  const unlocked = { ...blank(), session: user, data: book([privateEntry, unrelated]).data, meta: {
+    ...fresh(), dirty: true, transfers: { ordinary: true }, deletions: { 'entry/ordinary': true },
+    synced: 123, cloud: true, optOut: true,
+  }, transferTargets: { ordinary: privateEntry.id } }
+  const disk = pack(unlocked)
+  const locked = JSON.parse(JSON.stringify(partition(unlocked, false)))
+  assert.doesNotMatch(JSON.stringify(locked), /new-private|私密原文/)
+  await assert.rejects(sync(locked), /断网/)
   assert.equal(batches.length, 0)
-  const unlocked = { ...locked, data: book([privateEntry]).data, transferTargets: { ordinary: privateEntry.id },
-    secret: { key, version: 1, previous: before, deviceId: user.deviceId } }
-  opts.offline = true
-  await assert.rejects(sync(unlocked), /断网/)
   opts.offline = false
-  assert.equal((await sync({ ...unlocked, secret: { ...unlocked.secret, deviceId: 'revoked' } })).secret, undefined)
-  opts.authorized = false
-  assert.equal((await sync(unlocked)).secret, undefined)
-  assert.equal(batches.length, 0)
-  opts.authorized = true
   opts.drop = true
-  await assert.rejects(sync(unlocked), /回执丢失/)
-  assert.deepEqual(batches[0].map((item) => item.kind), ['vault', 'entry'])
-  assert.equal(records.get('entry/ordinary').privacyTransfer, true)
-  assert.deepEqual(await openSealed(records.get('vault/root'), key, user.userId), book([privateEntry]))
-  const confirmed = await sync(unlocked)
+  await assert.rejects(sync(locked), /回执丢失/)
+  assert.deepEqual(batches[0].map(({ kind, id, value, deleted }) => ({ kind, id, value, deleted })),
+    [{ kind: 'entry', id: 'ordinary', value: null, deleted: true }])
+  assert.equal(records.get('entry/ordinary').withdrawn, true)
+  const confirmed = await sync(locked)
+  assert.equal(opts.consent, false)
+  assert.equal(confirmed.meta.optOut, false)
   assert.equal(confirmed.meta.transfers, undefined)
-  assert.equal(confirmed.transferTargets, undefined)
   assert.equal(batches.flat().filter((change) => change.id === 'ordinary').length, 1)
+  assert.deepEqual(records.get('entry/other').value, unrelated)
+  assert.deepEqual(join(confirmed, unpack(disk, confirmed)).data.entries, [unrelated, privateEntry])
+  const otherDevice = await sync({ ...blank(), session: user, meta: fresh() })
+  assert.deepEqual(otherDevice.data.entries, [unrelated])
 })
 
 test('转私密与计划删除同批到达时首轮保存立即撤掉旧标题，不影响保留计划', async () => {
@@ -267,7 +246,7 @@ test('转私密与计划删除同批到达时首轮保存立即撤掉旧标题�
   const plan = { id: 'p', title: '不应出现', source: 'e' }
   const keep = { ...plan, id: 'other', title: '保留' }
   const conflict = { kind: 'plan', id: 'p', version: 1, deleted: false, value: plan }
-  mock([{ ...row(old, 2), value: null, deleted: true, privacyTransfer: true },
+  mock([{ ...row(old, 2), value: null, deleted: true, withdrawn: true },
     { ...conflict, version: 2, value: null, deleted: true }])
   const got = await sync({ ...blank(), session: user, meta: { ...fresh(), conflicts: [conflict] },
     data: { entries: [old], plans: [plan, keep], chains: [] } })
@@ -280,7 +259,7 @@ test('转私密与计划删除同批到达时首轮保存立即撤掉旧标题�
 test('接收普通迁移墓碑时孤立改写不会出现在冲突、旧副本或同步上传', async () => {
   const old = make('e', '旧原文')
   const local = make('e', '孤立改写')
-  const tombstone = { ...row(old, 2), value: null, deleted: true, privacyTransfer: true }
+  const tombstone = { ...row(old, 2), value: null, deleted: true, withdrawn: true }
   const meta = { ...fresh(), removed: [old], results: [{ id: 'e', evidence: old.text }] }
   const { batches } = mock([tombstone])
   const state = { ...blank(), session: user, data: { ...blank().data, entries: [local] }, meta }
@@ -291,18 +270,6 @@ test('接收普通迁移墓碑时孤立改写不会出现在冲突、旧副本�
   assert.deepEqual(batches, [])
   const reconciled = await reconcile([row(local)], [tombstone], meta, 'test')
   assert.deepEqual([reconciled.merged, reconciled.meta.removed], [[], []])
-})
-
-test('私密恢复按项保留异版并继续合入无冲突条目', () => {
-  const privateEntry = (id, text) => ({ ...make(id, text), private: true })
-  const local = book([privateEntry('same', '本机版'), privateEntry('only-local', '本机其他')])
-  const remote = book([privateEntry('same', '云端版'), privateEntry('only-remote', '云端其他')])
-  const review = reviewSecret(undefined, local, remote)
-  assert.deepEqual(review.reviews.map((item) => item.key), ['entry/same'])
-  assert.throws(() => resolveSecret(review, {}), /逐项/)
-  const result = resolveSecret(review, { 'entry/same': 'both' })
-  assert.deepEqual(result.data.entries.map((e) => e.text).sort(), ['云端其他', '云端版', '本机其他', '本机版'])
-  assert.equal(new Set(result.data.entries.map((e) => e.id)).size, 4)
 })
 
 test('同一期关联不同原文时对照实际日和对应下期，异日由用户确认', async () => {
@@ -346,26 +313,6 @@ test('升级前缺失的普通来源无法区分删除和转私密时，等待�
   assert.equal(got.meta.synced, 123)
   assert.deepEqual(got.data.entries, [])
   assert.equal(batches.flat().some((change) => change.id === original.id), false)
-})
-
-test('私密恢复预览无写入，确认云端密文及当前设备授权后才安装能力', async () => {
-  const password = recoveryCode()
-  const key = recoveryCode()
-  const privateEntry = (text) => ({ ...make('private', text), private: true })
-  const cloud = book([privateEntry('云端私密')])
-  const envelope = { ...await encryptedChange('envelope', user.userId, 0, key, password), version: 1 }
-  const vault = { ...await encryptedChange('vault', user.userId, 0, cloud, key), version: 1 }
-  const state = { ...blank(), session: user, data: book([privateEntry('本机私密')]).data }
-  const { batches, records } = mock([envelope, vault], { authorized: true })
-  const checked = await previewVault(state, password, false, false)
-  assert.equal(checked.review({}).reviews.length, 1)
-  assert.deepEqual(batches, [])
-  await assert.rejects(enableVault(state, password, false, false, checked), /逐项/)
-  const restored = await enableVault(state, password, false, false, checked, {}, { 'entry/private': 'both' })
-  assert.equal(restored.secret.deviceId, user.deviceId)
-  assert.equal(restored.data.entries.length, 2)
-  const saved = await openSealed(records.get('vault/root'), key, user.userId)
-  assert.equal(saved.data.entries.length, 2)
 })
 
 test('固定月改期后双端异日完成，下一期一致仍待确认，双向选择后重试只生效一次', async () => {
@@ -458,4 +405,25 @@ test('固定月提前、完成和跳过后，排程不再出现旧提醒时刻',
   assert.deepEqual(queueDays(adjusted), ['2026-02-20T00:00:00.000Z'])
   assert.deepEqual(queueDays(completion), ['2026-03-31T00:00:00.000Z'])
   assert.deepEqual(queueDays(applyPlanSkip(adjusted, early)), ['2026-03-31T00:00:00.000Z'])
+})
+
+test('旧云端私密条目和私密标记行不参与本机合入、同步或删除', async () => {
+  const legacy = [
+    { kind: 'vault', id: 'root', version: 7, deleted: false, value: { ciphertext: 'legacy-vault' } },
+    { kind: 'envelope', id: 'root', version: 4, deleted: false, value: { ciphertext: 'legacy-envelope' } },
+    row({ ...make('private-row', '不得接收'), private: true }),
+  ]
+  const ordinary = make('ordinary', '正常记录')
+  const mockCloud = mock([...legacy, row(ordinary)])
+  const empty = blank()
+  assert.deepEqual(previewImport(empty, user, [...legacy, row(ordinary)]).server, [row(ordinary)])
+  const current = { ...empty, session: user, meta: {
+    ...fresh(), versions: { 'vault/root': { version: 7, hash: 'legacy' } },
+    deletions: { 'envelope/root': true },
+  } }
+  const pulled = await sync(current)
+  assert.deepEqual(pulled.data.entries, [ordinary])
+  assert.equal(pulled.meta.versions['vault/root'], undefined)
+  assert.ok(mockCloud.batches.flat().every((change) => change.kind === 'preferences'))
+  for (const record of legacy) assert.deepEqual(mockCloud.records.get(keyOf(record)), record)
 })

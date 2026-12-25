@@ -1,7 +1,7 @@
 import { today } from './model.ts'
 import { isFutureEntryDate, isUnoccurredText } from './composerLogic.ts'
-import type { Data, Entry } from './types'
-import { canonical, isReviewCoverRow, keyOf, readReviewCovers, reviewCoverRows, type Row } from './replica'
+import type { Entry } from './types'
+import { canonical, isReviewCoverRow, keyOf, type Row } from './replica'
 
 export type Decision = 'local' | 'remote' | 'both' | 'merge'
 export type Review = { key: string; local?: Row; remote?: Row; similar?: boolean }
@@ -132,24 +132,4 @@ export function mergedPreviews(reviews: Review[], choices: Decisions) {
     if (key && row.value) previews.set(key, (row.value as Entry).text)
   }
   return previews
-}
-
-export function bookRows(data: Data): Row[] {
-  const rows = (['entries', 'plans', 'chains'] as const).flatMap<Row>((part) =>
-    data[part].map((value) => ({
-      kind: part === 'entries' ? 'entry' : part === 'plans' ? 'plan' : 'chain',
-      id: value.id, value, version: 0, deleted: false,
-    })),
-  )
-  return [...rows, ...reviewCoverRows(data.reviewCovers)]
-}
-
-export function rowsBook(rows: Row[]): Data {
-  const live = rows.filter((r) => !r.deleted && r.value)
-  return {
-    entries: live.filter((r) => r.kind === 'entry').map((r) => r.value as Data['entries'][number]),
-    plans: live.filter((r) => r.kind === 'plan').map((r) => r.value as Data['plans'][number]),
-    chains: live.filter((r) => r.kind === 'chain' && !isReviewCoverRow(r)).map((r) => r.value as Data['chains'][number]),
-    ...readReviewCovers(live),
-  }
 }

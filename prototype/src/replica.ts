@@ -4,7 +4,6 @@ import { isMotif, motifLabels } from './composerLogic.ts'
 export type Session = { provider?: 'google'; token: string; userId: string; email: string; deviceId: string }
 export type Profile = Omit<Session, 'token'> & {
   devices: { id: string; name: string }[]
-  vaultAuthorized?: boolean
   ai: boolean
   aiEpoch?: number
   configured: boolean
@@ -36,7 +35,11 @@ export type Flags = {
   timeZone?: string
   deviceIds?: string[]
 }
-type Kind = 'entry' | 'plan' | 'chain' | 'preferences' | 'vault' | 'envelope'
+const kinds = ['entry', 'plan', 'chain', 'preferences'] as const
+type Kind = typeof kinds[number]
+const isOrdinaryKind = (kind: string): kind is Kind => kinds.some((ordinary) => ordinary === kind)
+export const isOrdinaryRow = (row: Pick<Row, 'kind' | 'value'>) =>
+  isOrdinaryKind(row.kind) && !(row.value as { private?: boolean } | null)?.private
 export type Row = {
   kind: Kind
   id: string
@@ -45,9 +48,13 @@ export type Row = {
   value: object | null
   device?: string
   timestamp?: number
-  privacyTransfer?: boolean
+  withdrawn?: boolean
 }
-export type Change = Omit<Row, 'version'> & { base: number; opId: string }
+export type Change = Pick<Row, 'kind' | 'id' | 'deleted' | 'value'> & {
+  base: number
+  opId: string
+  withdraw?: boolean
+}
 export type Response = { items: Row[]; conflicts: Row[] }
 export type Replica = {
   versions: Record<string, { version: number; hash: string; completed?: string[] }>
@@ -56,7 +63,6 @@ export type Replica = {
   modified?: number
   synced?: number
   dirty?: boolean
-  needsReview?: boolean
   cloud?: boolean
   aiEpoch?: number
   blockedTransfers?: Record<string, Row[]>
@@ -170,7 +176,7 @@ export function publicRows(data: Data, p: Flags): Row[] {
 }
 
 export function hydrate<T extends Flags>(rows: Row[], data: Data, pref: T) {
-  const live = rows.filter((r) => !r.deleted && r.value && !('private' in r.value && r.value.private))
+  const live = rows.filter((r) => isOrdinaryRow(r) && !r.deleted && r.value)
   function extract<T extends { id: string; private?: boolean }>(kind: Kind, all: T[]): T[] {
     const records = live.filter((r) => r.kind === kind && !isReviewCoverRow(r)).map((r) => r.value as T)
     return [...records, ...all.filter((r) => r.private)]
@@ -238,31 +244,30 @@ export async function reconcile(local: Row[], remote: Row[], meta: Replica, scop
   const changes: Change[] = [],
     conflicts: Row[] = [],
     merged: Row[] = []
-  const next = { ...meta.versions }
-  const hidden = new Set(remote.filter((r) => r.kind === 'entry' && r.deleted && r.privacyTransfer).map((r) => r.id))
-  const removed = meta.removed.filter((entry) => !hidden.has(entry.id))
-  const deletions = { ...meta.deletions }
+  const next = Object.fromEntries(Object.entries(meta.versions).filter(([key]) => isOrdinaryKind(key.split('/')[0])))
+  const hidden = new Set(remote.filter((r) => r.kind === 'entry' && r.deleted && r.withdrawn).map((r) => r.id))
+  const removed = meta.removed.filter((entry) => !entry.private && !hidden.has(entry.id))
+  const deletions = Object.fromEntries(Object.entries(meta.deletions || {}).filter(([key]) => isOrdinaryKind(key.split('/')[0])))
   let legacyMissing = false
-  const own = new Map(local.map((row) => [keyOf(row), row]))
-  const incoming = new Map(
-    remote.filter((r) => r.kind !== 'vault' && r.kind !== 'envelope').map((r) => [keyOf(r), r]),
-  )
-  const keys = [...new Set([...own.keys(), ...incoming.keys(), ...Object.keys(meta.versions), ...Object.keys(deletions)])]
+  const own = new Map(local.filter(isOrdinaryRow).map((row) => [keyOf(row), row]))
+  const incoming = new Map(remote.filter(isOrdinaryRow).map((row) => [keyOf(row), row]))
+  const keys = [...new Set([...own.keys(), ...incoming.keys(), ...Object.keys(next), ...Object.keys(deletions)])]
   for (const key of keys) {
     const here = own.get(key)
     const there = incoming.get(key)
-    const previous = meta.versions[key]
+    const previous = next[key]
     if (there && there.version < (previous?.version || 0)) throw Error('服务版本较旧，已保留本机副本')
     if (deletions[key]) {
       const pendingTransfer = key.startsWith('entry/') && meta.transfers?.[key.slice(6)]
-      if (there?.deleted && (!pendingTransfer || there.privacyTransfer)) {
+      if (there?.deleted && (!pendingTransfer || there.withdrawn)) {
         next[key] = await versionOf(there)
         delete deletions[key]
       } else {
         const [kind, ...parts] = key.split('/')
         const id = parts.join('/')
         const base = there?.version ?? 0
-        changes.push({ kind: kind as Kind, id, base, deleted: true, value: null,
+        if (!isOrdinaryKind(kind)) continue
+        changes.push({ kind, id, base, deleted: true, value: null,
           opId: await fingerprint([scope, key, base, 'delete']) })
       }
       continue

@@ -129,7 +129,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     fileprivate let index = Bundle.main.url(forResource: "index", withExtension: "html")!
     fileprivate var browser: WKWebView!
     private let veil = UIView()
-    private let store = LocalStore()
+    private let store = LocalStore.shared
     private let reminders = Reminders.shared
     private let googleAuth = GoogleAuth()
     private let updates = AppUpdates()
@@ -373,7 +373,7 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
     private static let waitForSafeFrame = """
         const sensitiveLayers = [
             '[data-vault]', '[data-private-draft]', '[data-page="ocr"]',
-            '[data-page="recovery"]', '[data-page="providers"]', '[data-page="account"]',
+            '[data-page="providers"]', '[data-page="account"]',
             '[data-page="export"]', '.photo-tab'
         ];
         const selector = event === 'lock' ? '[data-vault]' : sensitiveLayers.join(',');

@@ -173,7 +173,7 @@ def notifications(browser, platform):
         open_delayed(page, target)
         host.delete_plan()
         row = host.remote["entry", SOURCE["id"]]
-        host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, privacyTransfer=True,
+        host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, withdrawn=True,
                                                    value=None, version=row["version"] + 1)
         page.evaluate("window.releaseCloud()")
         fallback(page)
@@ -187,7 +187,7 @@ def notifications(browser, platform):
         expect(page.locator('.toast[role="status"]')).to_contain_text("完成编辑后查看提醒")
         host.delete_plan()
         row = host.remote["entry", SOURCE["id"]]
-        host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, privacyTransfer=True,
+        host.remote["entry", SOURCE["id"]] = dict(row, deleted=True, withdrawn=True,
                                                    value=None, version=row["version"] + 1)
         expect(layer.locator(".composer-textarea")).to_have_value(EDITOR)
         keep(layer)

@@ -20,14 +20,13 @@ const { outputFiles: [module] } = await build({
       export { organizePersonal } from './src/network'
       export { syncBook, resolveTransferPlan } from './src/sync'
       export { fresh, keyOf } from './src/replica'
-      export { encryptedChange, openSealed, recoveryCode } from './src/vaultSync'
     `,
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic',
 })
 const bundled = { exports: {} }
 new Function('module', 'exports', module.text)(bundled, bundled.exports)
-const { blank, organizePersonal, syncBook, resolveTransferPlan, fresh, keyOf, encryptedChange, openSealed, recoveryCode } =
+const { blank, organizePersonal, syncBook, resolveTransferPlan, fresh, keyOf } =
   bundled.exports
 const user = { userId: 'fixture', token: 'test', deviceId: 'device-a', email: 'test@example.test' }
 const entry = { id: 'ordinary', text: '上周取了相机', date: '2026-04-05', time: '', tags: ['相机'], action: '', object: '相机' }
@@ -39,21 +38,21 @@ function cloud(initialRows, options = {}) {
   const submissions = []
   mock = async (op, { op: route, body }) => {
     assert.equal(op, 'cloud')
-    if (route === 'me') return { ...user, ai: true, aiEpoch: options.epoch ?? 3, vaultAuthorized: true }
+    if (route === 'me') return { ...user, ai: true, aiEpoch: options.epoch ?? 3 }
     if (route === 'ai/results') return { items: [] }
     if (route === 'ai/run') {
       submissions.push(body)
       return {}
     }
     assert.equal(route, 'sync')
-    if (body.changes?.some((change) => change.privacyTransfer) && options.race) {
+    if (body.changes?.some((change) => change.withdraw) && options.race) {
       const plan = options.race
       options.race = undefined
       records.set(keyOf(plan), plan)
       return { items: [...records.values()], conflicts: [plan] }
     }
-    for (const { base, opId, ...change } of body.changes || [])
-      records.set(keyOf(change), { ...change, version: base + 1 })
+    for (const { base, opId, withdraw, ...change } of body.changes || [])
+      records.set(keyOf(change), { ...change, version: base + 1, ...(withdraw && { withdrawn: true }) })
     return { items: [...records.values()], conflicts: [] }
   }
   return { records, submissions }
@@ -108,34 +107,32 @@ test('同正文手改使在途回包失效，重算不会恢复清掉的对象�
   assert.deepEqual(state.providers.queue, [])
 })
 
-test('拉取之后并发出现的计划需确认，同一批才提交计划处理、密文与墓碑', async () => {
-  const key = recoveryCode()
-  const previous = { data: { entries: [], plans: [], chains: [] }, omitted: [] }
-  const vault = { ...await encryptedChange('vault', user.userId, 0, previous, key), version: 1 }
+test('拉取之后并发出现的计划需确认，普通同步继续，核对后撤回普通副本', async () => {
   const plan = {
     id: 'plan', title: '测试计划', due: '2026-04-12', mode: '一次', n: 1, unit: '天',
     anchor: '2026-04-12', object: '', action: '', source: entry.id, completed: [entry.id],
   }
-  const { records } = cloud([live('entry', entry), vault], { race: live('plan', plan) })
+  const { records } = cloud([live('entry', entry)], { race: live('plan', plan) })
   const state = {
     ...blank(), session: user,
     meta: { ...fresh(), transfers: { [entry.id]: true }, deletions: { ['entry/' + entry.id]: true } },
     transferTargets: { [entry.id]: 'private-id' },
-    secret: { key, version: 1, previous, deviceId: user.deviceId },
   }
-  state.data.entries = [{ ...entry, id: 'private-id', private: true }]
+  const unrelated = { ...entry, id: 'unrelated', text: '普通独立记录' }
+  state.data.entries = [{ ...entry, id: 'private-id', private: true }, unrelated]
   const waiting = await sync(state)
   assert.deepEqual(waiting.meta.blockedTransfers[entry.id].map((row) => row.value), [plan])
   assert.equal(records.get('entry/' + entry.id).deleted, false)
-  assert.equal(records.get('vault/root').version, 1)
+  assert.deepEqual(records.get('entry/unrelated').value, unrelated)
   assert.deepEqual((await sync(waiting)).meta.blockedTransfers, waiting.meta.blockedTransfers)
   const resolved = await resolveTransferPlan(waiting, waiting.meta.blockedTransfers[entry.id][0], 'move')
   const complete = await sync(resolved)
   assert.equal(complete.meta.blockedTransfers, undefined)
   assert.equal(complete.meta.transfers, undefined)
-  assert.equal(records.get('entry/' + entry.id).privacyTransfer, true)
+  assert.equal(records.get('entry/' + entry.id).withdrawn, true)
   assert.equal(records.get('plan/plan').deleted, true)
-  const book = await openSealed(records.get('vault/root'), key, user.userId)
-  assert.equal(book.data.plans[0].source, 'private-id')
-  assert.deepEqual(book.data.plans[0].completed, ['private-id'])
+  assert.equal(complete.data.plans[0].source, 'private-id')
+  assert.deepEqual(complete.data.plans[0].completed, ['private-id'])
+  assert.equal(complete.data.plans[0].private, true)
+  assert.ok([...records.values()].every((row) => !row.value?.private))
 })

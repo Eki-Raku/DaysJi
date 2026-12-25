@@ -1330,9 +1330,7 @@ function Detail({ e, memory, page }: { e: ComposerEntry; memory: boolean; page: 
       notify(
         app.journal.session
           ? toPrivate
-            ? navigator.onLine === false
-              ? '本机已加密，待联网后验证私密同步'
-              : '本机已加密，请在账号与同步中确认云端转换'
+            ? '已移入本机私密区，待撤回云端普通副本'
             : '已转为普通，等待同步'
           : toPrivate
             ? '已移入私密区'

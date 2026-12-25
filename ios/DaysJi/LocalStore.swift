@@ -18,19 +18,79 @@ enum DeviceError: Error {
     }
 }
 
-// Each snapshot contains two independently authenticated ciphertexts. A
-// locked ordinary edit copies the vault verbatim into the same atomic write.
+// Ordinary and private data are sealed independently in one atomic snapshot.
 actor LocalStore {
+    static let shared = LocalStore()
+
     private struct Contents: Codable {
         var ordinary: Data?
-        var vault: Data?
+        var localVault: Data?
+        var hasObsoleteFields = false
+
+        private enum CodingKeys: String, CodingKey { case ordinary, localVault }
+        private enum ObsoleteField: String, CodingKey { case vault, vaultProtection, archivedVaults }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            ordinary = try fields.decodeIfPresent(Data.self, forKey: .ordinary)
+            localVault = try fields.decodeIfPresent(Data.self, forKey: .localVault)
+            hasObsoleteFields = try !decoder.container(keyedBy: ObsoleteField.self).allKeys.isEmpty
+        }
     }
-    private var vaultKey: SymmetricKey?
+
+    struct Keys: Sendable {
+        let read: @Sendable (String) throws -> SymmetricKey?
+        let add: @Sendable (String, SymmetricKey) throws -> Void
+        let delete: @Sendable (String) throws -> Void
+
+        private static func item(_ name: String) -> [CFString: Any] {
+            [kSecClass: kSecClassGenericPassword, kSecAttrService: "cn.daysji.ios.local.v1",
+             kSecAttrAccount: name, kSecAttrSynchronizable: false]
+        }
+
+        static let device = Self(read: { name in
+            var query = item(name)
+            query[kSecReturnData] = true
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound { return nil }
+            guard status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 else {
+                throw DeviceError.storage
+            }
+            return SymmetricKey(data: bytes)
+        }, add: { name, key in
+            var attributes = item(name)
+            attributes[kSecValueData] = key.withUnsafeBytes { Data($0) }
+            attributes[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw DeviceError.storage }
+        }, delete: { name in
+            let status = SecItemDelete(item(name) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw DeviceError.storage }
+        })
+    }
+
+    private let file: URL?
+    private let keys: Keys
+    private let authenticate: @Sendable (LAContext) async throws -> Bool
+    private let privateKeyName = "private.local.v2"
+    private var didCleanObsoleteStorage = false
+    private var privateOpen = false
     private var generation = 0
     private var prompt: LAContext?
-    private let service = "cn.daysji.ios.local.v1"
+
+    init(file: URL? = nil, keys: Keys = .device,
+         authenticate: @escaping @Sendable (LAContext) async throws -> Bool = { context in
+             try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "打开大世记私密区")
+         }) {
+        self.file = file
+        self.keys = keys
+        self.authenticate = authenticate
+    }
 
     private func path() throws -> URL {
+        if let file { return file }
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
         var directory = base.appendingPathComponent("DaysJi", isDirectory: true)
@@ -43,34 +103,23 @@ actor LocalStore {
 
     private func snapshot() throws -> Contents {
         let file = try path()
-        do { return try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file)) }
-        catch CocoaError.fileReadNoSuchFile { return Contents() }
+        let current: Contents
+        do { current = try JSONDecoder().decode(Contents.self, from: Data(contentsOf: file)) }
+        catch CocoaError.fileReadNoSuchFile { current = Contents() }
+        if !didCleanObsoleteStorage {
+            try keys.delete("vault")
+            try keys.delete("vault.local")
+            if current.hasObsoleteFields { try write(current, to: file) }
+            didCleanObsoleteStorage = true
+        }
+        return current
     }
 
-    private func key(_ name: String, existing: Bool, context: LAContext? = nil) throws -> SymmetricKey {
-        let item: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name,
-        ]
-        var query = item
-        query[kSecReturnData] = true
-        if let context { query[kSecUseAuthenticationContext] = context }
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecSuccess, let bytes = result as? Data, bytes.count == 32 {
-            return SymmetricKey(data: bytes)
-        }
-        guard status == errSecItemNotFound, !existing else { throw DeviceError.storage }
+    private func key(_ name: String, existing: Bool) throws -> SymmetricKey {
+        if let key = try keys.read(name) { return key }
+        guard !existing else { throw DeviceError.storage }
         let created = SymmetricKey(size: .bits256)
-        var attrs = item
-        attrs[kSecValueData] = created.withUnsafeBytes { Data($0) }
-        if context != nil {
-            guard let acl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                                                            .userPresence, nil) else { throw DeviceError.locked }
-            attrs[kSecAttrAccessControl] = acl
-        } else {
-            attrs[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        }
-        guard SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess else { throw DeviceError.storage }
+        try keys.add(name, created)
         return created
     }
 
@@ -94,28 +143,31 @@ actor LocalStore {
         prompt = auth
         defer { auth.invalidate(); if version == generation { prompt = nil } }
         do {
-            guard try await auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "打开大世记私密区"),
-                  generation == version else { throw DeviceError.locked }
+            guard try await authenticate(auth), generation == version, !Task.isCancelled
+            else { throw DeviceError.locked }
         } catch { throw DeviceError.locked }
-        let encrypted = try snapshot().vault
-        let privateKey = try key("vault", existing: encrypted != nil, context: auth)
-        let value = try encrypted.map { try open($0, with: privateKey) }
-        vaultKey = privateKey
+        let encrypted = try snapshot().localVault
+        let value = try encrypted.map { try open($0, with: key(privateKeyName, existing: true)) }
+        privateOpen = true
         return value
     }
     func lock() {
         generation += 1
         prompt?.invalidate()
         prompt = nil
-        vaultKey = nil
+        privateOpen = false
     }
     func save(ordinary: String, vault: String?) throws {
         var current = try snapshot()
         if let vault {
-            guard let vaultKey else { throw DeviceError.locked }
-            current.vault = try seal(vault, with: vaultKey)
+            guard privateOpen else { throw DeviceError.locked }
+            current.localVault = try seal(vault, with: key(privateKeyName, existing: current.localVault != nil))
         }
         current.ordinary = try seal(ordinary, with: key("ordinary", existing: current.ordinary != nil))
-        try JSONEncoder().encode(current).write(to: path(), options: [.atomic, .completeFileProtection])
+        try write(current, to: path())
+    }
+
+    private func write(_ current: Contents, to file: URL) throws {
+        try JSONEncoder().encode(current).write(to: file, options: [.atomic, .completeFileProtection])
     }
 }

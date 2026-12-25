@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -21,6 +22,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.PowerManager
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -547,33 +549,48 @@ class MainActivity : Activity() {
     private fun prepareAuthentication(attempt: Authentication, credentialOnly: Boolean) {
         authentication = attempt
         JournalStore.worker.execute {
-            val prepared = runCatching { store.prepareUnlock() }.getOrNull()
             // A combined capability check can succeed on the strength of a PIN alone.
-            // Use the biometric-only result for ordering, never to authorize a key.
-            val strongStatus = if (prepared == null || credentialOnly) null else runCatching {
-                getSystemService(BiometricManager::class.java).canAuthenticate(BIOMETRIC_STRONG)
+            val manager = getSystemService(BiometricManager::class.java)
+            val strongStatus = if (credentialOnly) null else runCatching {
+                manager.canAuthenticate(BIOMETRIC_STRONG)
             }.getOrNull()
-            val missingCredential = prepared == null && runCatching {
-                getSystemService(BiometricManager::class.java)
-                    .canAuthenticate(BIOMETRIC_STRONG or DEVICE_CREDENTIAL) ==
-                    BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED && !keyguard.isDeviceSecure
+            val missingCredential = strongStatus != BiometricManager.BIOMETRIC_SUCCESS && runCatching {
+                !keyguard.isDeviceSecure &&
+                    manager.canAuthenticate(DEVICE_CREDENTIAL) != BiometricManager.BIOMETRIC_SUCCESS
             }.getOrDefault(false)
             runOnUiThread {
                 if (authentication !== attempt) return@runOnUiThread
                 when {
                     !interactive() || background -> finishAuthentication(attempt, "请返回大世记后再解锁私密区")
-                    missingCredential -> finishAuthentication(attempt, SET_UP_CREDENTIAL)
-                    prepared == null -> finishAuthentication(attempt, "无法使用本机密钥，请解锁手机后重试")
-                    else -> prompt(attempt, prepared, VaultPrompt.authenticators(strongStatus, credentialOnly))
+                    missingCredential -> openScreenLockSettings(attempt)
+                    else -> prompt(attempt, VaultPrompt.authenticators(strongStatus, credentialOnly))
                 }
             }
         }
     }
 
+    private fun openScreenLockSettings(attempt: Authentication) {
+        if (authentication !== attempt || attempt.completion != null) return
+        // Returning from Settings is not authentication. A new tap must verify the user.
+        attempt.completion = {
+            finishAuthentication(attempt, VaultPrompt.SET_UP_CREDENTIAL)
+            for (action in listOf(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, Settings.ACTION_SECURITY_SETTINGS)) {
+                try {
+                    startActivity(Intent(action))
+                    break
+                } catch (_: ActivityNotFoundException) {
+                    continue
+                } catch (_: SecurityException) {
+                    continue
+                }
+            }
+        }
+        returnToForeground()
+    }
+
     private fun useCredential(attempt: Authentication) {
         if (authentication !== attempt || attempt.completion != null) return
-        // Wait for the system sheet to relinquish focus. The old operation and
-        // cancellation signal belong only to that sheet.
+        // Each system sheet owns its cancellation signal.
         attempt.completion = {
             if (authentication === attempt && attempt.generation == session.generation()) {
                 systemFlow = null
@@ -585,7 +602,7 @@ class MainActivity : Activity() {
         returnToForeground()
     }
 
-    private fun prompt(attempt: Authentication, operation: JournalStore.UnlockOperation, allowed: Int) {
+    private fun prompt(attempt: Authentication, allowed: Int) {
         systemFlow = SystemFlow.AUTHENTICATION
         try {
             val builder = BiometricPrompt.Builder(this)
@@ -596,7 +613,6 @@ class MainActivity : Activity() {
             }
             builder.build()
                 .authenticate(
-                    BiometricPrompt.CryptoObject(operation.cipher),
                     attempt.cancellation,
                     mainExecutor,
                     object : BiometricPrompt.AuthenticationCallback() {
@@ -606,8 +622,11 @@ class MainActivity : Activity() {
                                 useCredential(attempt)
                                 return
                             }
+                            if (code == BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL) {
+                                openScreenLockSettings(attempt)
+                                return
+                            }
                             finishAuthentication(attempt, when (code) {
-                                BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> SET_UP_CREDENTIAL
                                 BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
                                 BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> "已取消验证"
                                 else -> "系统验证未完成，请重试"
@@ -616,12 +635,7 @@ class MainActivity : Activity() {
 
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                             if (authentication !== attempt || attempt.completion != null) return
-                            val cipher = result.cryptoObject?.cipher
-                            if (cipher == null) {
-                                finishAuthentication(attempt, "系统认证未完成")
-                                return
-                            }
-                            attempt.completion = { completeAuthentication(attempt, operation, cipher) }
+                            attempt.completion = { completeAuthentication(attempt) }
                             returnToForeground()
                         }
                     }
@@ -631,27 +645,23 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun completeAuthentication(
-        attempt: Authentication, operation: JournalStore.UnlockOperation, cipher: javax.crypto.Cipher
-    ) {
+    private fun completeAuthentication(attempt: Authentication) {
         systemFlow = null
+        if (!session.activate(attempt.generation)) {
+            finishAuthentication(attempt, "私密区已锁定")
+            return
+        }
         JournalStore.worker.execute {
-            if (attempt.generation != session.generation()) return@execute
-            val unlocked = runCatching { store.completeUnlock(operation, cipher) }.getOrNull()
-            if (attempt.generation != session.generation()) {
-                unlocked?.key?.bytes?.fill(0)
-                return@execute
-            }
+            val result = runCatching { store.loadVault(session, attempt.generation) }
             runOnUiThread {
-                if (authentication !== attempt || !interactive() || background) {
-                    unlocked?.key?.bytes?.fill(0)
-                    finishAuthentication(attempt, "私密区已锁定，请重新解锁")
-                } else if (unlocked != null && session.activate(attempt.generation, unlocked.key)) {
+                if (authentication !== attempt) return@runOnUiThread
+                if (!interactive() || background || attempt.generation != session.generation() || result.isFailure) {
+                    session.lock()
+                    finishAuthentication(attempt, if (result.isFailure) "无法读取私密区" else "私密区已锁定")
+                } else {
                     authentication = null
                     exportAuthorization = attempt.generation
-                    reply(attempt.id, Outcome(nullable("vault", unlocked.vault), null))
-                } else {
-                    finishAuthentication(attempt, "无法读取私密区")
+                    reply(attempt.id, Outcome(nullable("vault", result.getOrNull()), null))
                 }
             }
         }
@@ -992,7 +1002,6 @@ class MainActivity : Activity() {
         opt(field) as? Boolean ?: throw BridgeFailure("操作参数无效")
 
     companion object {
-        private const val SET_UP_CREDENTIAL = "请先为手机设置锁屏密码、图案或 PIN，无需开启应用锁"
         private const val IMAGE_REQUEST = 1
         private const val NOTIFICATION_REQUEST = 2
         private const val EXPORT_REQUEST = 3

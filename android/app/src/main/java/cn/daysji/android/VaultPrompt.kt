@@ -6,6 +6,8 @@ import android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDEN
 import android.hardware.biometrics.BiometricPrompt
 
 internal object VaultPrompt {
+    const val SET_UP_CREDENTIAL = "请先设置锁屏密码、图案或 PIN"
+
     fun authenticators(strongStatus: Int?, credentialOnly: Boolean): Int = when {
         credentialOnly -> DEVICE_CREDENTIAL
         strongStatus == BiometricManager.BIOMETRIC_SUCCESS -> BIOMETRIC_STRONG

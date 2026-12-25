@@ -672,8 +672,8 @@ def about(page, platform):
     active.get_by_text("更新记录", exact=True).tap()
     expect(active.locator("h2").filter(has_text="0.1.8")).to_have_count(1)
     expect(active).not_to_contain_text("0.1.7")
-    expect(active).to_contain_text("· 安卓私密区优先使用指纹等强生物识别。")
-    expect(active).to_contain_text("· 生物识别不可用时可改用锁屏密码。")
+    expect(active).to_contain_text("· 私密记录仅保存在本机，移除跨设备同步。")
+    expect(active).to_contain_text("· 修复重设锁屏密码后私密区无法打开的问题。")
     expect(active).not_to_contain_text("GPL-2.0")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [

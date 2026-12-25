@@ -15,7 +15,6 @@ html = Path("prototype/dist/大世记.html").resolve()
 inbox = {}
 requests = []
 fragments = []
-recovery = []
 exports = []
 clock = [2000000000.0]
 
@@ -48,13 +47,20 @@ def run(browser, client, store, width, login):
         elif op == "notifications":
             value = {"enabled": False}
         elif op == "save":
-            store.update(args)
+            store.update({key: value for key, value in args.items() if value is not None})
             assert "私密测试" not in args["ordinary"]
         elif op == "cloud":
             requests.append(args)
             assert not any(
                 s in json.dumps(args, ensure_ascii=False) for s in ["私密测试", "test-only-key"]
             )
+            if args["op"] == "sync":
+                assert set(args["body"]) <= {"changes", "history"}
+                assert all(
+                    c["kind"] in {"entry", "plan", "chain", "preferences"}
+                    and not (c.get("value") or {}).get("private")
+                    for c in args["body"].get("changes", [])
+                )
             r = client.post(
                 "/v1/" + args["op"],
                 json=args["body"],
@@ -182,16 +188,12 @@ def run(browser, client, store, width, login):
             assert "第二端更新净水器滤芯" not in store["ordinary"]
             button("设置")
             click("账号与同步")
-            click("验证并继续私密同步")
-            click("验证并继续")
-            pg.get_by_text("这台设备已授权", exact=True).wait_for()
-            pg.get_by_text("重试私密同步", exact=True).wait_for(state="hidden")
-            pg.wait_for_timeout(1100)
+            click("立即同步")
+            pg.get_by_text("已同步", exact=True).wait_for()
             assert not read()["meta"].get("transfers")
             assert any(
-                any(c.get("privacyTransfer") and c["id"] == entry_id for c in batch)
-                and any(c["kind"] == "vault" for c in batch)
-                for batch in (r["body"].get("changes", []) for r in requests if r["op"] == "sync")
+                c.get("withdraw") and c["id"] == entry_id and c["deleted"] and c["value"] is None
+                for r in requests if r["op"] == "sync" for c in r["body"].get("changes", [])
             )
             finish()
             print("verified private conversion OK")
@@ -204,9 +206,10 @@ def run(browser, client, store, width, login):
             button("设置")
             click("私密区")
             click("验证并打开")
-            pg.get_by_text("第二端更新净水器滤芯", exact=True).first.wait_for()
+            assert not pg.get_by_text("第二端更新净水器滤芯", exact=True).count()
+            assert "第二端更新净水器滤芯" not in store.get("vault", "")
             finish()
-            print("private only after second client refresh OK")
+            print("ordinary copy withdrawn on second client OK")
             return
         if login == "first":
             button("记一条")
@@ -288,29 +291,16 @@ def run(browser, client, store, width, login):
         resend = pg.locator("[data-layer=active] details .email-code")
         resend.wait_for(state="attached")
         assert resend.is_disabled() and "秒后重发" in resend.text_content()
-        click("私密同步与恢复")
-        click("验证并继续")
-        pw = pg.locator("[data-layer=active] input[type=password]")
-        if login == "first":
-            recovery.append(pg.locator("[data-layer=active] code").first.inner_text())
-            pw.fill(recovery[0])
-            click("预览要同步的私密资料")
-        else:
-            pw.fill("wrong")
-            click("授权并预览资料")
-            pg.get_by_text("恢复码不匹配", exact=False).wait_for()
-            assert "私密测试" not in store.get("vault", "")
-            pw.fill(recovery[0])
-            click("授权并预览资料")
-        click("确认所选资料并同步")
-        pg.get_by_text("私密资料已加密同步", exact=True).wait_for()
-        pg.wait_for_timeout(420)
-        assert "私密测试" in store.get("vault", "")
-        assert recovery[0] not in store["ordinary"]
+        home()
         button("设置")
         click("私密区")
         click("验证并打开")
-        pg.get_by_text("私密测试", exact=True).first.wait_for()
+        if login == "first":
+            pg.get_by_text("私密测试", exact=True).first.wait_for()
+            assert "私密测试" in store.get("vault", "")
+        else:
+            assert not pg.get_by_text("私密测试", exact=True).count()
+            assert "私密测试" not in store.get("vault", "")
         pg.evaluate("window.daysjiEvent('background')")
         pg.wait_for_timeout(450)
         assert "私密测试" not in pg.locator("body").text_content()

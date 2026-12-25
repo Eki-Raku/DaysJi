@@ -44,14 +44,58 @@ struct CloudErrorTests {
             try await expect("无法连接云端服务，请重试", .transport(code)) { try await request("sync", configuration: $0) }
         }
         try await expect("云端请求超时，请重试", .transport(.timedOut)) { try await request("sync", configuration: $0) }
+        try await syncPrivacy()
         print("CloudErrorTests passed")
+    }
+
+    private static func syncPrivacy() async throws {
+        let allow = StubProtocol.Fixture.http(200, "{}", [:])
+        for field in ["registerVault", "vaultProof", "inviteProof"] {
+            try await expect("同步请求仅支持普通记录", allow) {
+                try await request("sync", body: [field: "fixture"], configuration: $0)
+            }
+        }
+        for kind in ["vault", "envelope", "entry"] {
+            let value: [String: Any] = kind == "entry" ? ["private": true] : [:]
+            let row: [String: Any] = ["kind": kind, "value": value]
+            try await expect("同步请求仅支持普通记录", allow) {
+                try await request("sync", body: ["changes": [row]], configuration: $0)
+            }
+        }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        StubProtocol.fixture = .http(200, """
+        {"items":[{"kind":"entry","id":"public","value":{"private":false}},
+                  {"kind":"entry","id":"hidden","value":{"private":true}},
+                  {"kind":"vault","value":{}}],
+         "conflicts":[{"kind":"entry","id":"withdrawn","value":null},
+                      {"kind":"envelope","value":{}}]}
+        """, [:])
+        let withdrawal: [String: Any] = ["kind": "entry", "id": "withdrawn", "base": 1,
+                                         "opId": "fixture", "deleted": true, "withdraw": true, "value": NSNull()]
+        let receipt = try await request("sync", body: ["changes": [withdrawal]], configuration: configuration)
+        let items = receipt["items"] as? [[String: Any]]
+        let conflicts = receipt["conflicts"] as? [[String: Any]]
+        precondition(items?.compactMap { $0["id"] as? String } == ["public"])
+        precondition(conflicts?.compactMap { $0["id"] as? String } == ["withdrawn"])
+        precondition(items?.count == 1 && conflicts?.count == 1)
+
+        StubProtocol.fixture = .http(200, """
+        {"versions":[{"version":1,"value":{"id":"public"}},
+                     {"version":2,"value":{"id":"public","private":true}}]}
+        """, [:])
+        let history = try await request("sync", body: ["history": "public"], configuration: configuration)
+        let versions = history["versions"] as? [[String: Any]]
+        precondition(versions?.compactMap { $0["version"] as? Int } == [1])
     }
 
     private static func errorBody(_ message: String) -> String { #"{"error":"\#(message)"}"# }
 
     private static func request(_ op: String, token: String? = "fixture-token",
+                                body: [String: Any] = [:],
                                 configuration: URLSessionConfiguration) async throws -> [String: Any] {
-        try await Cloud.post(["op": op, "token": token as Any? ?? NSNull(), "body": [String: Any]()],
+        try await Cloud.post(["op": op, "token": token as Any? ?? NSNull(), "body": body],
                              configuration: configuration)
     }
 

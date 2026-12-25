@@ -1,12 +1,12 @@
-# 大世记 0.1.1 原生接口
+# 大世记原生接口
 
 仅允许内置的单页资源调用。构建时复制 prototype/dist/大世记.html 为 index.html。页面不加载远程资源，外部请求经下列专用原生接口处理。禁止记录请求正文、令牌和服务密钥。
 JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args}))，iOS window.webkit.messageHandlers.daysji.postMessage({id,op,args})。id 为字符串，args 总是字典。原生以安全的 JSON 编码调用 window.daysjiReply({id,ok:true,value}) 或 {id,ok:false,error:"可展示的中文错误提示"}，无返回内容用 null。串行执行写入，不把用户文本拼成脚本。
 
 - load() → {ordinary:string|null}，普通区 JSON 字符串由前端生成。首次为 null，损坏要报错。
-- unlock() → {vault:string|null}，每次新会话通过系统生物识别或设备凭据，解密已有私密区，首次为空。未设屏幕锁拒绝。设备文件加密密钥留在原生层。私密同步密钥随受保护的分区解锁，仅用于客户端加解密。
-- save({ordinary:string,vault?:string}) → null。若未传 vault，绝对不能覆盖盘上已有私密数据。传入则必须在认证后加密保存。两个分区单文件原子写入，普通区也加密，禁止备份。拒绝静默丢数据。
-- lock() → null 清除认证状态与临时私密密钥。App 进入后台原生自行锁定并遮罩，调用 window.daysjiEvent?.('background') 通知 JS 清除，回到前台调用 window.daysjiEvent?.('foreground')。原生认证弹窗、相机和照片选择过程中不能弄丢当前前台编辑器或 OCR 请求，私密区不可调相机。
+- `unlock()` 返回 `{vault:string|null}`。每次新会话先通过系统身份验证，再打开本机私密区，空区返回 `null`。Android 使用 `BiometricPrompt`，调用时不传 `CryptoObject`，支持强生物识别或设备凭据。iOS 使用 `LocalAuthentication` 验证设备所有者。无可用设备认证时拒绝打开。
+- `save({ordinary:string,vault?:string})` 成功返回 `null`。省略 `vault` 时只更新普通区。写入 `vault` 必须处于有效本机会话。原生层加密并原子提交快照。Android 使用普通记录已有的 Keystore 保护，iOS 使用设备本机 Keychain 保护。静态密钥独立于锁屏密码，私密数据排除系统备份和设备迁移。
+- `lock()` 清除认证状态和可见私密内容。App 进入后台原生自行锁定并遮罩，调用 `window.daysjiEvent?.('background')` 通知 JS 清除，回到前台调用 `window.daysjiEvent?.('foreground')`。退出或切换账号时同样关闭当前私密会话。原生认证弹窗、相机和照片选择过程中保留当前前台编辑器或 OCR 请求。私密区不可调相机。
 - `scan({source:"camera"|"photos",imageOnly?:boolean})` 返回 `{image:string,lines:string[],boxes?:Box[]}`。默认本机中文 OCR，可附归一化行坐标。开启整页 AI 时传 `imageOnly:true`，两端只返回纠正方向的 JPEG data URL（长边至多 1800 像素），行和坐标为空，不执行本机 OCR 或上传。取消返回 null，清理临时文件，不写入相册。
 - notifications({request:boolean,items:[{id:string,at:number}]}) → {enabled:boolean}，at 为未来毫秒时间戳。request=true 时才触发系统通知授权。每次替换本应用的提醒，空数组清理。使用通用文案「大世记」「今天有一件事待查看」，无其他内容。最多 48 条，无网络。点击后按有效标识进入计划或回顾，失效时提示内容已更新。标识绑定接收设备、提醒时间、期次和内容版本，即使触发时刻相同也要重新校验。更新失败时可从「通知偏好」重试。
 - theme({dark:boolean}) → null，系统栏深浅色。Android 系统返回键调 window.daysjiBack()，返回 false 才退出。页面不自行处理通知以外的原生跳转。
@@ -28,9 +28,11 @@ JS 主动发起，Android window.DaysJi.postMessage(JSON.stringify({id,op,args})
 | `updateCheck({automatic: boolean})`、`updateSkip({version})` | 双端自动检查传 `true`，优先读取静态清单。手动检查传 `false`，优先查询 GitHub API。限流等待期内只读清单。只跳过本机明确选中的版本。手动检查仍可查看已跳过版本。 |
 | `updateDownload({version})`、`updateInstall({version})`、`updateSettings()`、`updateProgress()` | Android 分开下载与安装，桥接不接受地址和路径。iOS 保留置灰操作并提示，不调用安装桥。参见[更新协议](../docs/Android应用更新.md) |
 | `scanImage({image})` | 在本机重新识别裁切或旋转的页图，返回格式同 scan |
-| `exportRecords({text,private})` | 通过系统保存面板输出选定分区的 JSON 原文。私密导出先重新验证。取消不算成功 |
+| `exportRecords({text,private})` | 通过系统保存面板输出当前资料区的普通记录 JSON。仅接受普通分区，拒绝 `private:true`。取消不算成功 |
 | `googleAuth({device,token?})` | 原生宿主申请一次性挑战并调起系统登录。无 token 时返回大世记会话，传已有会话 token 时须再次验证同一 Google 用户并注销账号。Google 凭证始终由宿主直接发往配置的服务端 |
 | `cloud({op,token?,body})` | 仅支持[服务端接口](../server/README.md)中的常规操作（含照片识别一次性 AI 增强 `ai/photo`，其他端点仍拒绝图片）。Google 验证和注销仅由原生宿主调用。地址在构建时由 `DAYSJI_API_URL` 指定，空配置返回未配置提示 |
 | `inference({base,key,model?,text?,photo?})` | 无正文或照片时列出模型。后台整理只用 `text` 传授权的已保存普通原文片段。新照片只用 `photo: {kind:"image",content:string,provider:string,confirmed:true}`。自选与账号渠道都只发送合成遮盖的完整 PNG，去除元数据，最大 4 MiB。整页请求时限 60 秒，截断结果视为失败，密钥不进入账号同步 |
 
-本机记录与账号资料按所属用户分别保存。退出后可用同一账号重新登录接续尚未同步的资料。私密资料在解锁时同步，未授权设备需要恢复码或已授权设备生成的临时码。锁定后不得用空白私密区替换云端密文。
+私密资料按设备上的未登录区及各账号分区保存。重新登录原账号只可打开当前设备上该账号的分区。普通记录可以接续同步。普通转私密时，联机接口只提交远端普通副本的撤回变更。
+
+0.1.8 修订版启动时，原生层直接丢弃旧私密字段和旧私密密钥，保留本机普通数据与账号资料。私密区从新的本机分区开始使用。

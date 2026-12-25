@@ -17,7 +17,11 @@
 
 - 发布正式版标签 `vMAJOR.MINOR.PATCH`，把目标版本设为 GitHub 的 Latest Release。三个数字分量按 SemVer 比较，`versionName` 使用去掉 `v` 的版本串，例如 `0.1.2`。每个数字分量禁止前导零，稳定发布标签和 APK `versionName` 均不带预发布或构建后缀。 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - 上传唯一可直接安装的通用 APK，文件名为 `DaysJi-MAJOR.MINOR.PATCH-Android.apk`，例如 `DaysJi-0.1.2-Android.apk`。GitHub 资产必须为 `uploaded`，大小在 1 字节到 256 MiB 之间，`digest` 必须为 `sha256:` 加 64 位小写十六进制字符。上传后在 Release API 核对文件名、`size` 和 `digest`。 [GitHub Release Assets API](https://docs.github.com/en/rest/releases/assets)
-- APK 的包名固定为 `cn.daysji.android`。每次公开发布使用同一组现行生产签名证书。Debug 签名、不同商店的签名及签名轮换需要独立迁移方案。`versionCode` 用独立的正整数序列，每一版严格大于之前所有同渠道的值，禁止重复使用或回退。 [Android 应用版本](https://developer.android.com/studio/publish/versioning) [Android 签名信息](https://developer.android.com/reference/android/content/pm/SigningInfo)
+- APK 的包名固定为 `cn.daysji.android`。每次公开发布使用同一组现行生产签名证书。Debug 签名、不同商店的签名及签名轮换需要独立迁移方案。正式新版本的 `versionCode` 沿用独立的正整数序列，严格大于之前所有同渠道的值。 [Android 应用版本](https://developer.android.com/studio/publish/versioning) [Android 签名信息](https://developer.android.com/reference/android/content/pm/SigningInfo)
+
+### 0.1.8 同版本应急修订
+
+本次两端维持 0.1.8 和既有构建版本号。原 `v0.1.8` 标签继续指向原发布提交。在该 GitHub Release 的说明中补充固定到完整提交 SHA 的修订源码链接，使修订包能对应到实际源码。Android 原 0.1.8 与修订包版本相同，应用内检查仍返回同版，已安装原版的用户从 Release 手动下载并覆盖安装。后续正式发布恢复版本递增规则。
 
 ### 发布简介
 
@@ -108,7 +112,7 @@ swiftc ios/DaysJi/AppUpdates.swift ios/tests/AppUpdateTests.swift -o /tmp/daysji
 ### 发版验收
 
 1. 私有仓库或没有公开正式版时，检查提示「暂无可用公开版本」。同版本或较旧版本提示已是最新。
-2. 取得授权后，用同一签名的低版本与高版本验证覆盖升级。先验证拒绝未知来源权限，再打开本应用设置并授权，返回后重新点击安装。系统安装确认页应显示大世记，取消后可重试，成功后重启回读新版及原有记录。
+2. 取得授权后，用同一签名的低版本与高版本验证覆盖升级。先验证拒绝未知来源权限，再打开本应用设置并授权，返回后重新点击安装。系统安装确认页应显示大世记，取消后可重试，成功后重启，确认版本、账号及普通记录能读回。0.1.8 修订版单独核对同版本手动覆盖、私密区初始为空，以及 Release 中修订源码链接和实际构建提交一致。
 3. 验证断网、取消系统安装、APK 摘要不符、包名不符、签名不符和 `versionCode` 不递增。记录用户提示与缓存清理结果，校验失败时系统安装界面应保持关闭。
 
 

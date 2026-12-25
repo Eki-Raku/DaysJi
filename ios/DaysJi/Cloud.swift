@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 enum Cloud {
@@ -6,6 +7,8 @@ enum Cloud {
         "ai/consent", "ai/clear", "ai/run", "ai/photo", "ai/results", "sync"
     ]
     private static let timeout: TimeInterval = 15
+    private static let syncFields: Set<String> = ["changes", "history"]
+    private static let syncKinds: Set<String> = ["entry", "plan", "chain", "preferences"]
 
     enum GoogleOperation: String {
         case challenge = "auth/google/challenge"
@@ -49,7 +52,43 @@ enum Cloud {
               args["token"] == nil || args["token"] is NSNull || args["token"] is String
         else { throw DeviceError.invalid }
         guard operations.contains(op) else { throw DeviceError.cloud("不支持此云端操作") }
-        return try await post(op: op, body: body, token: args["token"] as? String, configuration: configuration)
+        if op == "sync" {
+            guard syncFields.isSuperset(of: body.keys) else {
+                throw DeviceError.cloud("同步请求仅支持普通记录")
+            }
+            if let changes = body["changes"] {
+                guard let rows = changes as? [Any], rows.allSatisfy(isOrdinarySyncRow) else {
+                    throw DeviceError.cloud("同步请求仅支持普通记录")
+                }
+            }
+        }
+        var result = try await post(op: op, body: body, token: args["token"] as? String, configuration: configuration)
+        if op == "sync" {
+            for field in ["items", "conflicts"] {
+                if let rows = result[field] as? [Any] { result[field] = rows.filter(isOrdinarySyncRow) }
+            }
+            if let versions = result["versions"] as? [Any] {
+                result["versions"] = versions.filter { item in
+                    guard let row = item as? [String: Any], let value = row["value"] else { return false }
+                    return isOrdinarySyncValue(value)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func isOrdinarySyncRow(_ value: Any) -> Bool {
+        guard let row = value as? [String: Any], let kind = row["kind"] as? String, syncKinds.contains(kind)
+        else { return false }
+        guard let value = row["value"] else { return false }
+        return value is NSNull || isOrdinarySyncValue(value)
+    }
+
+    private static func isOrdinarySyncValue(_ value: Any) -> Bool {
+        guard let record = value as? [String: Any] else { return false }
+        guard let flag = record["private"], !(flag is NSNull) else { return true }
+        guard let boolean = flag as? NSNumber, CFGetTypeID(boolean) == CFBooleanGetTypeID() else { return false }
+        return !boolean.boolValue
     }
 
     // Google endpoints are callable by native code only.

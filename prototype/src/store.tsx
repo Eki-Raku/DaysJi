@@ -32,7 +32,6 @@ export type Layer = {
     | 'profile'
     | 'about'
     | 'account'
-    | 'recovery'
     | 'appearance'
     | 'notifications'
     | 'providers'
@@ -351,10 +350,6 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       }
       return {
         ...s,
-        releaseCopies:
-          moved && old.private && s.session
-            ? [...(s.releaseCopies || []), { id: next.id, original: old }]
-            : s.releaseCopies,
         drafts: s.drafts.filter((e) => e.id !== entry.id),
         data: isNative && !old && (entry.private || s.pref.ai) ? organize(changed, next) : changed,
       }
@@ -386,7 +381,7 @@ function useStore(start: Awaited<ReturnType<typeof loadJournal>>) {
       if (
         vault ||
         journal.isUnlocked() ||
-        layers.some((l) => ['recovery', 'ocr', 'providers', 'account', 'export'].includes(l.page)) ||
+        layers.some((l) => ['ocr', 'providers', 'account', 'export'].includes(l.page)) ||
         document.querySelector('[data-private-draft]')
       ) {
         void zone(false)

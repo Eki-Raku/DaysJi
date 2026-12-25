@@ -275,7 +275,7 @@ rounded:
 
 ## Product Components
 
-Keep one title per task. Put the available actions first. Show help when a choice has consequences or an error requires a next step. Keep consent, privacy boundaries and recovery warnings at the point of decision. Hide empty groups, repeated instructions and implementation terminology.
+Keep one title per task. Put the available actions first. Show help when a choice has consequences or an error requires a next step. Keep consent, privacy boundaries and data-loss warnings next to the relevant action. Hide empty groups, repeated instructions and implementation terminology.
 
 | Component | Visual hierarchy | States and actions |
 |---|---|---|
@@ -291,7 +291,9 @@ Keep one title per task. Put the available actions first. Show help when a choic
 | `PhotoStart` / `KmsPhotoEditor` | Choose local OCR or whole-page AI before capture. AI starts off. | With AI on, go straight from camera or gallery to the editor. Show masking tools, recipient and cost notice next to 「发送整页给 AI」. Enabling AI, choosing a photo and editing never send it. Only a tap sends the current full flattened PNG once, including areas outside the zoomed view. No selection or adoption screen. |
 | `PhotoDock` | Return to the current tab after sending. Keep one draggable status tab clear of the header and navigation. | Snap to either edge. Show a scan, the number awaiting review or a retry indicator. Tap to check progress, review or return to the editor. Hide behind forms and clear on lock. |
 | `RecordRow` in photo review | Use the Today illustration, text, tags and date for each result. | Show the scope and actions on the current row only. A single 「通过」 commits the visible record. 「编辑」 opens corrections. Private items require authentication. Keep advanced tools under 「更多操作」 and draft actions in the exit drawer. Pages with a private mark in the current import and all review drafts, including resumed drafts, have no send action. Private records never go to AI. |
-| `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore only after authorization. |
+| `PrivacyVeil` | Opaque, theme-matched surface with no underlying text, image or counts. | Cover private and import content immediately. Remove sensitive accessibility nodes and restore private content only after local system authentication. |
+
+Only ordinary records show sync status. Private records and derived content stay on the original device in the current local profile. The system prompt opens the local view. Lock the view when the app moves into the background or the user switches accounts. Show pending withdrawal for a former ordinary copy until the service confirms its removal.
 
 When the user finishes or discards the import and exits, clear temporary photos and edits. Keep no photo fingerprint across imports. Choosing the original again starts a fresh import even when its bytes match. The previous consent and masking do not carry over. Mask sensitive areas again or use local OCR. Sending the new flattened page requires another explicit tap on 「发送整页给 AI」.
 

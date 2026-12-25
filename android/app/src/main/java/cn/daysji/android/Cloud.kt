@@ -32,6 +32,21 @@ internal object Cloud {
         "ai/consent", "ai/clear", "ai/run", "ai/photo", "ai/results", "sync"
     )
     private val nativeOperations = setOf("auth/google/challenge", "auth/google", "account/delete/google")
+    private val syncKinds = setOf("entry", "chain", "plan", "preferences")
+
+    internal fun validateSync(body: JSONObject) {
+        fun reject(): Nothing = throw BridgeFailure("同步请求仅支持普通记录")
+        if (body.keys().asSequence().any { it != "changes" && it != "history" }) reject()
+        if (!body.has("changes")) return
+        val changes = body.optJSONArray("changes") ?: reject()
+        for (index in 0 until changes.length()) {
+            val row = changes.optJSONObject(index) ?: reject()
+            if (row.optString("kind") !in syncKinds || !row.has("value")) reject()
+            if (row.isNull("value")) continue
+            val value = row.optJSONObject("value") ?: reject()
+            if (!value.isNull("private") && value.opt("private") != false) reject()
+        }
+    }
     // Only known user-facing errors may cross the bridge for Google requests.
     private val googleErrors = setOf(
         "此平台暂未配置 Google 登录", "请输入有效的设备名称", "请求格式无效，请检查后重试",
@@ -91,6 +106,7 @@ internal object Cloud {
         openConnection: (URL) -> HttpURLConnection = { it.openConnection(Proxy.NO_PROXY) as HttpURLConnection }
     ): JSONObject {
         val url = endpoint(config, op, BuildConfig.DEBUG, nativeOnly)
+        if (op == "sync") validateSync(body)
         if (op == "ai/photo") {
             if (token.isNullOrBlank()) throw BridgeFailure("请登录后重试")
             Inference.photoContent(body)

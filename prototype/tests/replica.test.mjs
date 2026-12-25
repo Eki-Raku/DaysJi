@@ -13,7 +13,6 @@ const hooks = registerHooks({
     )
   },
 })
-const { recoveryCode, encryptedChange, openSealed, mergeSecret } = await import('../src/vaultSync.ts')
 const { upcoming, destination } = await import('../src/reminderTargets.ts')
 hooks.deregister()
 
@@ -84,21 +83,6 @@ test('离线修改遇到删除，保留本地待核对内容，旧版本不会�
   assert.deepEqual([changes, merged], [[], []])
   assert.equal(meta.removed[0].text, '未提交')
   await assert.rejects(reconcile([], [remote('原文', 1)], meta, 'b'), /较旧/)
-})
-
-test('私密密文绑定账号和版本，恢复码错误不产生空库', async () => {
-  const key = recoveryCode()
-  const book = { data: { ...data, entries: [secret] }, omitted: [] }
-  const change = await encryptedChange('vault', 'owner', 2, book, key)
-  assert.doesNotMatch(JSON.stringify(change), /私密原文|secret|2026-02/)
-  const saved = { ...change, version: 3 }
-  assert.deepEqual(await openSealed(saved, key, 'owner'), book)
-  await assert.rejects(openSealed(saved, recoveryCode(), 'owner'))
-  await assert.rejects(openSealed(saved, key, 'another'))
-  await assert.rejects(openSealed({ ...saved, version: 4 }, key, 'owner'))
-  const newer = (text) => ({ ...book, data: { ...book.data, entries: [{ ...secret, text }] } })
-  assert.equal(mergeSecret(book, newer('一'), newer('二')), undefined)
-  assert.deepEqual(mergeSecret(book, book, newer('二')), newer('二'))
 })
 
 test('个人渠道只接收已保存的普通片段，整理依据和事实状态必须可信', () => {

@@ -1,13 +1,6 @@
 .account {
   overflow-wrap: anywhere;
 }
-.account code {
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--canvas);
-  user-select: text;
-  -webkit-user-select: text;
-}
 .account summary {
   padding: 14px 0;
 }

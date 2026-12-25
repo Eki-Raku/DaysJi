@@ -162,7 +162,7 @@ actor Reminders {
     private static let storageKey = "reminderQueue"
 
     private let center = UNUserNotificationCenter.current()
-    private let store = LocalStore()
+    private let store = LocalStore.shared
     private var replacement: Task<Bool, Error>?
     private var generation = 0
 
