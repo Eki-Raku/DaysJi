@@ -3,6 +3,9 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+ORDINARY_KINDS_SQL = "('entry', 'chain', 'plan', 'preferences')"
+WITHDRAWN = 2  # An ordinary entry tombstone whose former content must never be restored.
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS daysji_lifecycle (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -106,13 +109,13 @@ class Database:
     def __init__(self, path: Path):
         self.path = path
 
-    def initialize(self, vault_schema: str = ""):
+    def initialize(self):
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         with self.transaction(write=False) as conn:
             if has_backup_marker(conn):
                 raise RuntimeError("备份必须通过恢复命令处理后才能启动服务")
-            conn.executescript(SCHEMA + vault_schema)
+            conn.executescript(SCHEMA)
         with self.transaction() as conn:
             if not any(column["name"] == "claimed" for column in conn.execute("PRAGMA table_info(google_challenges)")):
                 conn.execute("ALTER TABLE google_challenges ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0")

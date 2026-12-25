@@ -10,7 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time_ns
 
-from .db import has_backup_marker, lifecycle
+from .db import ORDINARY_KINDS_SQL, SCHEMA, WITHDRAWN, has_backup_marker, lifecycle
+from .sync import entry_references, ordinary_value
 
 DAY_NS = 86_400 * 1_000_000_000
 MAX_DAYS = 30
@@ -85,6 +86,90 @@ def publish(staged: Path, output: Path, created_ns: int) -> None:
         raise BackupError("输出文件已存在") from None
 
 
+def withdrawals(conn: sqlite3.Connection, account: str) -> dict[str, int]:
+    return dict(conn.execute(
+        "SELECT id, version FROM items WHERE account = ? AND kind = 'entry' AND deleted = ?",
+        (account, WITHDRAWN),
+    ))
+
+
+def copy_records(source: sqlite3.Connection, target: sqlite3.Connection, account: str, withdrawn: dict) -> None:
+    retained = {}
+    for row in source.execute(f"SELECT * FROM items WHERE account = ? AND kind IN {ORDINARY_KINDS_SQL}", (account,)):
+        kind, item = row["kind"], row["id"]
+        if kind == "entry" and item in withdrawn:
+            withdrawn[item] = max(withdrawn[item], row["version"])
+            continue
+        value = ordinary_value(kind, item, row["value"]) if not row["deleted"] else None
+        if not row["deleted"] and (value is None or withdrawn.keys() & entry_references(kind, value)):
+            continue
+        target.execute(
+            "INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)",
+            (account, kind, item, row["version"], row["deleted"], row["value"] if value is not None else None),
+        )
+        retained[kind, item] = not row["deleted"]
+    for item, version in withdrawn.items():
+        target.execute("INSERT INTO items VALUES (?, 'entry', ?, ?, ?, NULL)", (account, item, version, WITHDRAWN))
+        retained["entry", item] = False
+    target.executemany(
+        "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (row for row in source.execute(
+            f"SELECT * FROM operations WHERE account = ? AND kind IN {ORDINARY_KINDS_SQL}", (account,),
+        ) if (row["kind"], row["item"]) in retained),
+    )
+    for row in source.execute("SELECT * FROM entry_history WHERE account = ?", (account,)):
+        if retained.get(("entry", row["item"])):
+            value = ordinary_value("entry", row["item"], row["value"])
+            if value is not None and not withdrawn.keys() & entry_references("entry", value):
+                target.execute("INSERT INTO entry_history VALUES (?, ?, ?, ?)", row)
+
+
+def copy_database(source: sqlite3.Connection, target: sqlite3.Connection, state: sqlite3.Row, *, current=None) -> None:
+    target.execute("PRAGMA foreign_keys = ON")
+    target.executescript(SCHEMA)
+    target.execute("BEGIN IMMEDIATE")
+    target.execute(
+        "UPDATE daysji_lifecycle SET lineage = ?, deletion_serial = ?", (state["lineage"], state["deletion_serial"]),
+    )
+    for account in source.execute("SELECT id, email, ai, ai_policy, ai_epoch FROM accounts"):
+        account_id = account["id"]
+        if current is not None and not current.execute("SELECT 1 FROM accounts WHERE id = ?", (account_id,)).fetchone():
+            continue
+        target.execute(
+            "INSERT INTO accounts VALUES (?, ?, ?, ?, ?)",
+            account if current is None else (account_id, account["email"], 0, None, account["ai_epoch"] + 1),
+        )
+        target.executemany("INSERT INTO google_identities VALUES (?, ?)", source.execute(
+            "SELECT account, subject FROM google_identities WHERE account = ?", (account_id,),
+        ))
+        withdrawn = withdrawals(source, account_id)
+        if current is not None:
+            for item, version in withdrawals(current, account_id).items():
+                withdrawn[item] = max(withdrawn.get(item, 0), version)
+        copy_records(source, target, account_id, withdrawn)
+    if current is None:
+        for table, columns in (
+            ("devices", "id, account, name, created"),
+            ("sessions", "token, device, created, expires"),
+            ("codes", "email, challenge, verifier, issued, expires, attempts, delivered"),
+            ("google_challenges", "nonce_digest, platform, device, audience, issued, expires, claimed"),
+            ("google_exclusions", "nonce_digest, proof"),
+            ("limits", "scope, subject, timestamp"),
+        ):
+            placeholders = ", ".join("?" for _ in columns.split(","))
+            target.executemany(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", source.execute(
+                f"SELECT {columns} FROM {table}",
+            ))
+        target.executemany("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+            row for row in source.execute("SELECT * FROM jobs") if target.execute(
+                "SELECT 1 FROM items WHERE account = ? AND kind = 'entry' AND id = ? AND version = ? AND deleted = 0",
+                (row["account"], row["id"], row["version"]),
+            ).fetchone()
+        ))
+    target.commit()
+    check_database(target)
+
+
 def create(database: Path, directory: Path) -> Path:
     if directory.is_symlink():
         raise BackupError("备份目录不能是符号链接")
@@ -96,11 +181,10 @@ def create(database: Path, directory: Path) -> Path:
     output = directory / f"daysji-{created}-{nonce}.sqlite3"
     with staged_database(directory) as (staged, target):
         with closing(open_database(database)) as source:
-            live_state(source)
-            source.backup(target)
-        target.execute("PRAGMA journal_mode = DELETE")
-        live_state(target)
-        check_database(target)
+            source.execute("BEGIN")
+            state = live_state(source)
+            check_database(source)
+            copy_database(source, target, state)
         target.execute(
             """CREATE TABLE daysji_backup (
                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -142,34 +226,6 @@ def prune(directory: Path, *, retention_days: int = MAX_DAYS) -> int:
     return removed
 
 
-def scrub(target: sqlite3.Connection, current: sqlite3.Connection, serial: int) -> None:
-    target.execute("PRAGMA foreign_keys = ON")
-    target.execute("PRAGMA secure_delete = ON")
-    target.execute("PRAGMA temp_store = MEMORY")
-    target.execute("BEGIN IMMEDIATE")
-    # Account identifiers survive an email change and are never reused by registration.
-    target.execute("CREATE TEMP TABLE retained_accounts (id TEXT PRIMARY KEY)")
-    target.executemany("INSERT INTO retained_accounts VALUES (?)", current.execute("SELECT id FROM accounts"))
-    target.execute("DELETE FROM accounts WHERE id NOT IN (SELECT id FROM retained_accounts)")
-    for guard in target.execute("SELECT account, verifier FROM vault_guard"):
-        active = current.execute("SELECT verifier FROM vault_guard WHERE account = ?", (guard[0],)).fetchone()
-        if active is None or active[0] != guard[1]:
-            raise BackupError("备份中的私密恢复凭据已失效")
-
-    # Devices cascade to sessions, device grants and invite verifiers. Keep the
-    # matching root envelope and its still-current proof for recovery.
-    for table in ("devices", "codes", "google_challenges", "limits", "jobs"):
-        target.execute(f"DELETE FROM {table}")
-    target.execute("DELETE FROM items WHERE kind = 'envelope' AND id <> 'root'")
-    target.execute("DELETE FROM operations WHERE kind = 'envelope' AND item <> 'root'")
-    target.execute("UPDATE accounts SET ai = 0, ai_policy = NULL, ai_epoch = ai_epoch + 1")
-    target.execute("UPDATE daysji_lifecycle SET deletion_serial = ?", (serial,))
-    target.execute("DROP TABLE daysji_backup")
-    target.commit()
-    target.execute("VACUUM")
-    check_database(target)
-
-
 def restore(backup: Path, current_database: Path, output: Path) -> None:
     if os.path.lexists(output):
         raise BackupError("输出文件已存在")
@@ -185,17 +241,15 @@ def restore(backup: Path, current_database: Path, output: Path) -> None:
                 raise BackupError("只能恢复本工具生成的备份")
             created, _ = snapshot
             check_age(created)
-            source.backup(target)
-            target.execute("PRAGMA journal_mode = DELETE")
-            check_database(target)
-            previous = lifecycle(target)
+            check_database(source)
+            previous = lifecycle(source)
             if (
                 previous is None
                 or previous["lineage"] != active["lineage"]
                 or previous["deletion_serial"] > active["deletion_serial"]
             ):
                 raise BackupError("在线库来源或注销进度与备份不匹配")
-            scrub(target, current, active["deletion_serial"])
+            copy_database(source, target, active, current=current)
             publish(staged, output, created)
 
 

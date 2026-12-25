@@ -1,4 +1,3 @@
-import base64
 import json
 import sqlite3
 import tempfile
@@ -171,7 +170,7 @@ class API(unittest.TestCase):
         self.assertEqual({d["id"] for d in profile["devices"]}, {one["deviceId"], two["deviceId"]})
         self.assertEqual(
             set(profile),
-            {"userId", "email", "deviceId", "devices", "vaultAuthorized", "ai", "aiEpoch", "configured", "provider", "retention"},
+            {"userId", "email", "deviceId", "devices", "ai", "aiEpoch", "configured", "provider", "retention"},
         )
         self.assertFalse(profile["ai"])
         self.assertTrue(profile["configured"])
@@ -268,99 +267,64 @@ class API(unittest.TestCase):
         with sqlite3.connect(self.db) as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM entry_history").fetchone()[0], 0)
 
-    def test_vault_recovery_and_revocation_do_not_follow_a_new_login(self):
-        first = self.login()
-        second = self.login(device="模拟器 B")
-        a, b = first["token"], second["token"]
-        cipher = {"ciphertext": base64.b64encode(b"sample").decode()}
-        vault = change(cipher, "v1", kind="vault", item="root")
-        envelope = change(cipher, "r1", kind="envelope", item="root")
-        proof = "a" * 43
-        self.assertEqual(self.post("sync", {"changes": [vault, envelope], "registerVault": proof}, a).status_code, 200)
-        self.assertTrue(self.post("me", token=a).json()["vaultAuthorized"])
-        self.assertFalse(self.post("me", token=b).json()["vaultAuthorized"])
-        self.assertEqual([r["kind"] for r in self.sync(b).json()["items"]], ["envelope"])
-        self.assertEqual(self.sync(b, vault).status_code, 403)
-        self.assertEqual(self.post("sync", {"vaultProof": "b"*43}, b).status_code, 403)
-        self.assertEqual(self.post("sync", {"vaultProof": proof}, b).status_code, 200)
-        self.assertTrue(self.post("me", token=b).json()["vaultAuthorized"])
-        self.assertEqual(self.post("devices/revoke", {"id": second["deviceId"]}, a).status_code, 200)
-        self.assertEqual(self.sync(b).status_code, 401)
-        revoked = self.login(device="模拟器 B")
-        again = revoked["token"]
-        update = change(cipher, "v2", base=1, kind="vault", item="root")
-        self.assertEqual(self.sync(a, update).status_code, 200)
-        self.assertFalse(self.post("me", token=again).json()["vaultAuthorized"])
-        self.assertFalse(any(r["kind"] == "vault" for r in self.sync(again).json()["items"]))
-        invitation = change(cipher, "offer", kind="envelope", item=revoked["deviceId"])
-        self.assertEqual(self.post("sync", {"changes": [invitation], "inviteProof": "c"*43}, a).status_code, 200)
-        self.clock += 601
-        self.assertEqual(self.post("sync", {"vaultProof": "c"*43}, again).status_code, 403)
-        invitation.update(base=1, opId="offer2")
-        self.assertEqual(self.post("sync", {"changes": [invitation], "inviteProof": "d"*43}, a).status_code, 200)
-        unlocked = self.post("sync", {"vaultProof": "d"*43}, again)
-        self.assertEqual([r["version"] for r in unlocked.json()["items"] if r["kind"] == "vault"], [2])
-        self.assertEqual(self.post("sync", {"vaultProof": "d"*43}, again).status_code, 403)
+    def test_old_private_sync_requests_fail_without_writing_ordinary_changes(self):
+        token = self.login()["token"]
+        ordinary = change(entry(), "ordinary")
+        for field in ("registerVault", "vaultProof", "inviteProof"):
+            with self.subTest(field=field):
+                response = self.post("sync", {"changes": [ordinary], field: "a" * 43}, token)
+                self.assertEqual(response.status_code, 422)
+        for kind in ("vault", "envelope"):
+            with self.subTest(kind=kind):
+                legacy = change({"ciphertext": "dGVzdA=="}, "legacy", kind=kind, item="root")
+                self.assertEqual(self.sync(token, ordinary, legacy).status_code, 422)
+        legacy_move = {**change(None, "legacy-move"), "privacyTransfer": True}
+        self.assertEqual(self.sync(token, ordinary, legacy_move).status_code, 422)
+        self.assertEqual(self.sync(token).json(), {"items": [], "conflicts": []})
+        with sqlite3.connect(self.db) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM operations").fetchone()[0], 0)
 
-    def test_private_move_is_atomic_and_suppresses_old_content_for_other_devices(self):
+    def test_withdrawal_clears_ordinary_copy_history_and_ai_for_all_devices(self):
         a, b = self.login()["token"], self.login()["token"]
-        cipher = {"ciphertext": base64.b64encode(b"opaque").decode()}
-        vault = change(cipher, "v1", kind="vault", item="root")
-        envelope = change(cipher, "r1", kind="envelope", item="root")
-        self.assertEqual(self.post("sync", {"changes": [vault, envelope], "registerVault": "a"*43}, a).status_code, 200)
-        self.assertEqual(self.sync(a, change(entry(), "source")).status_code, 200)
+        self.sync(a, change(entry(), "source"))
+        self.sync(a, change(entry(text="改订"), "update", base=1))
         self.enable(a)
-        self.enqueue(a)
-        move = {**change(None, "move", base=1), "privacyTransfer": True}
-        self.assertEqual(self.sync(a, move).status_code, 409)
-        stale = change(cipher, "bad", base=0, kind="vault", item="root")
-        self.assertTrue(self.sync(a, move, stale).json()["conflicts"])
-        original = next(r for r in self.sync(b).json()["items"] if r["kind"] == "entry")
-        self.assertEqual(original["value"], entry())
-        self.assertNotIn("privacyTransfer", original)
-        sealed = change(cipher, "v2", base=1, kind="vault", item="root")
-        self.assertEqual(self.sync(b, move, sealed).status_code, 403)
+        self.enqueue(a, 2)
+        stale = {**change(None, "stale-withdrawal", base=1), "withdraw": True}
+        self.assertTrue(self.sync(a, stale).json()["conflicts"])
+        self.assertEqual(self.sync(b).json()["items"][0]["value"], entry(text="改订"))
+        self.assertEqual(len(self.post("sync", {"history": "entry-1"}, b).json()["versions"]), 1)
+        self.assertEqual(self.results(a)[0]["status"], "pending")
+
+        withdrawal = {**change(None, "withdrawal", base=2), "withdraw": True}
         for _ in range(2):
-            self.assertEqual(self.sync(a, move, sealed).json()["conflicts"], [])
-        visible = self.sync(b).json()["items"]
-        tombstone = next(r for r in visible if r["kind"] == "entry")
-        self.assertTrue(tombstone["privacyTransfer"])
-        self.assertTrue(tombstone["deleted"])
-        self.assertIsNone(tombstone["value"])
-        self.assertFalse(any(r["kind"] == "vault" for r in visible))
+            self.assertEqual(self.sync(a, withdrawal).json()["conflicts"], [])
+        tombstone = {
+            "kind": "entry", "id": "entry-1", "version": 3, "deleted": True, "value": None, "withdrawn": True,
+        }
+        self.assertEqual(self.sync(b).json()["items"], [tombstone])
+        self.assertEqual(self.post("sync", {"history": "entry-1"}, b).json(), {"versions": []})
         self.assertEqual(self.results(a), [])
-        self.assertTrue(self.sync(b, change(entry(), "delayed", base=1)).json()["conflicts"])
+        self.assertEqual(self.enqueue(a, 3).status_code, 409)
+        self.assertEqual(self.sync(b, change(entry(), "delayed", base=3)).json()["conflicts"], [tombstone])
 
     def test_plaintext_private_fields_and_drafts_rejected(self):
         token = self.login()["token"]
-        private_id = "d5b43ce3953a4fa8ba9876df64819721"
-        cipher = {"ciphertext": base64.b64encode(b"test-only opaque packet").decode()}
-        vault = change(cipher, "vault", kind="vault", item=private_id)
-        envelope = change(cipher, "envelope", kind="envelope", item="root")
         bad = [
             change(entry(private=True), "x"),
+            change(entry(private=0), "x"),
             change(entry(draftChain="draft"), "x"),
             change(entry(text="data:image/png;base64,aaaa"), "x"),
             change({"unexpected": {"private": False}}, "x", kind="preferences", item="main"),
             change({"drafts": []}, "x", kind="preferences", item="main"),
             change({"dark": True}, "x", kind="preferences", item="main"),
-            change({**cipher, "key": "dev-secret"}, "x", kind="vault", item=private_id),
-            change({"ciphertext": "bad!"}, "x", kind="vault", item=private_id),
-            change(cipher, "x", kind="vault", item="readable-id"),
+            {**change(entry(), "x"), "withdraw": True},
+            {**change(None, "x", kind="chain"), "withdraw": True},
         ]
         for payload in bad:
             with self.subTest(payload=payload):
-                self.assertEqual(self.sync(token, vault, payload).status_code, 400)
+                self.assertEqual(self.sync(token, change(entry(), "ordinary"), payload).status_code, 400)
                 self.assertEqual(self.sync(token).json()["items"], [])
-        self.assertEqual(self.sync(token, vault, envelope).status_code, 403)
-        root = change(cipher, "root-vault", kind="vault", item="root")
-        result = self.post("sync", {"changes": [root, envelope], "registerVault": "a" * 43}, token).json()
-        self.assertEqual(
-            {row["kind"]: row["value"] for row in result["items"]}, {"vault": cipher, "envelope": cipher}
-        )
-        self.enable(token)
-        self.assertEqual(self.enqueue(token, item="root").status_code, 409)
-        self.assertFalse(self.app.state.ai.process_next())
 
     def test_ai_extracts_same_source_without_identifiers_and_clears(self):
         token = self.login()["token"]
@@ -448,18 +412,13 @@ class API(unittest.TestCase):
         self.assertEqual(self.results(other), [])
 
         self.enqueue(other, 2)
-        opaque = {"ciphertext": "dGVzdC1wYWNrZXQ="}
-        changes = [
-            {**change(None, "move-to-vault", base=2), "privacyTransfer": True},
-            change(opaque, "sealed", kind="vault", item="root"),
-            change(opaque, "recovery", kind="envelope", item="root"),
-        ]
-        self.on_request = lambda _: self.post("sync", {"changes": changes, "registerVault": "b" * 43}, other)
+        withdrawal = {**change(None, "withdrawal", base=2), "withdraw": True}
+        self.on_request = lambda _: self.sync(other, withdrawal)
         self.app.state.ai.process_next()
         self.assertEqual(self.results(other), [])
         self.assertEqual(
             {row["kind"]: row["value"] for row in self.sync(other).json()["items"]},
-            {"entry": None, "vault": opaque, "envelope": opaque},
+            {"entry": None},
         )
 
     def test_authorization_change_and_expired_sessions_stop_pending_request(self):

@@ -15,7 +15,6 @@ from server.auth import token_digest
 from server.config import Settings
 from server.db import Database, lifecycle
 from server.tests.test_api import change, entry
-from server.vault_access import SCHEMA as VAULT_SCHEMA
 
 EMAIL = "deleted@example.test"
 OTHER = "retained@example.test"
@@ -63,19 +62,6 @@ class BackupLifecycle(unittest.TestCase):
         self.post("sync", {"changes": [change(entry(text="更新后的记录"), "second", base=1)]}, token)
         with Database(self.current).transaction() as conn:
             conn.execute("UPDATE accounts SET ai=1, ai_policy='fixture', ai_epoch=4 WHERE id=?", (account,))
-            conn.execute("INSERT INTO vault_guard VALUES (?, X'00')", (account,))
-            conn.execute("INSERT INTO vault_devices VALUES (?)", (device,))
-            conn.execute("INSERT INTO vault_invites VALUES (?, X'01', ?)", (device, self.clock + 600))
-            conn.execute("INSERT INTO private_moves VALUES (?, 'old-private')", (account,))
-            conn.execute(
-                """INSERT INTO items VALUES (?, 'envelope', 'root', 1, 0, '{}'),
-                                             (?, 'envelope', ?, 1, 0, '{}')""",
-                (account, account, device),
-            )
-            conn.execute(
-                "INSERT INTO operations VALUES (?, 'invite', X'00', 'envelope', ?, 1, ?, ?)",
-                (account, device, device, self.clock),
-            )
             conn.execute(
                 """INSERT INTO jobs VALUES (?, ?, 'entry-1', 2, ?, 'pending', NULL, ?),
                                           (?, ?, 'old', 1, ?, 'ready', '{}', ?)""",
@@ -106,8 +92,7 @@ class BackupLifecycle(unittest.TestCase):
         self.post("me", token=retained["token"])
         self.post("auth/login", {"email": EMAIL, "code": old_code, "device": "隔离设备"}, status=400)
         with Database(self.current).transaction(write=False) as conn:
-            for table in ("accounts", "devices", "items", "operations", "entry_history", "jobs",
-                          "vault_guard", "private_moves"):
+            for table in ("accounts", "devices", "items", "operations", "entry_history", "jobs"):
                 field = "id" if table == "accounts" else "account"
                 self.assertIsNone(conn.execute(
                     f"SELECT 1 FROM {table} WHERE {field} = ?", (deleted["userId"],)
@@ -115,8 +100,6 @@ class BackupLifecycle(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT email FROM codes").fetchall()[0][0], OTHER)
             self.assertEqual(conn.execute("SELECT count(*) FROM codes").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT count(*) FROM sessions").fetchone()[0], 1)
-            self.assertEqual(conn.execute("SELECT count(*) FROM vault_devices").fetchone()[0], 1)
-            self.assertEqual(conn.execute("SELECT count(*) FROM vault_invites").fetchone()[0], 1)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
         registered = self.login(EMAIL)
@@ -125,16 +108,11 @@ class BackupLifecycle(unittest.TestCase):
         backup.restore(first, self.current, self.output)
         with Database(self.output).transaction(write=False) as conn:
             self.assertEqual([row[0] for row in conn.execute("SELECT id FROM accounts")], [retained["userId"]])
-            for table in ("devices", "sessions", "codes", "google_challenges", "limits", "jobs",
-                          "vault_devices", "vault_invites"):
+            for table in ("devices", "sessions", "codes", "google_challenges", "limits", "jobs"):
                 self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
             self.assertEqual(
                 tuple(conn.execute("SELECT ai, ai_policy, ai_epoch FROM accounts").fetchone()), (0, None, 5),
             )
-            self.assertEqual(
-                [row[0] for row in conn.execute("SELECT id FROM items WHERE kind = 'envelope'")], ["root"],
-            )
-            self.assertEqual(conn.execute("SELECT count(*) FROM vault_guard").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT count(*) FROM entry_history").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT count(*) FROM operations").fetchone()[0], 2)
             self.assertEqual(lifecycle(conn)["deletion_serial"], 1)
@@ -146,7 +124,6 @@ class BackupLifecycle(unittest.TestCase):
         )
         recovered = self.login(OTHER, client=restored)
         self.assertEqual(recovered["userId"], retained["userId"])
-        self.assertFalse(self.post("me", token=recovered["token"], client=restored)["vaultAuthorized"])
         synced = self.post("sync", token=recovered["token"], client=restored)
         record = next(item for item in synced["items"] if item["kind"] == "entry")
         self.assertEqual(record["value"]["text"], "更新后的记录")
@@ -166,7 +143,7 @@ class BackupLifecycle(unittest.TestCase):
         self.post("account/delete", {"code": self.code(EMAIL)}, account["token"])
         snapshot = backup.create(self.current, self.snapshots)
         unrelated = self.directory / "unrelated.sqlite3"
-        Database(unrelated).initialize(VAULT_SCHEMA)
+        Database(unrelated).initialize()
         malformed = self.directory / "malformed.sqlite3"
         malformed.write_bytes(b"sqlite input for failure")
         original = snapshot.read_bytes()
@@ -178,7 +155,7 @@ class BackupLifecycle(unittest.TestCase):
         with self.assertRaises(backup.BackupError):
             backup.restore(stale, self.current, self.output)
         with self.assertRaises(RuntimeError):
-            Database(snapshot).initialize(VAULT_SCHEMA)
+            Database(snapshot).initialize()
         self.output.write_bytes(b"existing")
         with self.assertRaises(backup.BackupError):
             backup.restore(snapshot, self.current, self.output)
@@ -198,11 +175,9 @@ class BackupLifecycle(unittest.TestCase):
 
     def test_prune_and_restore_at_30_day_boundary(self):
         snapshot = backup.create(self.current, self.snapshots)
-        legacy = self.snapshots / "migration-20261224.sqlite3"
-        legacy.write_bytes(b"separate migration fixture")
         match = backup.SNAPSHOT_NAME.fullmatch(snapshot.name)
         unrelated = self.snapshots / f"daysji-{match[1]}-{'0' * 32}.sqlite3"
-        Database(unrelated).initialize(VAULT_SCHEMA)
+        Database(unrelated).initialize()
         alias = self.snapshots / f"daysji-{match[1]}-{'1' * 32}.sqlite3"
         alias.symlink_to(unrelated)
         cutoff = START_NS + 30 * backup.DAY_NS
@@ -216,9 +191,8 @@ class BackupLifecycle(unittest.TestCase):
         self.assertFalse(snapshot.exists())
         self.assertTrue(unrelated.exists())
         self.assertTrue(alias.is_symlink())
-        self.assertEqual(legacy.read_bytes(), b"separate migration fixture")
 
-    def test_restore_rechecks_deadline_and_rejects_stale_vault_proof(self):
+    def test_restore_rechecks_deadline_before_publication(self):
         account = self.login(OTHER)
         self.seed_account_state(account)
         snapshot = backup.create(self.current, self.snapshots)
@@ -227,12 +201,27 @@ class BackupLifecycle(unittest.TestCase):
             with self.assertRaisesRegex(backup.BackupError, "备份已到期"):
                 backup.restore(snapshot, self.current, self.output)
         self.assertFalse(self.output.exists())
-        with Database(self.current).transaction() as conn:
-            conn.execute("UPDATE vault_guard SET verifier = X'01' WHERE account = ?", (account["userId"],))
-        with self.assertRaisesRegex(backup.BackupError, "私密恢复凭据已失效"):
-            backup.restore(snapshot, self.current, self.output)
-        self.assertFalse(self.output.exists())
         self.assertEqual(list(self.directory.glob(".daysji-stage-*")), [])
+
+    def test_restore_does_not_republish_ordinary_content_withdrawn_after_snapshot(self):
+        login = self.login(OTHER)
+        self.seed_account_state(login)
+        token = login["token"]
+        chain = {"id": "linked-chain", "name": "旧关联链", "ids": ["entry-1"]}
+        self.post("sync", {"changes": [change(chain, "chain", kind="chain", item="linked-chain")]}, token)
+        snapshot = backup.create(self.current, self.snapshots)
+        self.post("sync", {"changes": [change(None, "ordinary-delete", base=2)]}, token)
+        withdrawal = {**change(None, "withdraw", base=3), "withdraw": True}
+        detached = change({**chain, "ids": []}, "detach", kind="chain", item="linked-chain", base=1)
+        self.assertEqual(self.post("sync", {"changes": [withdrawal, detached]}, token)["conflicts"], [])
+        backup.restore(snapshot, self.current, self.output)
+        restored = self.open_service(self.output)
+        session = self.login(OTHER, client=restored)
+        self.assertEqual(self.post("sync", token=session["token"], client=restored)["items"], [{
+            "kind": "entry", "id": "entry-1", "version": 4, "deleted": True, "value": None, "withdrawn": True,
+        }])
+        self.assertEqual(self.post("sync", {"history": "entry-1"}, session["token"], client=restored), {"versions": []})
+        self.assertNotIn("更新后的记录".encode(), self.output.read_bytes())
 
     def test_backup_includes_committed_wal_writes(self):
         with closing(sqlite3.connect(self.current)) as writer:

@@ -1,14 +1,12 @@
-import base64
-import binascii
 import hashlib
 import json
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .auth import APIError, Session
-from . import vault_access
+from .db import ORDINARY_KINDS_SQL, WITHDRAWN
 
 
 class Input(BaseModel):
@@ -19,7 +17,7 @@ Identifier = Annotated[
     str, StringConstraints(min_length=1, max_length=160, pattern=r"^[^\x00-\x1f\x7f]+$")
 ]
 Version = Annotated[int, Field(ge=0, le=9_007_199_254_740_990)]
-Kind = Literal["entry", "chain", "plan", "preferences", "vault", "envelope"]
+Kind = Literal["entry", "chain", "plan", "preferences"]
 
 
 class Change(Input):
@@ -29,18 +27,12 @@ class Change(Input):
     opId: Identifier
     deleted: bool
     value: dict | None
-    privacyTransfer: bool = False
-
-
-Proof = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    withdraw: bool = False
 
 
 class SyncRequest(Input):
     history: Identifier | None = None
     changes: list[Change] = Field(default_factory=list, max_length=1000)
-    registerVault: Proof | None = Field(default=None, repr=False)
-    vaultProof: Proof | None = Field(default=None, repr=False)
-    inviteProof: Proof | None = Field(default=None, repr=False)
 
 
 class Ordinary(Input):
@@ -137,22 +129,12 @@ class Preferences(Input):
     deviceIds: list[Identifier] | None = None
 
 
-class Ciphertext(Input):
-    ciphertext: Annotated[str, StringConstraints(min_length=4, max_length=6 * 1024 * 1024)]
-
-
 SCHEMAS = {
     "entry": Entry,
     "chain": Chain,
     "plan": Plan,
     "preferences": Preferences,
-    "vault": Ciphertext,
-    "envelope": Ciphertext,
 }
-OPAQUE_ID = re.compile(
-    r"(?:[0-9a-fA-F]{32,128}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|"
-    r"[a-zA-Z0-9_-]{22,128})"
-)
 
 
 def json_text(value) -> str:
@@ -167,47 +149,53 @@ def _contains_image(value) -> bool:
     return isinstance(value, str) and "data:image/" in value.lower()
 
 
+def validate_value(kind: str, item: str, value: dict) -> None:
+    SCHEMAS[kind].model_validate(value)
+    if (value.get("id", item) != item
+            or value.get("private") is not None and value["private"] is not False
+            or _contains_image(value)):
+        raise ValueError("invalid ordinary value")
+
+
+def ordinary_value(kind: str, item: str, raw: str | None) -> dict | None:
+    if raw is None or kind not in SCHEMAS:
+        return None
+    try:
+        value = json.loads(raw)
+        validate_value(kind, item, value)
+        return value
+    except ValueError:
+        return None
+
+
 def validate(change: Change) -> tuple[str | None, bytes]:
-    private = change.kind in {"vault", "envelope"}
-    if change.privacyTransfer and (change.kind != "entry" or not change.deleted):
-        raise APIError(400, "私密转换只能撤下普通原文")
-    if private and change.id != "root" and not OPAQUE_ID.fullmatch(change.id):
-        raise APIError(400, "私密同步标识无效")
+    if change.withdraw and (change.kind != "entry" or not change.deleted):
+        raise APIError(400, "只能撤回普通记录原文")
     if change.deleted != (change.value is None):
         raise APIError(400, "同步删除状态与数据不一致")
     value = change.value
     try:
         if value is not None:
-            validated = SCHEMAS[change.kind].model_validate(value)
-            if private:
-                decoded = base64.b64decode(validated.ciphertext, validate=True)
-                if base64.b64encode(decoded).decode("ascii") != validated.ciphertext:
-                    raise ValueError("invalid base64")
-            elif (
-                value.get("id", change.id) != change.id
-                or (value.get("private") is not None and value["private"] is not False)
-                or _contains_image(value)
-            ):
-                raise ValueError("invalid ordinary value")
+            validate_value(change.kind, change.id, value)
         # Keep the original digest for retries originating in older clients.
-        fields = change.model_dump(exclude=set() if change.privacyTransfer else {"privacyTransfer"})
+        fields = change.model_dump(exclude=set() if change.withdraw else {"withdraw"})
         fingerprint = hashlib.sha256(json_text(fields).encode("utf-8")).digest()
         return (json_text(value) if value is not None else None, fingerprint)
-    except (ValidationError, ValueError, binascii.Error):
+    except ValueError:
         raise APIError(400, "同步数据格式无效，或包含仅限本机的内容") from None
 
 
-def _format_item(row, kind: str, item: str) -> dict:
+def _format_item(row, kind: str, item: str, value: dict | None = None) -> dict:
     return {
         "kind": kind,
         "id": item,
         "version": row["version"] if row else 0,
-        "deleted": bool(row["deleted"]) if row else True,
-        "value": json.loads(row["value"]) if row and not row["deleted"] else None,
+        "deleted": value is None,
+        "value": value,
     }
 
 
-def _entry_references(kind: str, value: dict) -> set[str]:
+def entry_references(kind: str, value: dict) -> set[str]:
     if kind == "plan":
         return {value.get("source"), *(value.get("completed") or [])} - {None}
     if kind == "entry":
@@ -220,10 +208,15 @@ def _entry_references(kind: str, value: dict) -> set[str]:
 
 
 def history(conn, session: Session, item: str) -> dict:
+    current = conn.execute(
+        "SELECT value FROM items WHERE account = ? AND kind = 'entry' AND id = ? AND deleted = 0",
+        (session.account, item),
+    ).fetchone()
+    if not current or ordinary_value("entry", item, current["value"]) is None:
+        return {"versions": []}
     records = conn.execute(
         """SELECT h.version, h.value, o.timestamp, o.device
-           FROM entry_history h JOIN items i
-             ON i.account = h.account AND i.kind = 'entry' AND i.id = h.item AND i.deleted = 0
+           FROM entry_history h
            LEFT JOIN operations o ON o.account = h.account AND o.kind = 'entry'
              AND o.item = h.item AND o.version = h.version
            WHERE h.account = ? AND h.item = ? ORDER BY h.version DESC LIMIT 30""",
@@ -233,11 +226,12 @@ def history(conn, session: Session, item: str) -> dict:
         "versions": [
             {
                 "version": r["version"],
-                "value": json.loads(r["value"]),
+                "value": value,
                 "timestamp": r["timestamp"],
                 "device": r["device"],
             }
             for r in records
+            if (value := ordinary_value("entry", item, r["value"])) is not None
         ]
     }
 
@@ -248,33 +242,14 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
     originals = {}
     conflicts = {}
     conn.execute("SAVEPOINT batch")
-    protected, allowed = vault_access.grant(conn, session, body.vaultProof, now)
-    if body.registerVault:
-        if protected or body.vaultProof or body.inviteProof:
-            raise APIError(409, "已有私密区，请重新验证")
-        vault_access.enroll(conn, session, body.registerVault, changes)
-        protected = allowed = True
-    # A legacy account may read its old sealed copy to upgrade it. Every
-    # new private write requires enrollment or an existing device grant.
-    if not allowed and any(c.kind in ("vault", "envelope") for c in changes):
-        raise APIError(403, "请先授权这台设备")
-    if body.inviteProof:
-        if not allowed:
-            raise APIError(403, "请先授权这台设备")
-        vault_access.invite_device(conn, session, changes, body.inviteProof, now)
-    moving = [c for c in changes if c.privacyTransfer]
-    if moving and (not allowed or not any(
-        c.kind == "vault" and c.id == "root" and not c.deleted for c in changes
-    )):
-        raise APIError(409, "请同时提交并验证私密副本")
-    moving_ids = {change.id for change in moving}
+    withdrawing = set()
     for change, value, fingerprint in validated:
         operation_key = (session.account, change.opId)
         previous = conn.execute(
-            "SELECT fingerprint FROM operations WHERE account = ? AND id = ?", operation_key
+            "SELECT kind, fingerprint FROM operations WHERE account = ? AND id = ?", operation_key
         ).fetchone()
         if previous:
-            if previous["fingerprint"] != fingerprint:
+            if previous["kind"] not in SCHEMAS or previous["fingerprint"] != fingerprint:
                 raise APIError(400, "同步操作编号已被用于另一项变更")
             continue
 
@@ -283,22 +258,25 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
         row = conn.execute(
             "SELECT version, deleted, value FROM items WHERE account = ? AND kind = ? AND id = ?", key
         ).fetchone()
-        originals.setdefault(item, _format_item(row, *item))
+        existing = ordinary_value(*item, row["value"]) if row and not row["deleted"] else None
+        if row and not row["deleted"] and existing is None:
+            raise APIError(409, "该记录不可同步")
+        originals.setdefault(item, _format_item(row, *item, existing))
         current_version = row["version"] if row else 0
         if current_version != change.base or (row and row["deleted"] and not change.deleted):
             conflicts[item] = originals[item]
             continue
-        if change.privacyTransfer:
-            conn.execute("INSERT OR IGNORE INTO private_moves VALUES (?, ?)", (session.account, change.id))
-
+        if change.withdraw:
+            withdrawing.add(change.id)
         version = current_version
-        if not (row and row["deleted"]):
+        deleted = WITHDRAWN if change.withdraw else int(change.deleted)
+        if not row or not row["deleted"] or change.withdraw and row["deleted"] != WITHDRAWN:
             version += 1
             conn.execute(
                 """INSERT INTO items VALUES (?, ?, ?, ?, ?, ?)
                    ON CONFLICT(account, kind, id) DO UPDATE SET version=excluded.version,
                    deleted=excluded.deleted, value=excluded.value""",
-                (*key, version, change.deleted, value),
+                (*key, version, deleted, value),
             )
             if change.kind == "entry":
                 conn.execute(
@@ -323,42 +301,43 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
             (*operation_key, fingerprint, *item, version, session.device, now),
         )
 
-    if not conflicts and moving_ids:
+    if not conflicts and withdrawing:
         # Check the final batch state while the write transaction still excludes other devices.
         for row in conn.execute(
-            """SELECT * FROM items WHERE account = ? AND deleted = 0
-               AND kind IN ('entry', 'plan', 'chain', 'preferences')""",
+            f"SELECT * FROM items WHERE account = ? AND deleted = 0 AND kind IN {ORDINARY_KINDS_SQL}",
             (session.account,),
         ):
-            if moving_ids & _entry_references(row["kind"], json.loads(row["value"])):
-                item = (row["kind"], row["id"])
-                conflicts[item] = originals.get(item) or _format_item(row, *item)
+            item = (row["kind"], row["id"])
+            value = ordinary_value(*item, row["value"])
+            if value is not None and withdrawing & entry_references(item[0], value):
+                conflicts[item] = originals.get(item) or _format_item(row, *item, value)
     if changes and not conflicts:
-        private_ids = {
-            row["item"] for row in conn.execute("SELECT item FROM private_moves WHERE account = ?", (session.account,))
-        }
+        withdrawn = {row[0] for row in conn.execute(
+            "SELECT id FROM items WHERE account = ? AND kind = 'entry' AND deleted = ?",
+            (session.account, WITHDRAWN),
+        )}
         for change, value, _ in validated:
-            if value and private_ids & _entry_references(change.kind, change.value):
-                raise APIError(409, "关联记录已移入私密区，请同步后重新处理")
+            if value and withdrawn & entry_references(change.kind, change.value):
+                raise APIError(409, "关联记录已撤回，请同步后重新处理")
     if conflicts:
         conn.execute("ROLLBACK TO batch")
-        allowed = vault_access.authorized(conn, session)
     conn.execute("RELEASE batch")
     items = conn.execute(
-        """SELECT i.*, o.device, o.timestamp, m.item AS moved FROM items i LEFT JOIN operations o
-           ON i.deleted = 0 AND i.kind NOT IN ('vault', 'envelope')
-           AND o.account = i.account AND o.kind = i.kind AND o.item = i.id AND o.version = i.version
-           LEFT JOIN private_moves m ON m.account=i.account AND i.kind='entry' AND m.item=i.id
-           WHERE i.account = ? AND (? OR i.kind NOT IN ('vault','envelope')
-             OR (i.kind='envelope' AND i.id IN ('root', ?))) ORDER BY i.kind, i.id""",
-        (session.account, allowed or not protected, session.device),
+        f"""SELECT i.*, o.device, o.timestamp FROM items i LEFT JOIN operations o
+           ON i.deleted = 0 AND o.account = i.account AND o.kind = i.kind
+           AND o.item = i.id AND o.version = i.version
+           WHERE i.account = ? AND i.kind IN {ORDINARY_KINDS_SQL} ORDER BY i.kind, i.id""",
+        (session.account,),
     )
     records = []
     for row in items:
         item = (row["kind"], row["id"])
-        record = _format_item(row, *item)
-        if row["moved"] and row["deleted"]:
-            record["privacyTransfer"] = True
+        value = ordinary_value(*item, row["value"]) if not row["deleted"] else None
+        if not row["deleted"] and value is None:
+            continue
+        record = _format_item(row, *item, value)
+        if item[0] == "entry" and row["deleted"] == WITHDRAWN:
+            record["withdrawn"] = True
         if row["device"]:
             record.update(device=row["device"], timestamp=row["timestamp"])
         records.append(record)

@@ -101,7 +101,6 @@ class GoogleAPI(unittest.TestCase):
         self.assertNotEqual(second["deviceId"], first["deviceId"])
         profile = self.post("me", token=second["token"]).json()
         self.assertEqual(profile["userId"], first["userId"])
-        self.assertFalse(profile["vaultAuthorized"])
 
     def test_android_release_and_previous_presenters_are_exact(self):
         release = "release.apps.googleusercontent.com"

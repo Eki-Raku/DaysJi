@@ -18,8 +18,6 @@ from .config import Settings
 from .db import Database
 from .google_login import GoogleLogin, Platform
 from .sync import Identifier, Input, SyncRequest, history, sync
-from .vault_access import SCHEMA as VAULT_SCHEMA
-from .vault_access import authorized
 
 Code = Annotated[str, StringConstraints(pattern=r"^[0-9]{6}$")]
 DeviceName = Annotated[str, StringConstraints(min_length=1, max_length=80)]
@@ -131,7 +129,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        db.initialize(VAULT_SCHEMA)
+        db.initialize()
         stopped = Event()
         worker = Thread(target=ai.work, args=(stopped,), name="daysji-ai", daemon=True)
         if start_worker:
@@ -208,7 +206,6 @@ def create_app(
                 "email": session.email,
                 "deviceId": session.device,
                 "devices": [dict(device) for device in devices],
-                "vaultAuthorized": authorized(conn, session),
                 "ai": ai.authorized(session),
                 "aiEpoch": session.ai_epoch,
                 "provider": settings.model.provider if settings.model else "",
@@ -245,7 +242,7 @@ def create_app(
 
     @app.post("/v1/sync")
     def synchronize(body: SyncRequest, authorization: Authorization = None):
-        with db.transaction(write=bool(body.changes or body.vaultProof)) as conn:
+        with db.transaction(write=bool(body.changes)) as conn:
             current = now()
             session = require_session(conn, authorization, current)
             if body.history is not None:

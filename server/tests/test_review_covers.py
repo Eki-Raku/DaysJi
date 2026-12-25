@@ -3,7 +3,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from server import vault_access
 from server.auth import APIError, Session
 from server.db import Database
 from server.sync import Change, SyncRequest, json_text, sync, validate
@@ -28,7 +27,7 @@ class ReviewCovers(unittest.TestCase):
     def test_sync_preserves_cover_slots_and_automatic_reset(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Database(Path(directory) / "covers.sqlite")
-            database.initialize(vault_access.SCHEMA)
+            database.initialize()
             first = Session("a", "journal", "journal@example.test", "a", 0, False, None)
             second = Session("b", "journal", "journal@example.test", "b", 0, False, None)
             month = cover_change()

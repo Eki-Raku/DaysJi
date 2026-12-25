@@ -16,7 +16,7 @@ from .ai_time import event_date, saved_reference
 from .auth import APIError, Session, active_session
 from .config import Model
 from .db import Database
-from .sync import Input, json_text
+from .sync import Input, json_text, ordinary_value
 
 FRAGMENT_LIMIT = 1200
 SENSITIVE = re.compile(
@@ -228,10 +228,10 @@ class AI:
         if epoch != session.ai_epoch:
             raise APIError(409, "云端 AI 授权已变更，请同步后重新选择记录")
         row = conn.execute(
-            "SELECT 1 FROM items WHERE account = ? AND kind = 'entry' AND id = ? AND version = ? AND deleted = 0",
+            "SELECT value FROM items WHERE account = ? AND kind = 'entry' AND id = ? AND version = ? AND deleted = 0",
             (session.account, item, version),
         ).fetchone()
-        if row is None:
+        if row is None or ordinary_value("entry", item, row["value"]) is None:
             raise APIError(409, "记录已变更，请同步后重试整理")
         conn.execute(
             """INSERT INTO jobs VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?)
@@ -244,7 +244,7 @@ class AI:
     @staticmethod
     def results(conn, session: Session) -> dict:
         rows = conn.execute(
-            """SELECT j.* FROM jobs j JOIN items i ON i.account = j.account AND i.id = j.id
+            """SELECT j.*, i.value FROM jobs j JOIN items i ON i.account = j.account AND i.id = j.id
                AND i.version = j.version AND i.kind = 'entry' AND i.deleted = 0
                WHERE j.account = ? ORDER BY j.updated DESC, j.id""",
             (session.account,),
@@ -257,6 +257,7 @@ class AI:
                 **(json.loads(row["result"]) if row["result"] else {}),
             }
             for row in rows
+            if ordinary_value("entry", row["id"], row["value"]) is not None
         ]
         return {"items": items}
 
@@ -270,8 +271,8 @@ class AI:
         session = active_session(conn, row["session"], self.now()) if row else None
         if not self.authorized(session) or session.account != row["account"]:
             return None
-        value = json.loads(row["value"])
-        if value.get("private") or value.get("draftRemind") or value.get("draftChain"):
+        value = ordinary_value("entry", row["id"], row["value"])
+        if value is None:
             return None
         return row, session, value
 
