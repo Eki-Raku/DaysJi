@@ -1,16 +1,16 @@
 {
-  "tag_name": "v0.1.8",
+  "tag_name": "v0.1.9",
   "draft": false,
   "prerelease": false,
-  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.8",
-  "body": "## 这次更新\n\n- 优化指纹和密码解锁体验。\n- 如有旧版私密记录，请先导出再升级。\n\n## 安装\n\n普通记录和账号信息会保留。旧版私密记录不会随升级保留，如需留存，请先在「设置 → 导出记录」中选择「单独导出私密记录」。\n\nAndroid 11 及以上可下载下方 APK 覆盖安装，已安装 0.1.8 的用户也可直接覆盖。iOS 需单独签名安装。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n\n[本版安装包对应源码](https://github.com/Eki-Raku/DaysJi/tree/3b024b554586bca376f9c2e87a02f9b7980f9c6f)\n",
+  "html_url": "https://github.com/Eki-Raku/DaysJi/releases/tag/v0.1.9",
+  "body": "## 这次更新\n\n- 记录较多时，保存更快，同步更稳定。\n- 保留本机旧版私密资料，清理前需确认。\n\n## 安装\n\nAndroid 11 及以上可直接覆盖安装。请勿卸载或清除数据。iOS 需单独签名安装。\n\n如果旧版还能打开私密记录，建议先在「设置 → 导出记录」中单独导出并妥善保管。新版保留本机尚存的旧格式密文，无法读取、导回或同步这些密文，也无法恢复已删除的内容。\n\n新版首次保存会升级本机存储格式。如需回退，请先在「设置 → 存储格式回退」完成验证和转换，再关闭应用。仍保留旧格式私密资料时请勿降级，旧版可能自动清除这些资料。\n\n## 许可\n\n自有代码采用 GPL-2.0-only，附平台依赖例外。第三方组件保留各自许可。\n",
   "assets": [
     {
-      "name": "DaysJi-0.1.8-Android.apk",
+      "name": "DaysJi-0.1.9-Android.apk",
       "state": "uploaded",
-      "size": 74238777,
-      "digest": "sha256:ef05f2b39272830b766283279f1bbc0812e97abf8c37c6e202df4227b36c0f10",
-      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.8/DaysJi-0.1.8-Android.apk"
+      "size": 74251065,
+      "digest": "sha256:d0a9a8666eb0e532dd2fdf477e37f5fe1449f1b279cd70e3847787670cb86a53",
+      "browser_download_url": "https://github.com/Eki-Raku/DaysJi/releases/download/v0.1.9/DaysJi-0.1.9-Android.apk"
     }
   ]
 }
