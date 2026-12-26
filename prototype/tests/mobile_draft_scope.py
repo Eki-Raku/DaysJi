@@ -237,11 +237,18 @@ def native_case(browser, platform):
         expect(layer.locator(".composer-scope-static")).to_have_text("私密")
         expect(layer.locator(".composer-scope")).to_have_count(0)
         field.fill(DRAFT + "未提交私密编辑")
+        # Foreground sync is debounced. Wait for a new persisted receipt before
+        # inspecting traffic, including when editing interrupted an earlier sync.
+        previous_sync = (host.ordinary.get("meta") or {}).get("synced")
+        page.expose_function("syncPersisted", lambda: (
+            (host.ordinary.get("meta") or {}).get("synced", 0) > (previous_sync or 0)
+        ))
         set_background(page, native=True)
         expect(layer).to_have_count(0)
         expect(button(page, "设置")).to_be_visible()
+        page.wait_for_function("() => window.syncPersisted()", polling=50, timeout=10000)
         assert host.vault["byOwner"]["test"]["data"]["entries"] == [saved]
-        assert any(call["body"].get("changes") for call in host.cloud)
+        assert host.remote[("entry", SOURCE["id"])]["value"]["text"] == SOURCE["text"]
         assert stored["id"] not in host.ordinary["providers"]["queue"]
         traffic = json.dumps(host.cloud, ensure_ascii=False)
         assert DRAFT not in traffic and stored["id"] not in traffic and PRIVATE_DRAFT not in traffic
