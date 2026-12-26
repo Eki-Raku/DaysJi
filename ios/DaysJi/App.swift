@@ -617,8 +617,16 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 let opened = await UIApplication.shared.open(url)
                 reply(id, errorMessage: opened ? nil : "无法打开浏览器")
             case "load":
-                let ordinary = try await store.load()
-                reply(id, value: ["ordinary": ordinary as Any? ?? NSNull()])
+                let book = try await store.loadBook()
+                var payload: [String: Any] = ["ordinary": book.text as Any? ?? NSNull(),
+                                             "storage": 2, "revision": book.revision, "legacy": book.legacy]
+                payload["parts"] = book.parts
+                reply(id, value: payload)
+            case "discardLegacy":
+                guard canRevealPage, !backgrounded, args["confirmed"] as? Bool == true,
+                      let revision = args["revision"] as? String else { throw DeviceError.invalid }
+                try await store.discardLegacy(revision: revision)
+                reply(id)
             case "unlock":
                 guard canRevealPage, !backgrounded,
                       scanRequest?.imageOnly != true else { throw DeviceError.locked }
@@ -630,11 +638,13 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                         vaultAccessGeneration = nil
                     }
                 }
-                let vault = try await store.unlock()
+                let vault = try await store.unlockBook()
                 guard attempt == vaultGeneration, !backgrounded else { throw DeviceError.locked }
                 vaultUnlocked = true
                 exportAuthorization = attempt
-                reply(id, value: ["vault": vault as Any? ?? NSNull()])
+                var response: [String: Any] = ["vault": vault.text as Any? ?? NSNull()]
+                response["parts"] = vault.parts
+                reply(id, value: response)
             case "lock":
                 if !backgrounded, vaultAccessGeneration != nil {
                     safeFrame = .lock
@@ -648,9 +658,12 @@ final class BookController: UIViewController, WKNavigationDelegate, UIDocumentPi
                 reply(id)
                 revealWhenSafe()
             case "save":
-                guard let plain = args["ordinary"] as? String else { throw DeviceError.invalid }
-                try await store.save(ordinary: plain, vault: args["vault"] as? String)
-                reply(id)
+                guard let plain = args["ordinary"] as? String, let revision = args["revision"] as? String
+                else { throw DeviceError.invalid }
+                let next = try await store.save(ordinary: plain, vault: args["vault"] as? String,
+                    revision: revision, parts: LocalStore.Block.parse(args["parts"]),
+                    privateParts: LocalStore.Block.parse(args["privateParts"]), rollback: args["rollback"] as? Bool == true)
+                reply(id, value: ["revision": next])
             case "theme":
                 guard let dark = args["dark"] as? Bool else { throw DeviceError.invalid }
                 if args["system"] as? Bool == false {

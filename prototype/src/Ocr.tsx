@@ -86,44 +86,18 @@ import { Enhancement, PhotoAssist } from './PhotoAssist'
 import { photoService, type Reading } from './photoAi'
 import type { PhotoEdit } from './photoTask'
 
+import { cloneSession, createBlankDraft, createSampleDraft, draftEntry, newId, reviewDisclosure,
+  type DraftItem, type MemorySession } from './ocrDraft'
+
+const asEntry = (item: DraftItem) => draftEntry(item, isNative)
+
 type ReviewPanel = 'edit' | 'more' | 'date' | 'metadata' | 'list' | 'transcript'
-type ItemStatus = 'pending' | 'saved' | 'skipped'
-type VisibilityChoice = 'ordinary' | 'private' | null
 type ScanSource = 'camera' | 'photos'
 type AdjustTab = 'crop' | 'rotate' | 'perspective'
 
 type ImportStore = {
   readImport?: () => Promise<string | null>
   saveImport?: (text: string | null) => Promise<boolean>
-}
-
-type DraftItem = {
-  id: string
-  lineRefs: number[]
-  manualBox?: NormalizedBox | null
-  text: string
-  date: string // YYYY-MM-DD | YYYY-MM | 待定
-  precision: DatePrecision
-  riskReason?: string
-  riskFlags?: RiskFlag[]
-  dateConfirmed: boolean
-  visibility: VisibilityChoice
-  object: string
-  action: string
-  tagsText: string
-  status: ItemStatus
-  allowDuplicate?: boolean
-}
-
-type MemorySession = {
-  image: string | null
-  originalImage: string | null
-  sourceLines: string[]
-  rawBoxes: (RawBox | null)[]
-  headerYear: number | null
-  items: DraftItem[]
-  savedEntryIds: string[]
-  savedFingerprints: string[]
 }
 
 type DuplicateMatch = OcrDuplicateMatch
@@ -143,116 +117,6 @@ const MIN_ZOOM = 1
 const MAX_ZOOM = 4
 const ZOOM_STEP = 0.5
 const QUAD_LABELS = ['左上', '右上', '右下', '左下'] as const
-
-function newId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  const parts = crypto.getRandomValues(new Uint32Array(4))
-  return Array.from(parts, (part) => part.toString(16).padStart(8, '0')).join('')
-}
-
-function createSampleDraft(): DraftItem[] {
-  return [
-    {
-      id: newId(),
-      lineRefs: [1],
-      text: '看房；河畔路两室采光不错',
-      date: '2019-03-16',
-      precision: 'day',
-      riskReason: '年份借用页眉 2019，含多件事，建议核对或拆分',
-      riskFlags: ['borrowed-year', 'multi-clause'],
-      dateConfirmed: false,
-      visibility: 'ordinary',
-      object: '河畔路房子',
-      action: '看房',
-      tagsText: '住房',
-      status: 'pending',
-    },
-    {
-      id: newId(),
-      lineRefs: [2],
-      text: '签约，准备下月搬家',
-      date: '2019-04-20',
-      precision: 'day',
-      riskReason: '年份借用页眉 2019，请核对日期',
-      riskFlags: ['borrowed-year'],
-      dateConfirmed: false,
-      visibility: 'ordinary',
-      object: '河畔路房子',
-      action: '签约',
-      tagsText: '住房',
-      status: 'pending',
-    },
-    {
-      id: newId(),
-      lineRefs: [3],
-      text: '体检复查甲状腺，指标正常',
-      date: '待定',
-      precision: 'pending',
-      riskReason: '未识别到日期，已设为待定',
-      riskFlags: ['missing-date'],
-      dateConfirmed: false,
-      visibility: 'private',
-      object: '我',
-      action: '体检',
-      tagsText: '健康',
-      status: 'pending',
-    },
-  ]
-}
-
-// Preview and persistence must use exactly the same text, tags, date and scope.
-function asEntry(item: DraftItem): Entry {
-  return {
-    id: item.id,
-    date: item.precision === 'pending' ? '待定' : item.date,
-    time: '',
-    text: item.text.trim(),
-    tags: parseTags(item.tagsText),
-    object: item.object.trim(),
-    action: item.action.trim(),
-    private: item.visibility === 'private' ? true : undefined,
-    source: isNative ? '纸页识别' : '纸页校对样例',
-  }
-}
-
-function createBlankDraft(manualBox?: NormalizedBox | null): DraftItem {
-  return {
-    id: newId(),
-    lineRefs: [],
-    manualBox: manualBox ?? null,
-    text: '',
-    date: '待定',
-    precision: 'pending',
-    riskReason: manualBox ? '请核对日期、文字并选择范围' : '请填写日期、文字并选择范围',
-    riskFlags: ['missing-date'],
-    dateConfirmed: false,
-    visibility: null,
-    object: '',
-    action: '',
-    tagsText: '',
-    status: 'pending',
-  }
-}
-
-function cloneSession(session: MemorySession): MemorySession {
-  return {
-    image: session.image,
-    originalImage: session.originalImage,
-    sourceLines: [...session.sourceLines],
-    rawBoxes: session.rawBoxes.map((b) => (b ? { ...b } : null)),
-    headerYear: session.headerYear,
-    items: session.items.map((item) => ({
-      ...item,
-      lineRefs: [...item.lineRefs],
-      manualBox: item.manualBox ? { ...item.manualBox } : null,
-      riskFlags: item.riskFlags ? [...item.riskFlags] : undefined,
-    })),
-    savedEntryIds: [...session.savedEntryIds],
-    savedFingerprints: [...session.savedFingerprints],
-  }
-}
 
 // 仅在内存暂存未加密的演示会话；锁定时立即销毁，绝不写入 localStorage 或云端
 let memorySession: MemorySession | null = null
@@ -2387,6 +2251,8 @@ function Ocr({
                 {pendingItems.map((row) => {
                   const selected = row.id === item.id
                   const record = asEntry(row)
+                  const disclosure = isNative && reviewDisclosure(!!record.private,
+                    app.journal.providers?.allowed, !!app.journal.meta?.cloud && !app.journal.meta.optOut)
                   return (
                     <article key={row.id} className="review-entry" data-current={selected || undefined}>
                       <RecordRow
@@ -2415,6 +2281,7 @@ function Ocr({
                               {error || feedback}
                             </p>
                           )}
+                          {disclosure && <small className="review-disclosure">{disclosure}</small>}
                           <div className="review-tools">
                             <button
                               type="button"

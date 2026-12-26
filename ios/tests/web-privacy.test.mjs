@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 // Run with node --test ios/tests/web-privacy.test.mjs. No app runtime is needed.
-const source = readFileSync(new URL('../DaysJi/App.swift', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../DaysJi/App.swift', import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
 const script = source.match(/private static let waitForSafeFrame = """\n([\s\S]*?)\n\s*"""/)[1]
 const runScript = new (Object.getPrototypeOf(async function () {}).constructor)(
   'event', 'window', 'document', 'requestAnimationFrame', 'cancelAnimationFrame',
@@ -111,7 +111,7 @@ test('cold start and temporary loss of focus use the same visual and accessibili
   // authentication prompt alive, but revoke an already open vault on focus loss.
   assert.match(inactive, /updatePrivacyCover\(\)[\s\S]*if vaultUnlocked && recordExport == nil \{ lockForBackground\(\) \}/)
   assert.doesNotMatch(inactive, /cancelScan|invalidateExportAuthorization/)
-  assert.match(body('case "unlock":', 'case "lock":'), /try await store\.unlock\(\)[\s\S]*vaultUnlocked = true/)
+  assert.match(body('case "unlock":', 'case "lock":'), /try await store\.unlockBook\(\)[\s\S]*vaultUnlocked = true/)
   assert.match(body('private func invalidateExportAuthorization', 'private func exportRecords'), /vaultUnlocked = false/)
 })
 
@@ -126,5 +126,5 @@ test('device lock and true background revoke authorization and require a current
   assert.match(resume, /waitForSafePaint\("foreground"\)\n\s*guard self\.safeFrameCheck == check, self\.canRevealPage/)
   assert.match(resume, /guard safe else \{[\s\S]*return\n\s*\}[\s\S]*self\.safeFrame = nil[\s\S]*self\.updatePrivacyCover\(\)/)
   assert.match(body('case "unlock":', 'case "lock":'),
-    /try await store\.unlock\(\)\n\s*guard attempt == vaultGeneration, !backgrounded[\s\S]*reply\(id, value:/)
+    /try await store\.unlockBook\(\)\n\s*guard attempt == vaultGeneration, !backgrounded[\s\S]*reply\(id, value:/)
 })

@@ -1,0 +1,118 @@
+name: DaysJi baseline
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  TZ: Asia/Shanghai
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci --prefix prototype
+      - run: npm run build --prefix prototype
+      - run: npm run build --prefix prototype
+      - run: node --test "prototype/tests/*.test.mjs" "ios/tests/*.test.mjs"
+      - run: python -m pip install -r server/requirements.txt
+      - run: python -m unittest discover -s server/tests -v
+      - run: python -m unittest discover -s android/tools -v
+      - run: python prototype/tests/sync_scale.py
+        env:
+          PYTHONPATH: .
+      - run: python android/tools/check_versions.py
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: python android/tools/check_versions.py --release
+  mobile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm ci --prefix prototype && npm run build --prefix prototype
+      - run: python -m pip install -r server/requirements.txt -r prototype/tests/requirements.txt
+      - run: python -m playwright install --with-deps ${{ matrix.browser }}
+      - shell: bash
+        env:
+          PYTHONPATH: .
+          DAYSJI_SHOTS: verification
+          ENGINE: ${{ matrix.browser }}
+        run: |
+          set -euo pipefail
+          for test in prototype/tests/mobile_*.py; do
+            if [[ "$test" == */mobile_integration.py ]]; then
+              if [[ "$ENGINE" == chromium ]]; then python "$test"; fi
+            else
+              python "$test" "$ENGINE"
+            fi
+          done
+          python prototype/tests/storage_ui.py verification/storage "$ENGINE"
+          if [[ "$ENGINE" == chromium ]]; then python prototype/tests/baseline_ui.py verification/layout; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.browser }}
+          path: verification
+          retention-days: 7
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci --prefix prototype && npm run build --prefix prototype
+      - run: bash android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            python3 android/test_home.py "$(adb get-serialno)" --check-capture
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix prototype && npm run build --prefix prototype
+      - run: brew install xcodegen
+      - run: bash ios/build.sh -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+      - run: |
+          swiftc ios/DaysJi/LocalStore.swift ios/tests/LocalStoreTests.swift -o "$RUNNER_TEMP/store"
+          "$RUNNER_TEMP/store"
+          swiftc ios/DaysJi/AppUpdates.swift ios/tests/AppUpdateTests.swift -o "$RUNNER_TEMP/updates"
+          "$RUNNER_TEMP/updates"
+          swiftc -D DEBUG ios/DaysJi/{Cloud,Inference,LocalStore}.swift ios/tests/CloudErrorTests.swift -o "$RUNNER_TEMP/cloud"
+          "$RUNNER_TEMP/cloud"

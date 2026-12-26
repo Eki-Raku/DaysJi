@@ -22,7 +22,7 @@ Android 和 iOS 打开应用时优先读取[发布清单](releases/latest.json)�
 
 不想立刻升级可以跳过当前版本。Android 端下载并校验完成后，由你点「安装」并在系统界面确认。iOS 端可查看更新说明，下载和安装按钮呈置灰状态，点按可以查看原因。
 
-0.1.8 是同版本应急修订，原 `v0.1.8` 标签保留。修订源码链接将补充到对应的 Release。已安装原 0.1.8 的 Android 用户需从该 Release 下载修订包并覆盖安装。后续正式版继续按版本递增。[发布约定](docs/Android应用更新.md#018-同版本应急修订)
+0.1.9 可从 0.1.8 原版或修订版直接覆盖升级。升级前如能打开旧版私密记录，建议先单独导出并妥善保管。[发布约定](docs/Android应用更新.md#018-同版本应急修订)
 
 ## 同步与 AI
 
@@ -43,7 +43,7 @@ iOS 开发签名到期后，请用原团队和同一应用标识重新签名并�
 
 - 从「设置 → 私密区」进入，由 Android 或 iOS 系统验证本人，只打开当前设备和资料区的私密内容。静态加密的本机密钥独立于锁屏密码。退出或切换账号会锁定私密区，未登录区和各账号分开保存。
 - 私密记录及其整理结果只保存在写入的设备，排除账号同步、系统备份、换机迁移及云端 AI。普通导出不含私密记录。用户主动单独导出私密记录时需再次验证，生成的明文文件由本人保管。
-- 0.1.8 修订版启动时直接丢弃旧私密字段和旧私密密钥。服务端拒绝旧入口访问，并须永久删除在线库、历史快照和现有备份中的旧私密密文及相关授权。普通记录、账号和普通历史备份继续可用。
+- 检测到旧版私密资料时，默认保留本机旧密文和密钥，仅在用户明确确认永久清理后移除。当前版本无法读取、导回或同步旧密文。服务端拒绝旧入口访问，并须永久删除在线库、历史快照和现有备份中的旧私密密文及相关授权。普通记录、账号和普通历史备份继续可用。
 - 普通记录移入私密区后，本机会撤下普通副本。有云端普通副本时，联网后撤回。服务端确认前显示待撤回，其他离线设备可能仍有旧副本。此前已送达的通知、外部副本及第三方已处理的内容无法保证追回。
 
 ## 录入细节
@@ -98,3 +98,22 @@ PYTHONPATH=. python3 prototype/tests/mobile_integration.py
 ## 许可
 
 大世记自有代码采用 [GNU GPL 第 2 版](LICENSE)（GPL-2.0-only），附[平台依赖例外](LICENSE-EXCEPTION.md)。第三方组件保留各自的许可证。Android 语音引擎的[许可及第三方声明](android/app/src/main/assets/licenses)随 APK 提供。签名密钥、账号服务凭据和个人数据不随源码分发。
+
+## 升级与复验
+
+新版首次写入启用本机加密分块。需要安装旧客户端前，请先在「设置 → 存储格式回退」验证身份并等待转换成功，再关闭应用。不要卸载应用，也不要直接降级。未处理的旧私密密文存在时应继续保留在本机，旧程序可能自动清除它。[本机格式与恢复](mobile/bridge.md)及[服务端预检与分页](server/README.md)列出了边界。
+
+使用 Node 24、Python 3.13 和一个隔离的 Python 环境。从仓库根目录执行下列核心复验，Python 联调从仓库根目录导入 server，需将 PYTHONPATH 设为当前目录。浏览器验收和双端构建见 [baseline.yml](.github/workflows/baseline.yml)。
+
+```sh
+npm ci --prefix prototype
+npm run build --prefix prototype
+node --test "prototype/tests/*.test.mjs" "ios/tests/*.test.mjs"
+python -m pip install -r server/requirements.txt -r prototype/tests/requirements.txt
+python -m unittest discover -s server/tests -v
+python -m unittest discover -s android/tools -v
+python prototype/tests/sync_scale.py
+python android/tools/check_versions.py
+```
+
+每次正式发布需同时递增营销版本号与构建号，保留原标签和历史清单。标签工作流使用 `check_versions.py --release` 校验版本。发布前仍需执行真机验证、备份核验和签名检查。

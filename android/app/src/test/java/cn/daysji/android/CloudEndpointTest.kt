@@ -21,10 +21,13 @@ class CloudEndpointTest {
     @Test fun syncRejectsPrivateRowsAndRetiredFieldsBeforeNetworking() {
         Cloud.validateSync(JSONObject("""{"changes":[{"kind":"entry","value":{"private":false}},{"kind":"plan","value":null}]}"""))
         Cloud.validateSync(JSONObject("""{"history":"id"}"""))
+        Cloud.validateSync(JSONObject("""{"page":{"snapshot":"11111111111111111111111111111111","after":{"kind":"entry","id":"e"}}}"""))
         for (body in listOf(
             """{"changes":[{"kind":"entry","value":{"private":true}}]}""",
             """{"changes":[{"kind":"vault","value":null}]}""",
             """{"changes":[{"kind":"envelope","value":{}}]}""",
+            """{"page":{"vault":"hidden"}}""",
+            """{"page":{"snapshot":"11111111111111111111111111111111","after":{"kind":"vault","id":"e"}}}""",
             """{"vaultProof":"test"}"""
         )) assertThrows(BridgeFailure::class.java) { Cloud.validateSync(JSONObject(body)) }
     }

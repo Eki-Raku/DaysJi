@@ -30,7 +30,18 @@ class Change(Input):
     withdraw: bool = False
 
 
+class Cursor(Input):
+    kind: Kind
+    id: Identifier
+
+
+class Page(Input):
+    snapshot: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")] | None = None
+    after: Cursor | None = None
+
+
 class SyncRequest(Input):
+    page: Page | None = None
     history: Identifier | None = None
     changes: list[Change] = Field(default_factory=list, max_length=1000)
 
@@ -236,8 +247,27 @@ def history(conn, session: Session, item: str) -> dict:
     }
 
 
-def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
-    changes = body.changes
+# Leave room for the JSON envelope and transport-specific escaping.
+PAGE_BYTES = 7 * 1024 * 1024
+PAGE_ROWS = 1000
+
+
+def head(conn, account: str) -> str:
+    return conn.execute(
+        """SELECT coalesce((SELECT snapshot FROM sync_heads WHERE account = ?),
+                           (SELECT snapshot FROM sync_origin WHERE singleton = 1))""", (account,)
+    ).fetchone()[0]
+
+
+def sync(conn, session: Session, body: SyncRequest, now: float, *, reminders=False) -> dict:
+    changes, page = body.changes, body.page
+    after = page.after if page else None
+    if after and (changes or not page.snapshot):
+        raise APIError(400, "续页需要快照且不能同时写入")
+    same = bool(page and page.snapshot and page.snapshot == head(conn, session.account))
+    if after and not same:
+        return {"restart": True, "items": [], "conflicts": []}
+    advanced = False
     validated = [(change, *validate(change)) for change in changes]
     originals = {}
     conflicts = {}
@@ -253,6 +283,7 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
                 raise APIError(400, "同步操作编号已被用于另一项变更")
             continue
 
+        advanced = True
         item = (change.kind, change.id)
         key = (session.account, *item)
         row = conn.execute(
@@ -322,14 +353,34 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
     if conflicts:
         conn.execute("ROLLBACK TO batch")
     conn.execute("RELEASE batch")
-    items = conn.execute(
-        f"""SELECT i.*, o.device, o.timestamp FROM items i LEFT JOIN operations o
-           ON i.deleted = 0 AND o.account = i.account AND o.kind = i.kind
-           AND o.item = i.id AND o.version = i.version
-           WHERE i.account = ? AND i.kind IN {ORDINARY_KINDS_SQL} ORDER BY i.kind, i.id""",
-        (session.account,),
-    )
+    # Also advance on v1 writes. A rolled-back batch or idempotent replay
+    # leaves the cursor valid. Backup restores start with a new sync_origin.
+    if advanced and not conflicts:
+        conn.execute("INSERT OR REPLACE INTO sync_heads VALUES (?, lower(hex(randomblob(16))))",
+                     (session.account,))
+    delta = bool(changes and same and not conflicts)
+    sql = f"""SELECT i.*, o.device, o.timestamp FROM items i LEFT JOIN operations o
+              ON i.deleted = 0 AND o.account = i.account AND o.kind = i.kind
+              AND o.item = i.id AND o.version = i.version
+              WHERE i.account = ? AND i.kind IN {ORDINARY_KINDS_SQL}"""
+    values = [session.account]
+    if reminders:
+        sql += " AND i.kind = 'preferences'"
+    if after:
+        sql += " AND (i.kind, i.id) > (?, ?)"
+        values.extend((after.kind, after.id))
+    if delta:
+        sql += " AND (i.kind,i.id) IN (SELECT kind,item FROM operations WHERE account = ? AND id IN (" + (
+            ",".join("?" for _ in changes) + "))"
+        )
+        values.extend([session.account, *(change.opId for change in changes)])
+    items = conn.execute(sql + " ORDER BY i.kind, i.id", values)
     records = []
+    conflicts_list = list(conflicts.values())
+    size = len(json_text(conflicts_list).encode()) if page else 0
+    if size > PAGE_BYTES:
+        raise APIError(409, "冲突记录过多，请先重新拉取")
+    cursor = None
     for row in items:
         item = (row["kind"], row["id"])
         value = ordinary_value(*item, row["value"]) if not row["deleted"] else None
@@ -340,7 +391,23 @@ def sync(conn, session: Session, body: SyncRequest, now: float) -> dict:
             record["withdrawn"] = True
         if row["device"]:
             record.update(device=row["device"], timestamp=row["timestamp"])
+        if page:
+            size += len(json_text(record).encode()) + 1
+            if len(records) >= PAGE_ROWS or size > PAGE_BYTES:
+                if delta:
+                    # This batch committed, but its acknowledgements do not
+                    # fit. Return a full, paged view of the same transaction.
+                    return sync(conn, session, SyncRequest(page=Page()), now)
+                if not records and not conflicts:
+                    raise APIError(413, "单条记录过大，请先缩短内容")
+                if not records:
+                    raise APIError(409, "冲突内容过多，请先重新拉取")
+                cursor = {key: records[-1][key] for key in ("kind", "id")}
+                break
         records.append(record)
-        if item in conflicts:
+        if not page and item in conflicts:
             conflicts[item] = record
-    return {"items": records, "conflicts": list(conflicts.values())}
+    if not page:
+        return {"items": records, "conflicts": list(conflicts.values())}
+    return {"items": records, "conflicts": conflicts_list, "delta": delta,
+            "snapshot": head(conn, session.account), "next": cursor}

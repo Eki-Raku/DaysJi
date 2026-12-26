@@ -211,6 +211,7 @@ def create_app(
                 "provider": settings.model.provider if settings.model else "",
                 "retention": settings.model.retention if settings.model else "",
                 "configured": settings.model is not None,
+                "syncPages": 1,
             }
 
     @app.post("/v1/logout")
@@ -241,15 +242,20 @@ def create_app(
         return {}
 
     @app.post("/v1/sync")
-    def synchronize(body: SyncRequest, authorization: Authorization = None):
+    def synchronize(request: Request, body: SyncRequest, authorization: Authorization = None):
         with db.transaction(write=bool(body.changes)) as conn:
             current = now()
             session = require_session(conn, authorization, current)
+            reminders = request.headers.get("x-daysji-view") == "reminders"
+            if reminders and (body.history or body.changes or body.page):
+                raise APIError(400, "提醒核对只允许空查询")
             if body.history is not None:
+                if body.page is not None:
+                    raise APIError(400, "历史查询不支持分页参数")
                 if body.changes:
                     raise APIError(400, "查询历史版本时不能同时写入")
                 return history(conn, session, body.history)
-            return sync(conn, session, body, current)
+            return sync(conn, session, body, current, reminders=reminders)
 
     @app.post("/v1/ai/consent")
     def ai_consent(body: ConsentRequest, authorization: Authorization = None):

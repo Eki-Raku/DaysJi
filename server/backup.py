@@ -72,12 +72,14 @@ def staged_database(parent: Path):
     with TemporaryDirectory(prefix=".daysji-stage-", dir=parent) as folder:
         path = Path(folder) / "data.sqlite3"
         path.touch(mode=0o600, exist_ok=False)
+        if not restricted(path):
+            raise BackupError("暂存文件权限过宽")
         with closing(open_database(path, mode="rw")) as conn:
             yield path, conn
 
 
 def publish(staged: Path, output: Path, created_ns: int) -> None:
-    with staged.open("rb") as file:
+    with staged.open("r+b") as file:
         os.fsync(file.fileno())
     check_age(created_ns)
     try:
@@ -170,11 +172,34 @@ def copy_database(source: sqlite3.Connection, target: sqlite3.Connection, state:
     check_database(target)
 
 
+def restricted(path: Path) -> bool:
+    if os.name != "nt":
+        return not path.stat().st_mode & 0o077
+    # Python 3.13 mkdir(0700) on NTFS grants owner rights, SYSTEM and admins.
+    # Inspect the actual descriptor, including inherited ACEs on staged files.
+    import win32security as security
+    descriptor = security.GetFileSecurity(
+        str(path), security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION
+    )
+    acl = descriptor.GetSecurityDescriptorDacl()
+    owner = security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
+    allowed = {owner, "S-1-3-4", "S-1-5-18", "S-1-5-32-544"}
+    if acl is None or not acl.GetAceCount():
+        return False
+    for index in range(acl.GetAceCount()):
+        (kind, _flags), _, *other = acl.GetAce(index)
+        if kind == security.ACCESS_DENIED_ACE_TYPE:
+            continue
+        if kind != security.ACCESS_ALLOWED_ACE_TYPE or security.ConvertSidToStringSid(other[-1]) not in allowed:
+            return False
+    return True
+
+
 def create(database: Path, directory: Path) -> Path:
     if directory.is_symlink():
         raise BackupError("备份目录不能是符号链接")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if directory.stat().st_mode & 0o077:
+    if not restricted(directory) or (os.name == "nt" and directory.is_junction()):
         raise BackupError("备份目录仅可授予所有者访问权限")
     created = time_ns()
     nonce = secrets.token_hex(16)

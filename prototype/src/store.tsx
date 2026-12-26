@@ -88,7 +88,7 @@ function whileSigningOut(journal: ReturnType<typeof useJournal>): ReturnType<typ
   return {
     ...blank(), dark: journal.dark, enabled: false, scheduleFailed: false,
     get: blank, isUnlocked: () => false, unlock: unavailable, lock: () => undefined,
-    change: unavailable, update: unavailable, field: unavailable, setDraft: unavailable,
+    rollback: unavailable, change: unavailable, update: unavailable, field: unavailable, setDraft: unavailable,
     readImport: async () => null, saveImport: unavailable, reset: () => undefined, schedule: async () => {},
   }
 }

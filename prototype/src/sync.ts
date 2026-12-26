@@ -2,6 +2,7 @@ import type { Plan } from './types'
 import { detachPlanEntry } from './composerLogic'
 import { uid } from './model'
 import { native } from './native'
+import { nextBatch, syncTransport } from './syncTransport'
 import { blank, partition, type Journal } from './journal'
 import {
   type Session,
@@ -32,10 +33,9 @@ export function request<T>(op: string, body: object = {}, login?: Session) {
   return native('cloud', { op, body, token: login?.token }) as Promise<T>
 }
 
-export async function requestSync(login: Session, changes?: Change[]): Promise<Response> {
-  if (changes?.some((change) => !isOrdinaryRow(change))) throw Error('同步请求包含不支持的资料')
-  const response = await request<Response>('sync', changes ? { changes } : {}, login)
-  return { items: response.items.filter(isOrdinaryRow), conflicts: response.conflicts.filter(isOrdinaryRow) }
+export async function requestSync(login: Session): Promise<Response> {
+  const profile = await requestProfile(login)
+  return syncTransport(profile.syncPages === 1, (body) => request('sync', body, login))()
 }
 
 const sessionErrors = new Set(['登录已失效，请重新登录', '请重新登录', '请先登录', '云端请求未成功（401）'])
@@ -237,12 +237,7 @@ export async function syncBook(
     queue: sameConsent && !start.providers?.allowed ? meta.queue : [],
   }
   const transfers = Object.keys(meta.transfers || {})
-  const sync = async (changes?: Change[]) => {
-    check()
-    const response = await requestSync(user, changes)
-    check()
-    return response
-  }
+  const sync = syncTransport(profile.syncPages === 1, (body) => send('sync', body))
   let remote = (await sync()).items
   const moved = new Map(remote.filter((r) => r.kind === 'entry' && r.deleted && r.withdrawn)
     .map((r) => [r.id, r]))
@@ -358,7 +353,7 @@ export async function syncBook(
   let confirmed = 0
   progress?.(confirmed, total)
   while (remaining.length) {
-    const batch = remaining.slice(0, 1000)
+    const batch = nextBatch(remaining)
     await push(batch)
     confirmed += batch.length
     progress?.(confirmed, total)

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -14,7 +15,7 @@ globalThis.window = {
 }
 const { outputFiles: [module] } = await build({
   stdin: {
-    resolveDir: new URL('..', import.meta.url).pathname,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
     contents: `
       export { blank } from './src/journal'
       export { organizePersonal } from './src/network'

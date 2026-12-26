@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useApp, nice } from './store'
 import { add, today, diff } from './model'
-import { Empty, PrivateMark, Sheet, useDayStrip } from './ui'
+import { Empty, PrivateMark, Sheet, StripEdges, useDayStrip } from './ui'
 import Spot, { isMotif } from './Spot'
 import { Brand } from './Brand'
 import { RecordRow } from './RecordRow'
@@ -34,6 +34,7 @@ function Dates({ month }: { month?: string }) {
   useDayStrip(strip, first + date)
   const n = month ? Math.ceil(diff(add(month, 1, '个月'), first) / 7) * 7 : 7
   return (
+    <>
     <div
       key={first}
       ref={strip}
@@ -81,6 +82,8 @@ function Dates({ month }: { month?: string }) {
         )
       })}
     </div>
+    <StripEdges strip={strip} start="周一" end="周日" />
+    </>
   )
 }
 export function Calendar() {
@@ -128,7 +131,7 @@ export function PlanCard({ p, compact = false }: { p: Plan; compact?: boolean })
   const info = (event: MouseEvent<HTMLButtonElement>) =>
     push({ page: 'plan', id: p.id, origin: event.currentTarget.closest('article')! })
   return (
-    <article className="surface deadline" data-private-item={p.private || undefined}>
+    <article className="surface deadline" data-due={delta < 0 ? 'late' : delta === 0 ? 'today' : 'later'} data-private-item={p.private || undefined}>
       <button className="summary full" onClick={info}>
         <span className="clock">
           <AlarmClock size={29} strokeWidth={1.65} />

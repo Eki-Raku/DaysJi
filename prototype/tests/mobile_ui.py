@@ -3,23 +3,25 @@
 The native host lives in memory. No device, network, account or permission prompts.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-HTML = Path(__file__).resolve().parents[1] / "dist" / "大世记.html"
+HTML = Path(os.environ.get("DAYSJI_HTML", Path(__file__).resolve().parents[1] / "dist" / "大世记.html"))
 ACTIVE = "[data-layer=active]"
 HOST = """ordinary => {
   window.DaysJi = {postMessage(raw) {
     const {id, op, args} = JSON.parse(raw)
     if (op === "notifications") window.latestSchedule = args
+    if (op === "updateCheck") window.initialCheck = true
     if (op === window.failNext) {
       window.failNext = null
       queueMicrotask(() => window.daysjiReply({id,ok:false,error:"模拟设备操作失败"}))
       return
     }
-    const values = {updateCheck:{available:false},appInfo:{version:'0.1.8',build:'9',platform:'android'},load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
+    const values = {updateCheck:{available:false},appInfo:{version:'0.1.9',build:'10',platform:'android'},load:{ordinary}, appearance:{dark:false}, notificationTarget:{id:null},
       scan:{image:document.createElement("canvas").toDataURL(),lines:["2019年","3.16 看房","4.20 签约"]},
       notifications:{enabled:false}, theme:null, lock:null, save:null}
     if (!(op in values)) throw Error('Unexpected operation: ' + op)

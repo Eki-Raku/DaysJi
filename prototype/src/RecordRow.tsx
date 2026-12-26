@@ -8,6 +8,9 @@ type Props = Omit<ComponentPropsWithoutRef<'button'>, 'children' | 'className'> 
   stamp?: string
 }
 
+export const displayTags = (entry: Entry) =>
+  entry.tags.length || entry.object.trim() ? entry.tags : ['未分类']
+
 // Photo review and Today deliberately share the same record, illustration and typography.
 export function RecordRow({ entry, stamp = entry.date, ...props }: Props) {
   return (
@@ -15,7 +18,7 @@ export function RecordRow({ entry, stamp = entry.date, ...props }: Props) {
       <Spot name={kind(entry)} />
       <span className="rec-text">
         <strong>{entry.title || entry.text.replace(/。$/, '') || entry.text || '补写正文'}</strong>
-        <small>{entry.tags.join(' · ') || entry.object || '日常'}</small>
+        <small>{displayTags(entry).join(' · ') || entry.object}</small>
       </span>
       <span className="stamp">{entry.private && <PrivateMark />}{stamp}</span>
     </button>

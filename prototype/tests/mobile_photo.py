@@ -14,7 +14,7 @@ def photo(browser, case="page"):
     ios = browser.browser_type.name == "webkit"
     size = (360, 720) if case == "retry" else (393, 852)
     channel = dict(id="sample", name="演示渠道", base="https://model.invalid/v1", model=model, key="fixture")
-    page = open_app(browser, [], *size, dict(allowed=True, active="sample", items=[channel]),
+    page = open_app(browser, [], *size, dict(allowed=case != "no-consent", active="sample", items=[channel]),
                     theme="深色" if case == "retry" else "系统")
     page.set_default_timeout(3800)
     panel = page.locator(ACTIVE)
@@ -68,22 +68,49 @@ def photo(browser, case="page"):
               row.querySelector('.spot').className, row.querySelector('strong').textContent,
               row.querySelector('small').textContent, row.querySelector('.stamp').textContent
             ]""")
-        if case in ("text", "local", "pending"):
+        if case in ("text", "local", "pending", "no-consent", "private-save"):
             if case == "text":
                 expect(switch).to_have_count(0)
                 expect(button(panel, "配置 AI 增强")).to_be_visible()
                 expect(panel.get_by_text("当前模型仅支持文字")).to_be_visible()
-            if case == "pending":
+            if case in ("pending", "no-consent", "private-save"):
                 queue(page, "scan", ok(dict(image=paper, lines=["去河边跑步"])))
                 button(panel, "从相册选择").tap()
                 expect(current.locator(".stamp")).to_have_text("待定")
+                disclosure = panel.locator(".review-disclosure")
+                if case == "private-save":
+                    button(panel, "普通").tap()
+                    expect(disclosure).to_contain_text("不参与 AI")
+                    queue(page, "unlock", ok({"vault": None}))
+                elif case == "pending":
+                    expect(disclosure).to_contain_text("不附原图")
+                    queue(page, "inference", fail("模拟离线"))
+                else:
+                    expect(disclosure).to_have_count(0)
+                shot("review-" + case)
                 preview = view(current)
                 button(panel, "通过").tap()
                 expect(panel).to_have_count(0)
-                home = page.locator("main .today-feed .rec").first
-                expect(home).to_be_visible()
-                assert preview == view(home)
-                assert not calls(page, "inference")
+                if case == "private-save":
+                    saves = calls(page, "save")
+                    assert any("去河边跑步" in c["args"].get("vault", "") for c in saves)
+                    assert all("去河边跑步" not in c["args"]["ordinary"] for c in saves)
+                else:
+                    home = page.locator("main .today-feed .rec").first
+                    expect(home).to_be_visible()
+                    assert preview == view(home)
+                if case == "pending":
+                    page.wait_for_function("experience.calls.some(c => c.op === 'inference')")
+                    [request] = calls(page, "inference")
+                    args = request["args"]
+                    assert set(args) == {"base", "key", "model", "text"}
+                    assert "去河边跑步" in args["text"] and "data:image/" not in args["text"]
+                    print("授权普通记录 · 一次文字请求，未附图片")
+                else:
+                    # Wait past the deferred personal-provider queue.
+                    page.wait_for_timeout(700)
+                    assert not calls(page, "inference", "cloud")
+                    print(case, "无模型请求")
                 return
             queue(page, "scan", ok(local))
             button(panel, "从相册选择").tap()
@@ -232,7 +259,7 @@ def photo(browser, case="page"):
             return
         if case == "save":
             shot("portrait")
-            queue(page, "inference", ok(result))
+            queue(page, "inference", ok(result), fail("模拟离线"))
             send.tap()
             restore("ready")
             expect(current.locator("strong")).to_have_text(first[:-1])
@@ -244,7 +271,13 @@ def photo(browser, case="page"):
             expect(current.locator("strong")).to_have_text(second[:-1])
             expect(current.locator(".stamp")).to_have_text("待定")
             expect(button(panel, "通过")).to_be_enabled()
-            assert len(calls(page, "inference")) == 1
+            page.wait_for_function("experience.calls.filter(c => c.op === 'inference').length >= 2")
+            image_request, text_request = [c["args"] for c in calls(page, "inference")]
+            assert image_request["photo"]["kind"] == "image"
+            assert set(text_request) == {"base", "key", "model", "text"}
+            assert first in text_request["text"] and second not in text_request["text"]
+            assert "data:image/" not in text_request["text"]
+            print("整页单次授权 · 一次图片请求，保存后仅整理通过的文字")
             button(panel, "跳过").tap()
             expect(panel.get_by_text("已保存 1 条，跳过 1 条")).to_be_visible()
             button(panel, "完成").tap()
@@ -360,7 +393,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw:
         for name in sys.argv[1:] or ["chromium"]:
             browser = getattr(pw, name).launch()
-            for case in ("private", "parallel", "page", "retry", "cancel", "lock", "ready-lock", "text", "local", "save", "pending"):
+            for case in ("private", "parallel", "page", "retry", "cancel", "lock", "ready-lock", "text", "local", "save", "pending", "no-consent", "private-save"):
                 photo(browser, case)
             browser.close()
             print(name, "贴边拖动、并行录入、整页发送、遮盖、一键通过、编辑、取消、失败回退、锁定和本机识别通过")

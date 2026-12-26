@@ -380,7 +380,15 @@ class MainActivity : Activity() {
                     }
                 }
                 "load" -> work(id, JournalStore.worker, "无法读取本机记录") {
-                    nullable("ordinary", store.load())
+                    store.loadBook()
+                }
+                "discardLegacy" -> {
+                    if (!interactive() || background || args.opt("confirmed") != true)
+                        throw BridgeFailure("请确认清理旧资料")
+                    work(id, JournalStore.worker, "未能完成清理，请重新读取") {
+                        store.discardLegacy(args.string("revision"))
+                        JSONObject.NULL
+                    }
                 }
                 "unlock" -> unlock(id)
                 "save" -> save(id, args)
@@ -519,14 +527,14 @@ class MainActivity : Activity() {
     }
 
     private fun save(id: String, args: JSONObject) {
-        val ordinary = args.string("ordinary")
+        args.string("ordinary")
         val privateText = if (args.has("vault")) args.string("vault") else null
-        if (privateText != null && (!interactive() || background || !session.isOpen())) {
+        if ((privateText != null || args.optBoolean("rollback")) && (!interactive() || background || !session.isOpen())) {
             throw BridgeFailure("请先解锁私密区")
         }
         val generation = session.generation()
         work(id, JournalStore.worker, "保存失败，请重试") {
-            store.save(ordinary, privateText, session, generation)
+            store.save(args, session, generation)
         }
     }
 
@@ -538,7 +546,7 @@ class MainActivity : Activity() {
         exportAuthorization = null
         if (session.isOpen()) {
             work(id, JournalStore.worker, "无法读取私密区", privateGeneration = generation) {
-                nullable("vault", store.loadVault(session, generation))
+                store.loadVault(session, generation)
             }
             return
         }
@@ -661,7 +669,7 @@ class MainActivity : Activity() {
                 } else {
                     authentication = null
                     exportAuthorization = attempt.generation
-                    reply(attempt.id, Outcome(nullable("vault", result.getOrNull()), null))
+                    reply(attempt.id, Outcome(result.getOrThrow(), null))
                 }
             }
         }

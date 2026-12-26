@@ -757,3 +757,33 @@ textarea {
   .native .shade:not(.detail-page) {justify-content:center;}
   .native .shade:not(.detail-page) > .sheet {max-width:720px;}
 }
+
+.app.recovery {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: flex-start;
+  gap: 18px;
+  padding: max(28px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  line-height: 1.65;
+}
+.recovery > svg { color: var(--blue); }
+.recovery .link { align-self: center; }
+.strip-edges { display: none; }
+:is(.dates, .wm-bars-viewport):is([data-scroll-start], [data-scroll-end]) + .strip-edges {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--sub);
+  font-size: .8125rem;
+}
+.strip-edges button {
+  min-height: 48px;
+  min-width: 56px;
+  font-weight: 600;
+  color: var(--blue);
+  gap: 2px;
+}
+.next-due { display: block; margin-top: 4px; }
+.next-due strong { white-space: nowrap; font-variant-numeric: tabular-nums; }

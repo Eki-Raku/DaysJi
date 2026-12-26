@@ -85,7 +85,10 @@ class BackupLifecycle(unittest.TestCase):
                 (self.clock, self.clock + 300),
             )
         first = backup.create(self.current, self.snapshots)
-        self.assertEqual(first.stat().st_mode & 0o777, 0o600)
+        if sys.platform == "win32":
+            self.assertTrue(backup.restricted(first))
+        else:
+            self.assertEqual(first.stat().st_mode & 0o777, 0o600)
         self.post("account/delete", {"code": old_code}, deleted["token"])
         self.post("me", token=deleted["token"], status=401)
         self.post("me", token=second_device["token"], status=401)
@@ -179,7 +182,16 @@ class BackupLifecycle(unittest.TestCase):
         unrelated = self.snapshots / f"daysji-{match[1]}-{'0' * 32}.sqlite3"
         Database(unrelated).initialize()
         alias = self.snapshots / f"daysji-{match[1]}-{'1' * 32}.sqlite3"
-        alias.symlink_to(unrelated)
+        try:
+            alias.symlink_to(unrelated)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            # Windows without developer mode forbids creating symlinks.
+            # Exercise the same filter with a stand-in, retaining real links on POSIX.
+            alias.touch()
+            is_link = Path.is_symlink
+            self.enterContext(patch.object(Path, "is_symlink", lambda path: path == alias or is_link(path)))
         cutoff = START_NS + 30 * backup.DAY_NS
         self.now_ns = cutoff - 1
         backup.restore(snapshot, self.current, self.output)

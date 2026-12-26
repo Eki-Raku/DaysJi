@@ -2,6 +2,7 @@ import { About, type InfoPage } from './About'
 import { isNative, native } from './native'
 import { useOperation } from './operation'
 import { partition } from './journal'
+import { storageStatus } from './localStore'
 import { FileDown, Moon, Bell, LockKeyhole, Sparkles, RotateCcw, Fingerprint, Info } from 'lucide-react'
 import { useApp, type Layer } from './store'
 import { Account, DeviceNotifications } from './Account'
@@ -207,6 +208,14 @@ export function Settings({ layer: l }: { layer: Layer }) {
           {isNative && (
             <Row icon={<FileDown />} onClick={() => push({ page: 'export' })}>
               导出记录
+            </Row>
+          )}
+          {isNative && storageStatus().incremental && !storageStatus().obsolete && (
+            <Row
+              icon={<RotateCcw />}
+              onClick={() => ask('写回兼容格式？', '仅在需要回退应用版本前使用。验证身份后，将本机全部账号的最新记录写回旧格式。需要额外存储空间。', '验证并转换', () => void journal.rollback())}
+            >
+              存储格式回退
             </Row>
           )}
           {!isNative && (

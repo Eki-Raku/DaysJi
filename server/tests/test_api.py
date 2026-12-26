@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -132,7 +133,7 @@ class API(unittest.TestCase):
 
             chat.side_effect = revoke
             self.assertEqual(self.post("ai/photo", body, token).status_code, 403)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             for table in ("jobs", "items"):
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
@@ -170,7 +171,7 @@ class API(unittest.TestCase):
         self.assertEqual({d["id"] for d in profile["devices"]}, {one["deviceId"], two["deviceId"]})
         self.assertEqual(
             set(profile),
-            {"userId", "email", "deviceId", "devices", "ai", "aiEpoch", "configured", "provider", "retention"},
+            {"userId", "email", "deviceId", "devices", "ai", "aiEpoch", "configured", "provider", "retention", "syncPages"},
         )
         self.assertFalse(profile["ai"])
         self.assertTrue(profile["configured"])
@@ -190,7 +191,7 @@ class API(unittest.TestCase):
         self.assertEqual(self.post("account/delete", {"code": self.get_code()}, token).json(), {})
         self.assertEqual(self.sync(token).status_code, 401)
         self.assertEqual(self.sync(other["token"]).status_code, 200)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             for table in ("items", "operations", "jobs"):
                 self.assertEqual(
                     conn.execute(
@@ -219,7 +220,7 @@ class API(unittest.TestCase):
                     "/v1/auth/login", json={"email": EMAIL, "code": "123456", "device": "开发"}
                 )
                 self.assertEqual(response.status_code, 503 if deliver is None else 400)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM codes").fetchone()[0], 0)
 
     def test_sync_replay_conflict_atomicity_and_tombstone(self):
@@ -246,7 +247,7 @@ class API(unittest.TestCase):
         tombstone = {"kind": "entry", "id": "entry-1", "version": 3, "deleted": True, "value": None}
         self.assertEqual(resurrect["conflicts"], [tombstone])
         self.assertEqual(self.sync(a, first).json()["items"][0], tombstone)
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             self.assertIsNone(conn.execute("SELECT value FROM items WHERE kind = 'entry'").fetchone()[0])
             self.assertEqual(conn.execute("SELECT count(*) FROM operations").fetchone()[0], 4)
 
@@ -264,7 +265,7 @@ class API(unittest.TestCase):
         self.assertEqual(versions(other), [])
         self.sync(token, change(None, "three", base=2))
         self.assertEqual(versions(token), [])
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM entry_history").fetchone()[0], 0)
 
     def test_old_private_sync_requests_fail_without_writing_ordinary_changes(self):
@@ -281,7 +282,7 @@ class API(unittest.TestCase):
         legacy_move = {**change(None, "legacy-move"), "privacyTransfer": True}
         self.assertEqual(self.sync(token, ordinary, legacy_move).status_code, 422)
         self.assertEqual(self.sync(token).json(), {"items": [], "conflicts": []})
-        with sqlite3.connect(self.db) as conn:
+        with closing(sqlite3.connect(self.db)) as conn, conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM operations").fetchone()[0], 0)
 
     def test_withdrawal_clears_ordinary_copy_history_and_ai_for_all_devices(self):

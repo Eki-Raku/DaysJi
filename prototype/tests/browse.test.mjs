@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import test from 'node:test'
@@ -6,7 +7,7 @@ const bundle = await build({
   stdin: {
     contents:
       "export { timelineMatches, digestRows, foldDigestRows, applyChainChanges } from './src/Browse'; export { objectChanges, applyObjectChanges } from './src/Objects'",
-    resolveDir: new URL('../', import.meta.url).pathname,
+    resolveDir: fileURLToPath(new URL('../', import.meta.url)),
   },
   bundle: true,
   write: false,
@@ -18,7 +19,7 @@ const bundle = await build({
   plugins: [{
     name: 'omit-browser-artwork',
     setup(builder) {
-      builder.onLoad({ filter: /\/Brand\.tsx$/ }, () => ({ contents: 'export const Brand = () => null' }))
+      builder.onLoad({ filter: /[\\/]Brand\.tsx$/ }, () => ({ contents: 'export const Brand = () => null' }))
     },
   }],
 })
@@ -222,4 +223,14 @@ test('大事记按区域和资格先过滤，按期间保留人工修订，重�
     digestRows(rows, '2025', '2026-01-01', [], true).map(({ entry }) => entry.id),
     ['vault'],
   )
+})
+
+test('未分类与显式日常、只有对象的记录按同一显示规则检索', () => {
+  const data = [entry('plain', '2026-01-01'), entry('object', '2026-01-01', { object: '自行车' }),
+    entry('tag', '2026-01-01', { tags: ['日常'] })]
+  const ids = (q, selected = []) => data.filter(e => timelineMatches(e, { q, selected })).map(e => e.id)
+  assert.deepEqual(ids('未分类'), ['plain'])
+  assert.deepEqual(ids('', ['0-未分类']), ['plain'])
+  assert.deepEqual(ids('日常'), ['tag'])
+  assert.deepEqual(ids('自行车'), ['object'])
 })

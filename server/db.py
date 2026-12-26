@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
     ai INTEGER NOT NULL DEFAULT 0, ai_policy TEXT, ai_epoch INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS sync_heads (
+    account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_origin (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot TEXT NOT NULL
+);
+INSERT OR IGNORE INTO sync_origin VALUES (1, lower(hex(randomblob(16))));
 CREATE TABLE IF NOT EXISTS google_identities (
     account TEXT NOT NULL PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     subject TEXT NOT NULL UNIQUE
@@ -105,6 +112,17 @@ def delete_account(conn: sqlite3.Connection, account: str, email: str) -> None:
     conn.execute("UPDATE daysji_lifecycle SET deletion_serial = deletion_serial + 1 WHERE singleton = 1")
 
 
+def legacy_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """Read-only preflight. Never read a payload or remove a legacy object."""
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    counts = {}
+    for table in ("items", "operations", "private_moves", "vault_guard", "vault_devices", "vault_invites"):
+        if table in tables:
+            where = " WHERE kind IN ('vault', 'envelope')" if table in ("items", "operations") else ""
+            counts[table] = conn.execute(f"SELECT count(*) FROM {table}{where}").fetchone()[0]
+    return counts
+
+
 class Database:
     def __init__(self, path: Path):
         self.path = path
@@ -115,6 +133,9 @@ class Database:
         with self.transaction(write=False) as conn:
             if has_backup_marker(conn):
                 raise RuntimeError("备份必须通过恢复命令处理后才能启动服务")
+            counts = legacy_counts(conn)
+            if any(counts.values()):
+                raise RuntimeError(f"检测到旧私密资料，停止启动。请核验在线库及备份并人工处理。{counts}")
             conn.executescript(SCHEMA)
         with self.transaction() as conn:
             if not any(column["name"] == "claimed" for column in conn.execute("PRAGMA table_info(google_challenges)")):

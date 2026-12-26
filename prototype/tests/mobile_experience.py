@@ -25,7 +25,7 @@ BRIDGE = """platform => {
     } else if (result) {
       queueMicrotask(() => reply(id, result))
     } else if (op === 'appInfo' && platform === 'ios') {
-      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.8', build: '9', platform}}))
+      queueMicrotask(() => reply(id, {ok: true, value: {version: '0.1.9', build: '10', platform}}))
     } else {
       const base = fallback || window.DaysJi.postMessage
       base(JSON.stringify({id, op, args}))
@@ -593,7 +593,7 @@ def about(page, platform):
     active = page.locator(ACTIVE)
     button(page, "设置").tap()
     active.get_by_text("关于大世记", exact=True).tap()
-    expect(active.get_by_text("版本 0.1.8 (9)", exact=True)).to_be_visible()
+    expect(active.get_by_text("版本 0.1.9 (10)", exact=True)).to_be_visible()
     release = dict(available=True, version="9.0.0", notes="## 这次更新\r\n模拟更新说明\r\n## 安装\r\n安装细节", size=2_097_152)
     queue(page, "updateCheck", ok({"available": False, "unpublished": True}), fail("模拟检查失败"),
           ok(dict(release, skipped=True)))
@@ -670,10 +670,10 @@ def about(page, platform):
     back()
     back()
     active.get_by_text("更新记录", exact=True).tap()
-    expect(active.locator("h2").filter(has_text="0.1.8")).to_have_count(1)
-    expect(active).not_to_contain_text("0.1.7")
-    expect(active).to_contain_text("· 优化指纹和密码解锁体验。")
-    expect(active).to_contain_text("· 如有旧版私密记录，请先导出再升级。")
+    expect(active.locator("h2").filter(has_text="0.1.9")).to_have_count(1)
+    expect(active).not_to_contain_text("0.1.8")
+    expect(active).to_contain_text("· 记录较多时，保存更快，同步更稳定。")
+    expect(active).to_contain_text("· 保留本机旧版私密资料，清理前需确认。")
     expect(active).not_to_contain_text("GPL-2.0")
     active.get_by_text("在 GitHub 查看所有版本", exact=True).tap()
     assert [c["args"] for c in calls(page, "openProject")] == [
@@ -741,6 +741,7 @@ def update_minimized(page):
 
 
 def automatic_updates(page):
+    page.wait_for_function("window.initialCheck === true")
     page.evaluate(BRIDGE, "android")
     version = dict(available=True, version="2.0.0", notes="新的功能" * 200)
     queue(page, "updateCheck", fail("断网"), ok(version), ok(dict(version, skipped=True)),
@@ -749,7 +750,9 @@ def automatic_updates(page):
     dialog = page.get_by_role("dialog", name="发现新版本")
 
     def resume():
+        count = len(calls(page, "updateCheck"))
         page.evaluate("window.daysjiEvent('background'); window.daysjiEvent('foreground')")
+        page.wait_for_function("n => experience.calls.filter(c => c.op === 'updateCheck').length === n + 1", arg=count)
 
     resume()
     expect(dialog).to_have_count(0)
@@ -792,6 +795,8 @@ def artwork(browser):
         active = page.locator(ACTIVE)
         expect(active.locator(".digest-lead .art-issue")).to_be_visible()
         cover = button(active, "更换封面图标")
+        expect(cover).to_be_visible()
+        cover.scroll_into_view_if_needed()
         cover.tap()
         picker = page.get_by_role("dialog", name="选择封面图标")
         picker.get_by_label("米饭", exact=True).tap()

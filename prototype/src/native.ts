@@ -31,10 +31,14 @@ type Calls = {
   updateProgress: [undefined, { received: number; total: number }]
   googleAuth: [{ device: string; token?: string }, import('./replica').Session | null]
   exportRecords: [{ text: string; private: boolean }, null]
-  load: [undefined, { ordinary: string | null }]
-  save: [{ ordinary: string; vault?: string }, null]
+  load: [undefined, { ordinary: string | null; storage?: 2; revision?: string; legacy?: boolean; parts?: string[] }]
+  discardLegacy: [{ confirmed: true; revision: string }, null]
+  save: [{
+    ordinary: string; vault?: string; parts?: import('./blocks').Block[]
+    privateParts?: import('./blocks').Block[]; revision?: string; rollback?: boolean
+  }, { revision: string } | null]
   lock: [undefined, null]
-  unlock: [undefined, { vault: string | null }]
+  unlock: [undefined, { vault: string | null; parts?: string[] }]
   scan: [{ source: 'camera' | 'photos'; imageOnly?: boolean }, Photo | null]
   notifications: [{ request: boolean; items: NativeReminder[]; waiting?: NativeReminder[]; keepDelivered?: string[] }, { enabled: boolean }]
   inference: [
@@ -72,6 +76,13 @@ export const isAndroid = !!android && !ios
 export const isNative = !!(android || ios)
 const pending = new Map<string, (response: Response) => void>()
 let counter = 0
+const pageId = Math.random().toString(36).slice(2)
+const interactive = new Set<keyof Calls>(['scan', 'unlock', 'exportRecords', 'googleAuth', 'notifications', 'voiceStart'])
+export function deadline(op: keyof Calls) {
+  if (interactive.has(op) || op === 'updateDownload') return 10 * 60_000
+  if (op === 'cloud' || op === 'inference' || op === 'scanImage') return 180_000
+  return op === 'save' || op === 'load' ? 90_000 : 30_000
+}
 
 window.daysjiReply = (result) => {
   pending.get(result.id)?.(result)
@@ -100,16 +111,26 @@ export function native<K extends keyof Calls>(
   ...args: Calls[K][0] extends undefined ? [] : [Calls[K][0]]
 ) {
   return new Promise<Calls[K][1]>((resolve, reject) => {
-    const id = String(++counter)
+    const id = pageId + String(++counter)
     const message = { id, op, args: args[0] || {} }
-    pending.set(id, (r) =>
-      r.ok ? resolve(r.value as Calls[K][1]) : reject(new Error(r.error || '设备操作失败')),
-    )
+    const timer = setTimeout(() => {
+      pending.delete(id)
+      const write = op === 'save' || op === 'discardLegacy'
+      if (write) window.dispatchEvent(new Event('daysji-uncertain'))
+      if (op === 'unlock') window.dispatchEvent(new Event('daysji-lock'))
+      reject(new Error(write ? '未收到保存回执，请重新读取本机记录' : '设备响应超时，请重试'))
+    }, deadline(op))
+    pending.set(id, (r) => {
+      clearTimeout(timer)
+      if (r.ok) resolve(r.value as Calls[K][1])
+      else reject(new Error(r.error || '设备操作失败'))
+    })
     try {
       if (ios) ios.postMessage(message)
       else if (android) android.postMessage(JSON.stringify(message))
       else throw new Error('此操作需要安装大世记')
     } catch (err) {
+      clearTimeout(timer)
       pending.delete(id)
       reject(err)
     }

@@ -55,7 +55,7 @@ def run(browser, client, store, width, login):
                 s in json.dumps(args, ensure_ascii=False) for s in ["私密测试", "test-only-key"]
             )
             if args["op"] == "sync":
-                assert set(args["body"]) <= {"changes", "history"}
+                assert set(args["body"]) <= {"changes", "history", "page"}
                 assert all(
                     c["kind"] in {"entry", "plan", "chain", "preferences"}
                     and not (c.get("value") or {}).get("private")

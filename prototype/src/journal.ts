@@ -4,6 +4,7 @@ import { canonical, fresh, publicRows, recordDeletions, type Session, type Repli
 import type { ProviderState } from './provider'
 import { seed } from './model'
 import { isNative, native } from './native'
+import { loadLocal, unlockLocal, saveLocal, forgetPrivate, rollbackStorage } from './localStore'
 import { notificationSchedule } from './reminderTargets'
 import { factView } from './factView'
 import { reconcileImport } from './ocrGeometry'
@@ -65,7 +66,7 @@ function read(json: string | null, priv: boolean) {
 }
 
 export async function loadJournal(): Promise<Journal> {
-  if (isNative) return read((await native('load')).ordinary, false)
+  if (isNative) return read(await loadLocal(), false)
   try {
     const saved = localStorage.getItem(key)
     if (saved) return read(saved, false)
@@ -95,7 +96,7 @@ export function partition(state: Journal, priv: boolean): Journal {
   return {
     ...extra,
     data: {
-      entries: entries.map((e) => ({ ...e, source: e.source && ids.has(e.source) ? e.source : undefined })),
+      entries: entries.map((e) => e.source && !ids.has(e.source) ? { ...e, source: undefined } : e),
       plans,
       chains,
       ...(reviewCovers?.length ? { reviewCovers } : {}),
@@ -113,14 +114,17 @@ export function unpack(raw: string | null, state: Journal): Journal {
   delete shelves[id]
   return { ...active, privateShelves: shelves }
 }
-export function pack(state: Journal) {
+function privateBook(state: Journal) {
   const { privateShelves, ...privateData } = partition(state, true)
   const transferTargets = Object.fromEntries(Object.entries(privateData.transferTargets ?? {})
     .filter(([id]) => state.meta?.transfers?.[id]))
-  return JSON.stringify({ byOwner: {
+  return { byOwner: {
     ...privateShelves,
     [owner(state)]: { ...privateData, transferTargets: Object.keys(transferTargets).length ? transferTargets : undefined },
-  } })
+  } }
+}
+export function pack(state: Journal) {
+  return JSON.stringify(privateBook(state))
 }
 export function join(a: Journal, b: Journal): Journal {
   const reviewCovers = [...(a.data.reviewCovers ?? []), ...(b.data.reviewCovers ?? [])]
@@ -232,8 +236,9 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
   const unlock = () =>
     enqueue(async (version) => {
       if (!isNative || unlocked.current) return
-      const privateData = unpack((await native('unlock')).vault, current.current)
+      const privateData = unpack(await unlockLocal(), current.current)
       if (version !== epoch.current) {
+        forgetPrivate()
         await native('lock')
         return
       }
@@ -244,6 +249,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
   function lock() {
     if (!isNative) return
     epoch.current++
+    forgetPrivate()
     unlocked.current = false
     show(partition(current.current, false))
     return native('lock').then(() => true, () => false)
@@ -256,7 +262,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
       const ephemeral = isNative && needsVault && !unlocked.current
       try {
         const base = ephemeral
-          ? join(current.current, unpack((await native('unlock')).vault, current.current))
+          ? join(current.current, unpack(await unlockLocal(), current.current))
           : current.current
         if (version !== epoch.current) return
         let next = mutator(base)
@@ -337,29 +343,29 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
           }
         }
         const ordinary = partition(next, false)
-        const text = JSON.stringify(ordinary)
         if (isNative) {
           const vault = switching
             ? needsVault
-              ? JSON.stringify({ byOwner: base.privateShelves || {} })
+              ? { byOwner: base.privateShelves || {} }
               : undefined
             : (unlocked.current || ephemeral) &&
                 canonical(partition(next, true)) !== canonical(partition(base, true))
-              ? pack(next)
+              ? privateBook(next)
               : undefined
-          await native('save', { ordinary: text, vault })
+          await saveLocal(ordinary, vault)
         } else {
           try {
-            localStorage.setItem(key, text)
+            localStorage.setItem(key, JSON.stringify(ordinary))
           } catch {
             notify('浏览器存储不可用，本次修改仅在当前页面保留')
           }
         }
         if (version !== epoch.current) {
-          if (isNative) show(read((await native('load')).ordinary, false))
+          if (isNative) show(read(await loadLocal(), false))
           return
         }
         if (switching && unlocked.current) {
+          forgetPrivate()
           unlocked.current = false
           void native('lock').catch(() => {})
         }
@@ -368,6 +374,7 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
             next.meta?.results !== base.meta?.results || next.providers?.results !== base.providers?.results)
           void schedule()
       } finally {
+        if (ephemeral || !unlocked.current) forgetPrivate()
         if (ephemeral) await native('lock')
       }
     })
@@ -416,6 +423,10 @@ export function useJournal(start: Journal, notify: (text: string) => void) {
     enabled,
     scheduleFailed,
     schedule,
+    rollback: () => enqueue(async () => {
+      await rollbackStorage()
+      window.dispatchEvent(new Event('daysji-rolled-back'))
+    }),
     readImport,
     saveImport,
     get: () => current.current,

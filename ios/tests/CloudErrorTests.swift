@@ -55,6 +55,9 @@ struct CloudErrorTests {
                 try await request("sync", body: [field: "fixture"], configuration: $0)
             }
         }
+        try await expect("同步请求仅支持普通记录", allow) {
+            try await request("sync", body: ["page": ["vault": "hidden"]], configuration: $0)
+        }
         for kind in ["vault", "envelope", "entry"] {
             let value: [String: Any] = kind == "entry" ? ["private": true] : [:]
             let row: [String: Any] = ["kind": kind, "value": value]

@@ -614,7 +614,7 @@ main {
   backdrop-filter: blur(14px);
 }
 .tabbar button {
-  font-size: min(.72rem, 6.3cqi);
+  font-size: min(.8125rem, 6.3cqi);
   line-height: 1.2;
   padding-block: 4px;
   min-height: 51px;
@@ -681,7 +681,10 @@ main {
 .deadline .soft {
   background: color-mix(in srgb, var(--paper) 76%, transparent);
 }
-.deadline:nth-child(2n + 1) {
+.deadline[data-due='later'] {
+  background: var(--canvas);
+}
+.deadline[data-due='late'] {
   background: var(--peach);
 }
 .receipt {

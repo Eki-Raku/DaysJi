@@ -4,7 +4,7 @@ import test from 'node:test'
 import { releaseSummary } from '../src/releaseNotes.ts'
 
 test('发布简介与关于页共用短句，不夹带安装和许可', async () => {
-  const notes = await readFile(new URL('../../releases/notes.md', import.meta.url), 'utf8')
+  const notes = (await readFile(new URL('../../releases/notes.md', import.meta.url), 'utf8')).replace(/\r\n?/g, '\n')
   const section = notes.split('## 这次更新')[1].split('## 安装')[0].trim()
   const lines = section.split('\n')
   assert.ok(lines.length >= 1 && lines.length <= 2)

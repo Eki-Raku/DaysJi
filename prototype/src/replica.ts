@@ -6,6 +6,7 @@ export type Profile = Omit<Session, 'token'> & {
   devices: { id: string; name: string }[]
   ai: boolean
   aiEpoch?: number
+  syncPages?: number
   configured: boolean
   provider: string
   retention: string

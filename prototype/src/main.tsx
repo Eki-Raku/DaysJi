@@ -1,5 +1,6 @@
 import { loadJournal } from './journal'
-import { isNative } from './native'
+import { isNative, native } from './native'
+import { discardLegacy, storageStatus, stopWrites } from './localStore'
 import { createRoot } from 'react-dom/client'
 import {
   House,
@@ -339,10 +340,59 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
 }
 const root = createRoot(document.getElementById('root')!)
 if (isNative) document.documentElement.classList.add('native')
+function LegacyNotice({ keep }: { keep: () => void }) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState(false)
+  async function clear() {
+    setBusy(true)
+    try {
+      await discardLegacy()
+      await boot()
+    } catch {
+      setFailure(true)
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="app recovery" aria-labelledby="legacy-title">
+      <LockKeyholeOpen size={36} aria-hidden />
+      <h2 id="legacy-title">{confirm ? '永久清理旧私密资料？' : '发现旧版私密资料'}</h2>
+      <p>{confirm
+        ? '旧版加密资料和对应密钥将从本机移除，清理后无法恢复。普通记录与新版私密区不受影响。'
+        : '旧版加密资料仍在本机。当前版本无法读取或导入这些资料，也不会同步到云端。卸载应用或清除数据会让它们丢失。'}</p>
+      {!confirm && <p>如需查看旧记录，请先保留。下次启动仍可选择清理。</p>}
+      {failure && <p role="alert">清理结果未确认，请重新读取。</p>}
+      {failure ? <button className="primary full" onClick={boot}>重新读取</button> : <>
+        <button className="primary full" disabled={busy} onClick={keep}>保留并继续</button>
+        <button className="link danger" disabled={busy} onClick={confirm ? clear : () => setConfirm(true)}>
+          {confirm ? '确认永久清理' : '查看清理选项'}
+        </button>
+      </>}
+    </section>
+  )
+}
+
+function recovery(rolledBack: boolean) {
+  stopWrites()
+  void native('lock').catch(() => {})
+  root.render(
+    <section className="app recovery" role="alert">
+      <h2>{rolledBack ? '已写回兼容格式' : '保存结果待核对'}</h2>
+      <p>{rolledBack ? '普通和私密记录已一起转换。继续在本版本编辑将重新启用增量存储。'
+        : '设备没有及时回复。后续写入已暂停，请重新读取并核对最后一次修改。'}</p>
+      <button className="primary full" onClick={boot}>重新读取</button>
+    </section>,
+  )
+}
+window.addEventListener('daysji-uncertain', () => recovery(false))
+window.addEventListener('daysji-rolled-back', () => recovery(true))
 async function boot() {
   try {
     const start = await loadJournal()
-    root.render(<App start={start} />)
+    const show = () => root.render(<App start={start} />)
+    if (storageStatus().obsolete) root.render(<LegacyNotice keep={show} />)
+    else show()
   } catch {
     root.render(
       <section className="app stack page">

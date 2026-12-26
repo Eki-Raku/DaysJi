@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
@@ -17,7 +18,7 @@ const bundle = await build({
           createElement(Suggestion, { item })))
       }
     `,
-    resolveDir: new URL('../', import.meta.url).pathname,
+    resolveDir: fileURLToPath(new URL('../', import.meta.url)),
   },
   bundle: true,
   write: false,

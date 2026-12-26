@@ -84,6 +84,7 @@ export function CheckUpdates() {
 // The download belongs to the app, not to the dialog or a particular About sheet.
 export function Updates({ idle, about, children }: { idle: boolean; about: boolean; children: ReactNode }) {
   const pending = useRef<Job | undefined>(undefined)
+  const resumed = useRef(false)
   const [busy, setBusy] = useState<Job>()
   const [message, tell] = useNotice()
   const [release, setRelease] = useState<Release>()
@@ -166,11 +167,24 @@ export function Updates({ idle, about, children }: { idle: boolean; about: boole
 
   useEffect(() => {
     if (!isNative) return
+    const refresh = async () => {
+      if (pending.current === 'check') {
+        resumed.current = true
+        return
+      }
+      do {
+        resumed.current = false
+        await check(true)
+      } while (resumed.current)
+    }
     const resume = () => {
       setForeground(true)
-      void check(true)
+      void refresh()
     }
-    const pause = () => setForeground(false)
+    const pause = () => {
+      resumed.current = false
+      setForeground(false)
+    }
     resume()
     window.addEventListener('daysji-resume', resume)
     window.addEventListener('daysji-lock', pause)

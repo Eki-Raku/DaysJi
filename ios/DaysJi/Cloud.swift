@@ -7,7 +7,7 @@ enum Cloud {
         "ai/consent", "ai/clear", "ai/run", "ai/photo", "ai/results", "sync"
     ]
     private static let timeout: TimeInterval = 15
-    private static let syncFields: Set<String> = ["changes", "history"]
+    private static let syncFields: Set<String> = ["changes", "history", "page"]
     private static let syncKinds: Set<String> = ["entry", "plan", "chain", "preferences"]
 
     enum GoogleOperation: String {
@@ -56,6 +56,20 @@ enum Cloud {
             guard syncFields.isSuperset(of: body.keys) else {
                 throw DeviceError.cloud("同步请求仅支持普通记录")
             }
+            if let value = body["page"] {
+                let invalid = DeviceError.cloud("同步请求仅支持普通记录")
+                guard body["history"] == nil, let page = value as? [String: Any],
+                      Set(page.keys).isSubset(of: ["snapshot", "after"]) else { throw invalid }
+                if let snapshot = page["snapshot"] {
+                    guard let text = snapshot as? String, text.utf8.count == 32,
+                          text.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw invalid }
+                }
+                if let after = page["after"] {
+                    guard body["changes"] == nil, page["snapshot"] != nil,
+                          let cursor = after as? [String: String], cursor.count == 2,
+                          cursor["id"] != nil, syncKinds.contains(cursor["kind"] ?? "") else { throw invalid }
+                }
+            }
             if let changes = body["changes"] {
                 guard let rows = changes as? [Any], rows.allSatisfy(isOrdinarySyncRow) else {
                     throw DeviceError.cloud("同步请求仅支持普通记录")
@@ -100,7 +114,8 @@ enum Cloud {
 
     // The read-only sync path returns 401 when the device session has been revoked or expired.
     static func reminderSync(token: String) async throws -> Data? {
-        let request = try makeRequest(op: "sync", body: [:], token: token)
+        var request = try makeRequest(op: "sync", body: [:], token: token)
+        request.setValue("reminders", forHTTPHeaderField: "X-DaysJi-View")
         let (status, data) = try await response(to: request)
         if status == 401 { return nil }
         guard (200...299).contains(status) else { throw DeviceError.cloud("提醒核对暂不可用") }

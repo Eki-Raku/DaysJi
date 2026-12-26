@@ -15,6 +15,22 @@ import { bindEdgeSwipe } from './edgeSwipe'
 import type { Entry } from './types'
 export const SheetDepth = createContext(0)
 
+export function StripEdges({ strip, start, end }: {
+  strip: React.RefObject<HTMLDivElement | null>; start: string; end: string
+}) {
+  return (
+    <div className="strip-edges">
+      <button onClick={() => strip.current?.scrollTo({ left: 0 })} aria-label={'显示' + start}>
+        <ChevronLeft aria-hidden size={16} />{start}
+      </button>
+      <span>左右滑动查看</span>
+      <button onClick={() => strip.current?.scrollTo({ left: strip.current.scrollWidth })} aria-label={'显示' + end}>
+        {end}<ChevronRight aria-hidden size={16} />
+      </button>
+    </div>
+  )
+}
+
 // In split view a week can be wider than the window. Only scroll the date strip.
 export function useDayStrip(ref: React.RefObject<HTMLDivElement | null>, page: string) {
   useLayoutEffect(() => {

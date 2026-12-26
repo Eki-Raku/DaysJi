@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -335,7 +336,7 @@ class GoogleAPI(unittest.TestCase):
 
     def test_existing_database_keeps_its_otp_account(self):
         legacy_db = self.database.with_name("legacy.sqlite3")
-        with sqlite3.connect(legacy_db) as conn:
+        with closing(sqlite3.connect(legacy_db)) as conn, conn:
             conn.execute(
                 """CREATE TABLE accounts (
                        id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,

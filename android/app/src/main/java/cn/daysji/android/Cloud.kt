@@ -36,7 +36,17 @@ internal object Cloud {
 
     internal fun validateSync(body: JSONObject) {
         fun reject(): Nothing = throw BridgeFailure("同步请求仅支持普通记录")
-        if (body.keys().asSequence().any { it != "changes" && it != "history" }) reject()
+        if (body.keys().asSequence().any { it != "changes" && it != "history" && it != "page" }) reject()
+        if (body.has("page")) {
+            val page = body.optJSONObject("page") ?: reject()
+            if (body.has("history") || page.keys().asSequence().any { it !in setOf("snapshot", "after") }) reject()
+            if (page.has("snapshot") && !Regex("[a-f0-9]{32}").matches(page.opt("snapshot") as? String ?: "")) reject()
+            if (page.has("after")) {
+                val cursor = page.optJSONObject("after") ?: reject()
+                if (!page.has("snapshot") || body.has("changes") || cursor.length() != 2 ||
+                    cursor.optString("kind") !in syncKinds || cursor.opt("id") !is String) reject()
+            }
+        }
         if (!body.has("changes")) return
         val changes = body.optJSONArray("changes") ?: reject()
         for (index in 0 until changes.length()) {
@@ -131,6 +141,7 @@ internal object Cloud {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
+            if (reminder) connection.setRequestProperty("X-DaysJi-View", "reminders")
             if (hasToken) connection.setRequestProperty("Authorization", "Bearer $token")
             connection.setFixedLengthStreamingMode(payload.size)
             connection.outputStream.use { it.write(payload) }

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -14,7 +15,7 @@ globalThis.window = { DaysJi: { postMessage(raw) {
 
 const { outputFiles: [module] } = await build({
   stdin: {
-    resolveDir: new URL('..', import.meta.url).pathname,
+    resolveDir: fileURLToPath(new URL('..', import.meta.url)),
     contents: `
       export { mergeEntries, mergedPreviews } from './src/syncReview'
       export { blank, pack, unpack, join } from './src/journal'

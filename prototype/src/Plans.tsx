@@ -54,7 +54,8 @@ export function Plans() {
     ':scope > section, :scope > .empty',
     11,
   )
-  const pendingCount = plans.filter((p) => !p.done).length
+  const pendingCount = plans.filter((p) => !p.done && p.due <= today).length
+  const laterCount = plans.filter((p) => !p.done && p.due > today).length
   const groups = categories
     .map((name, i) => ({
       name,
@@ -76,7 +77,7 @@ export function Plans() {
   return (
     <div ref={list} className="stack page">
       <div className="between">
-        <small>{pendingCount ? pendingCount + ' 项待处理' : ''}</small>
+        <small>{[pendingCount ? pendingCount + ' 项已到期' : '', laterCount ? laterCount + ' 项未到期' : ''].filter(Boolean).join(' · ')}</small>
         {newPlan}
       </div>
       <div className="chips">
@@ -467,7 +468,8 @@ function Complete({ plan: p }: { plan: Plan }) {
             '完成后本计划结束'
           ) : (
             <>
-              {intervalPreview || planLabel(p)} · 下次到期 {next || '请选择日期'}
+              {intervalPreview || planLabel(p)}
+              <span className="next-due">下次到期 <strong>{next || '请选择日期'}</strong></span>
             </>
           )}
         </div>

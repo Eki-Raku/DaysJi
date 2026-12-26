@@ -38,7 +38,7 @@ struct LocalStoreTests {
         let updatedFields = try fields(in: file)
         precondition(updatedFields["localVault"] == saved["localVault"])
 
-        // Use inert field markers to exercise startup scrubbing alongside the new format.
+        // The old fields and both keys survive read, ordinary writes, and restart.
         var dirty = updatedFields
         dirty["vault"] = "obsolete"
         dirty["vaultProtection"] = "obsolete"
@@ -46,15 +46,39 @@ struct LocalStoreTests {
         try JSONEncoder().encode(dirty).write(to: file)
         let reopened = LocalStore(file: file, keys: fixture.keys, authenticate: { _ in true })
         let account = try await reopened.load()
-        let cleaned = try fields(in: file)
+        let retained = try fields(in: file)
+        precondition(account == updated && retained == dirty && fixture.deletedNames.isEmpty)
         let privateCopy = try await reopened.unlock()
-        precondition(account == updated && cleaned == updatedFields && privateCopy == privateData)
+        precondition(privateCopy == privateData)
+        let version = try await reopened.save(ordinary: "{}", vault: "{}", revision: "",
+            parts: [.text("one"), .text("two")], privateParts: [.text(privateData)])
+        let afterUpgrade = try await reopened.loadBook()
+        precondition(afterUpgrade.parts == ["one", "two"] && afterUpgrade.legacy)
+        let preserved = try fields(in: file)
+        precondition(preserved["vault"] == "obsolete" && fixture.deletedNames.isEmpty)
+        do {
+            try await reopened.save(ordinary: "{}", vault: nil, revision: version, parts: [.text("new"), .reuse(9)])
+            preconditionFailure("Invalid reference accepted")
+        } catch DeviceError.storage {}
+        let stillReadable = try await reopened.loadBook()
+        precondition(stillReadable.parts == afterUpgrade.parts && stillReadable.revision == version)
+        let next = try await reopened.save(ordinary: "{}", vault: nil, revision: version,
+                                           parts: [.text("new"), .reuse(1)])
+        try await reopened.discardLegacy(revision: next)
+        let cleaned = try await reopened.loadBook()
+        precondition(!cleaned.legacy && cleaned.parts == ["new", "two"])
         precondition(Set(fixture.deletedNames) == ["vault", "vault.local"])
+        let restoredVault = try await reopened.unlock()
+        precondition(restoredVault == privateData)
+        try await reopened.save(ordinary: cleaned.parts!.joined(), vault: restoredVault,
+                                revision: cleaned.revision, rollback: true)
+        let rollback = try await reopened.loadBook()
+        precondition(rollback.text == "newtwo" && rollback.parts == nil)
 
-        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (started, signal) = AsyncStream<Bool>.makeStream()
         let (finished, result) = AsyncStream<Bool>.makeStream()
         let interrupted = LocalStore(file: file, keys: fixture.keys, authenticate: { _ in
-            signal.yield(())
+            signal.yield(true)
             var response = finished.makeAsyncIterator()
             return await response.next() ?? false
         })

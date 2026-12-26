@@ -26,7 +26,8 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useApp, nice, type Layer } from './store'
-import { Feed, Sheet, Empty, PrivateMark, Row, Segment, useDayStrip, useKeyboardInset } from './ui'
+import { displayTags } from './RecordRow'
+import { Feed, Sheet, Empty, PrivateMark, Row, Segment, useDayStrip, StripEdges, useKeyboardInset } from './ui'
 import { monthName } from './Today'
 import { today, uid, add } from './model'
 import type { Entry, Chain, Data } from './types'
@@ -40,7 +41,7 @@ export { digestRows } from './reviewRules'
 const browseDate = (date: string) =>
   isMonth(date) ? monthName(date) + ' · 日期未定' : isIsoDay(date) ? nice(date) : '年份待定'
 const filterFields = [
-  { label: '标签', heading: '标签', icon: Tags, values: (entry: Entry) => entry.tags },
+  { label: '标签', heading: '标签', icon: Tags, values: displayTags },
   { label: '对象', heading: '对象', icon: Shapes, values: (entry: Entry) => splitObjects(entry.object) },
   { label: '动作', heading: '动作', icon: Activity, values: (entry: Entry) => [entry.action] },
 ]
@@ -66,7 +67,7 @@ export function timelineMatches(entry: Entry, filters: TimelineFilters) {
     (!important || !!entry.important) &&
     (!(start || end) ||
       (isIsoDay(entry.date) && (!start || entry.date >= start) && (!end || entry.date <= end))) &&
-    [entry.text, entry.object, entry.action, ...entry.tags, entry.date]
+    [entry.title, entry.text, entry.object, entry.action, ...displayTags(entry), entry.date]
       .join(' ')
       .toLowerCase()
       .includes(q.trim().toLowerCase()) &&
@@ -1463,6 +1464,7 @@ function WeekChart({ offset, setOffset }: { offset: number; setOffset: (days: nu
           ))}
         </div>
       </div>
+      <StripEdges strip={viewport} start="首日" end="末日" />
       <div className="between controls">
         <button aria-label="前七天" data-nav="prev" onClick={() => move(-7)}>
           <ChevronLeft size={17} />
