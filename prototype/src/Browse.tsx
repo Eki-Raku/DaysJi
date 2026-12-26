@@ -2,7 +2,7 @@ import { useChangeMotion } from './motion'
 import Spot from './Spot'
 import { SectionArt } from './SectionArt'
 import { EditableReviewCover, ReviewCoverArt } from './ReviewCoverPicker'
-import { useId, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import './week-motion.css'
 import './browse.css'
 import {
@@ -67,10 +67,10 @@ export function timelineMatches(entry: Entry, filters: TimelineFilters) {
     (!important || !!entry.important) &&
     (!(start || end) ||
       (isIsoDay(entry.date) && (!start || entry.date >= start) && (!end || entry.date <= end))) &&
-    [entry.title, entry.text, entry.object, entry.action, ...displayTags(entry), entry.date]
+    (!q.trim() || [entry.title, entry.text, entry.object, entry.action, ...displayTags(entry), entry.date]
       .join(' ')
       .toLowerCase()
-      .includes(q.trim().toLowerCase()) &&
+      .includes(q.trim().toLowerCase())) &&
     filterFields.every(({ values }, i) => {
       const group = selected.filter((value) => value.startsWith(i + '-'))
       return !group.length || values(entry).some((value) => group.includes(i + '-' + value))
@@ -79,6 +79,56 @@ export function timelineMatches(entry: Entry, filters: TimelineFilters) {
 }
 
 const FILTER_PREVIEW_LIMIT = 12
+const TIMELINE_PAGE = 60
+
+function TimelineResults({ entries }: { entries: Entry[] }) {
+  const [limit, setLimit] = useState(TIMELINE_PAGE)
+  const more = useRef<HTMLButtonElement>(null)
+  const hasMore = limit < entries.length
+  useEffect(() => {
+    if (!hasMore || !more.current || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([row]) => {
+      if (row.isIntersecting) setLimit(limit + TIMELINE_PAGE)
+    }, { rootMargin: '400px 0px' })
+    observer.observe(more.current)
+    return () => observer.disconnect()
+  }, [limit, hasMore])
+
+  // Search and filter the full library before limiting the rendered rows.
+  const months = new Map<string, Entry[]>()
+  for (const entry of entries.slice(0, limit)) {
+    const month = entryMonth(entry)
+    const group = months.get(month) ?? []
+    group.push(entry)
+    months.set(month, group)
+  }
+  return (
+    <>
+      {[...months.keys()].sort().reverse().map((value) => {
+        const group = months.get(value)!
+        const undated = group.filter((entry) => entry.date === value)
+        const dated = group.filter((entry) => entry.date !== value)
+        return (
+          <section key={value} className="month-list">
+            <h2>{value ? monthName(value) : '年份待定'}</h2>
+            {!!dated.length && <Feed items={dated} />}
+            {!!undated.length && (
+              <>
+                {value && <h3 className="browse-undated">日期未定</h3>}
+                <Feed items={undated} />
+              </>
+            )}
+          </section>
+        )
+      })}
+      {hasMore && (
+        <button className="soft full" ref={more} onClick={() => setLimit(limit + TIMELINE_PAGE)}>
+          显示更多记录
+        </button>
+      )}
+    </>
+  )
+}
 
 function DateFilterRow({
   id,
@@ -419,26 +469,10 @@ export function Timeline({ search = false }: { search?: boolean }) {
             </p>
           )}
           {!filtered.length && <Empty>{entries.length ? '没有匹配的记录' : '还没有记录'}</Empty>}
-          {[...new Set(filtered.map(entryMonth))]
-            .sort()
-            .reverse()
-            .map((value) => {
-              const group = filtered.filter((entry) => entryMonth(entry) === value)
-              const undated = group.filter((entry) => entry.date === value)
-              const dated = group.filter((entry) => entry.date !== value)
-              return (
-                <section key={value} className="month-list">
-                  <h2>{value ? monthName(value) : '年份待定'}</h2>
-                  {!!dated.length && <Feed items={dated} />}
-                  {!!undated.length && (
-                    <>
-                      {value && <h3 className="browse-undated">日期未定</h3>}
-                      <Feed items={undated} />
-                    </>
-                  )}
-                </section>
-              )
-            })}
+          <TimelineResults
+            key={JSON.stringify([day, year, month, start, end, q, important, selected])}
+            entries={filtered}
+          />
         </>
       )}
     </div>

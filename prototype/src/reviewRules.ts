@@ -8,9 +8,9 @@ export function reviewable(entry: Entry, date: string, vault: boolean) {
   return (
     !!entry.private === vault &&
     !entry.hidden &&
-    isFactEntry(entry) &&
+    entry.date <= date &&
     !!entryMonth(entry) &&
-    entry.date <= date
+    isFactEntry(entry)
   )
 }
 
@@ -91,7 +91,7 @@ export function digestRows(
   const records = entries
     .filter(
       (entry) =>
-        reviewable(entry, date, vault) && (entry.date === period || entry.date.startsWith(period + '-')),
+        (entry.date === period || entry.date.startsWith(period + '-')) && reviewable(entry, date, vault),
     )
     .sort(newestFirst)
   const seen = new Set<string>()

@@ -494,10 +494,10 @@ export function getTodaySections(input: { date: string; today: string; entries: 
     .filter(
       (entry) =>
         !entry.hidden &&
-        isFactEntry(entry) &&
-        isIsoDay(entry.date) &&
         entry.date < date &&
-        entry.date.slice(4) === date.slice(4),
+        entry.date.slice(4) === date.slice(4) &&
+        isIsoDay(entry.date) &&
+        isFactEntry(entry),
     )
     .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time))
   const due = plans.filter((plan) => !plan.done && plan.due === date)

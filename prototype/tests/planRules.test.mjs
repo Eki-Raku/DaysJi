@@ -312,6 +312,15 @@ test('表单字段校验与按单位递增日期', () => {
   assert.equal(add('2026-01-31', 90, '天'), '2026-05-01')
 })
 
+test('往年今日只分析月日匹配的历史正文', () => {
+  const otherDay = { ...makeEntry('other', '2025-01-02'), get text() { throw Error('不应分析无关日期') } }
+  const anniversary = makeEntry('match', '2025-01-01', { text: '收到了书。' })
+  const result = getTodaySections({
+    date: '2026-01-01', today: '2026-01-01', entries: [otherDay, anniversary], plans: [],
+  })
+  assert.deepEqual(result.memories, [anniversary])
+})
+
 test('F01 首页四种组合与 2 月 29 日边界', () => {
   const mem = makeEntry('mem', '2024-02-29', { text: '闰日看海' })
   const partial = makeEntry('partial', '2025-02', { text: '年月记录不进往年今日' })

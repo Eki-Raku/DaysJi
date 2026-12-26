@@ -86,18 +86,20 @@ export function reviewEntries(entries: Entry[], pref: ReminderPrefs, now: Date) 
 }
 
 export function reviewSelection(entries: Entry[], pref: ReminderPrefs, day: string) {
-  const visible = entries
-    .filter((entry) => reviewable(entry, day, false) && entry.date < day)
-    .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
+  // Scheduling asks about many days. Read the text only for the matching
+  // anniversary or digest period, and keep each day's original sort order.
   const memories = pref.memory
-    ? visible.filter((entry) => isDay(entry.date) && entry.date.slice(4) === day.slice(4))
+    ? entries.filter((entry) =>
+        entry.date < day && entry.date.slice(4) === day.slice(4) &&
+        isDay(entry.date) && reviewable(entry, day, false),
+      ).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))
     : []
   const previous = add(day, -1)
   const periods = [
     pref.month && day.endsWith('-01') ? previous.slice(0, 7) : '',
     pref.year && day.endsWith('-01-01') ? previous.slice(0, 4) : '',
   ].filter(Boolean).flatMap((period) => {
-    const rows = digestRows(visible, period, day, pref.omitted, false).filter((row) => row.selected)
+    const rows = digestRows(entries, period, day, pref.omitted, false).filter((row) => row.selected)
     return rows.length ? [{ period, rows }] : []
   })
   return { memories, periods }

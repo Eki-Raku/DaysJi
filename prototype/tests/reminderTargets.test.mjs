@@ -15,6 +15,20 @@ const pref = {
   due: false, memory: false, month: false, year: false, delivery: '09:00', omitted: [], timeZone: 'Asia/Shanghai',
 }
 const now = new Date('2026-04-01T08:00:00+08:00')
+
+test('多日回顾排程不为每个候选日期重复读取全部正文', async () => {
+  let reads = 0
+  const entries = Array.from({ length: 80 }, (_, i) => ({
+    ...entry(String(i), new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10)),
+    get text() { reads++; return '今天去散步。' },
+  }))
+  const state = { data: { ...empty, entries }, pref: { ...pref, memory: true, month: true, year: true } }
+  const { items, waiting } = await notificationSchedule(state, now)
+  assert.equal(items.length, 48)
+  assert.equal(waiting.length, 32)
+  assert.ok(reads <= 12 * entries.length, `读取了 ${reads} 次正文`)
+  assert.deepEqual((await destination(state, waiting[0].id))?.page, 'notifications')
+})
 const entry = (id, date, extra = {}) => ({
   id, date, time: '10:00', text: '河畔路厨房净水器换芯', object: '河畔路厨房净水器', action: '换芯', tags: [], ...extra,
 })

@@ -366,4 +366,25 @@ if __name__ == "__main__":
             assert button(groups.last, "主题24").get_attribute("aria-pressed") == "true"
             assert not page.page_errors()
             page.close()
+            many = [dict(entries[0], id=f"row-{i}", text=f"笔记编号{i:03d}", date="2024-01-01") for i in range(135)]
+            page = open_app(browser, many, 393, 860)
+            page.emulate_media(reduced_motion="reduce")
+            assert page.locator('main[data-tab="时间线"] .node').count() == 0
+            button(page, "时间线").tap()
+            timeline = page.locator("main:not([hidden])")
+            rows = timeline.locator(".node")
+            expect(rows).to_have_count(60)
+            field = timeline.locator('input[type=search]')
+            field.fill("编号134")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("编号134")
+            field.fill("")
+            expect(rows).to_have_count(60)
+            for total in (120, 135):
+                button(timeline, "显示更多记录").scroll_into_view_if_needed()
+                expect(rows).to_have_count(total)
+            assert len(set(rows.evaluate_all("list=>list.map(node=>node.dataset.entry)"))) == 135
+            assert not page.page_errors()
+            page.close()
+            print(engine, "large timeline and full-library search OK")
             browser.close()

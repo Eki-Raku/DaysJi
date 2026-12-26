@@ -14,7 +14,7 @@ import {
   Settings as SettingsIcon,
   LockKeyholeOpen,
 } from 'lucide-react'
-import { useState, useRef, useEffect, type CSSProperties } from 'react'
+import { useState, useRef, useEffect, type CSSProperties, type ReactNode } from 'react'
 import { isDetail, useNavigationMotion } from './motion'
 import { Store, forLayer, tabs, useStore, useApp, type Layer } from './store'
 import { Today, TodayTitle, Calendar as Month } from './Today'
@@ -111,6 +111,16 @@ function Overlay({ layer: l }: { layer: Layer }) {
       return <Settings layer={l} />
   }
 }
+// Keep visited tabs mounted for back navigation, filters and scroll position.
+// Never build the entire timeline or all digests just to open Today.
+function TabContent({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active)
+  useEffect(() => {
+    if (active) setVisited(true)
+  }, [active])
+  return active || visited ? children : null
+}
+
 function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
   const store = useStore(start)
   const { tab, jump, layers, push, toast, setToast, date, vault, zone, cover, draft } = store
@@ -224,7 +234,9 @@ function App({ start }: { start: Awaited<ReturnType<typeof loadJournal>> }) {
             hidden={tab !== name}
             inert={tab !== name || !!layers.length || menuOpen}
           >
-            {[<Today />, <Timeline />, <Threads />, <Plans />][i]}
+            <TabContent active={tab === name}>
+              {[<Today />, <Timeline />, <Threads />, <Plans />][i]}
+            </TabContent>
           </main>
         ))}
         {menuOpen && <div className="capture-shade" aria-hidden onClick={dismiss} />}
