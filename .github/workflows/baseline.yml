@@ -91,16 +91,26 @@ jobs:
           java-version: '17'
       - run: npm ci --prefix prototype && npm run build --prefix prototype
       - run: bash android/gradlew -p android :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+      - name: Verify emulator acceleration on this runner
+        run: |
+          test -c /dev/kvm
+          if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 36
           arch: x86_64
           target: google_apis
+          disable-linux-hw-accel: false
           script: |
             adb install android/app/build/outputs/apk/debug/app-debug.apk
             python3 android/test_home.py "$(adb get-serialno)" --check-capture
   ios:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
