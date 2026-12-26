@@ -19,5 +19,9 @@ for icon in icon.png icon-dark.png; do
         cp "../mobile/$icon" DaysJi/Assets.xcassets/AppIcon.appiconset/
 done
 xcodegen generate
-xcodebuild -project DaysJi.xcodeproj -scheme DaysJi -configuration Debug -derivedDataPath build \
+builder=(xcodebuild)
+if [[ " $* " == *" -allowProvisioningUpdates "* && "${DAYSJI_REFRESH_PROFILE:-1}" != 0 ]]; then
+    builder=(python3 refresh_profile.py xcodebuild)
+fi
+"${builder[@]}" -project DaysJi.xcodeproj -scheme DaysJi -configuration Debug -derivedDataPath build \
     "$@" "DAYSJI_API_URL=${DAYSJI_API_URL-}" build
